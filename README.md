@@ -2,7 +2,7 @@
 
 让 Kubernetes 应用通过 `NATMapping` 自定义资源引用已有的 `LoadBalancer` Service，申请公网入口。多个服务可以共用一个公网 IPv4 地址，各自申请需要的 TCP 或 UDP 端口。平台管理员在 `NATGateway` 上按目标 VIP 网段配置 IPv6 防火墙放行或 DNAT。目标 IPv6 地址未匹配任何规则时，控制器报错并拒绝该项申请。
 
-**当前首版需求采用网关原生 API、持久化规则和持续调谐。** 首批范围为 OPNsense 和 OpenWrt，VyOS 用作对照。尚无可部署的控制器，隔离 VM 结果不代表真实网关接入通过。见[正式需求基线](docs/requirements.md)及[相对 PCP 版的变化](docs/gateway-baseline-changes.md)。
+**首版通过内置适配器管理持久化入口，持续核对设备状态。** OPNsense 必须安装网关侧插件，OpenWrt 使用原有 UCI / firewall4 路径。VyOS 仅作对照。尚无可部署的控制器或配套插件。见[正式需求基线](docs/requirements.md)和 [OPNsense 接入契约](docs/opnsense.md)。
 
 ## 阅读入口
 
@@ -12,6 +12,7 @@
 | 如何选择公网地址、配置多地址与动态组的 Native 或 Exact 匹配 | [公网地址组](docs/external-addresses.md) |
 | 创建、冲突、恢复与清理 | [映射生命周期](docs/lifecycle.md) |
 | 如何确认设备提交、读取状态和处理共享网关 | [网关适配与入口状态](docs/gateway-adapter-design.md) |
+| OPNsense 的安装条件、双层授权、独立提交和恢复 | [Controller 接入契约](docs/opnsense.md) · [插件侧需求草案](docs/opnsense-plugin-draft.md) |
 | 共享 VIP 时如何防止端口被提前接管 | [VIP 保留协议](docs/vip-reservation.md) |
 | PCP 的限制及已有实验结果 | [协议约束](docs/pcp.md) · [Debian 实验](docs/pcp-lab.md) · [OPNsense 实验](docs/pcp-opnsense-validation.md) · [复现步骤](experiments/pcp/README.md) |
 | 安装、主备、准入、CLI 与监控 | [部署与运维](docs/operations.md) |
@@ -34,7 +35,8 @@
 | 组件 | 管理的资源 |
 | --- | --- |
 | 内网负载均衡控制器，例如 incus-lb-controller | 分配或绑定 VIP，维护监听器和后端，向 Service 发布地址 |
-| external-nat-controller | 核对资格、管理自有规则、报告配置、提交及运行证据，协调端点保护 |
+| external-nat-controller | 选择目标、仲裁与授权，提交入口差异，核实设备结果并协调端点保护 |
+| OPNsense 网关侧插件 | 校验本地授权，持久化声明，管理专用 PF Anchor，执行本地保护并提供运行证据 |
 | 下游消费者，例如 Portolan | 选择所需证据与时效，按自身策略使用或撤回结果。DNS 为可选集成 |
 
 不同 Service 可以共享内网 VIP。协作模式下，负载均衡控制器按 **VIP、协议和 Service 端口** 确认保留与释放。独立模式由管理员提供同等保护。两种模式都允许 Service 先删除。详见[保留单位](docs/vip-reservation.md#保留单位)。
@@ -45,7 +47,11 @@
 
 默认在集群内以 Deployment 运行，也支持集群外 VM。默认单副本，按需用 Kubernetes Lease 选主。计划提供 Helm Chart、原生 YAML、独立 CRD 清单、Linux 控制器、Linux 和 macOS 的 `kubectl ext-nat` 插件、状态查询及监控指标。安装方式、架构和管理命令见[部署与运维](docs/operations.md)。
 
+OPNsense 首版面向经验证的 26.7 Community Edition 补丁版本。网关插件由管理员[单独安装和升级](docs/operations.md#opnsense-插件安装与维护)，与 `kubectl ext-nat` 命令行插件分别交付。OPNsense 仅使用精确地址匹配，不自动回退到普通防火墙 API。
+
 ## 验证与历史资料
 
+- [相对 PCP 版的变化](docs/gateway-baseline-changes.md) · [OPNsense 插件接入变更记录](docs/opnsense-controller-changes-draft.md)。
+- [防火墙挂载实验](docs/opnsense-firewall-hooks.md) · [地址诊断](docs/opnsense-ipv6-discovery.md) · [补充验证](docs/gateway-followup-validation.md)。已有隔离 VM 结果不证明完整插件、控制器联动或真实网关已验收。
 - [多厂商隔离实验](docs/gateway-api-validation.md) · [OPNsense 专项](docs/opnsense-api-validation.md) · [复现步骤](experiments/gateway-api/README.md)。
 - [PCP](docs/pcp.md) 保留为租约型协议参考。可用 `git show requirements-v1:docs/requirements.md` 查看原冻结基线。首版没有 PCP 自动回退。

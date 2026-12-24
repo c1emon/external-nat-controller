@@ -1,0 +1,3 @@
+#!/bin/sh
+# Isolated guest only. Replay the saved anchor once at startup.
+exec /usr/local/bin/php /root/proof.php load

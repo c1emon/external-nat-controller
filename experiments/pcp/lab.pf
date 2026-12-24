@@ -1,0 +1,11 @@
+set skip on lo0
+nat-anchor "miniupnpd"
+rdr-anchor "miniupnpd"
+block all
+pass out all keep state
+pass quick inet6 proto icmp6
+pass quick inet proto icmp
+block in quick on vtnet0 from 11.0.0.3
+pass in quick on vtnet1 inet proto udp from 192.0.2.2 to 192.0.2.1 port 5351
+pass in quick on vtnet1 inet6 proto udp from 2001:db8:1::2 to 2001:db8:1::1 port 5351
+anchor "miniupnpd"

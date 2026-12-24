@@ -1,6 +1,8 @@
 # PCP 第三方映射隔离实验
 
-[需求总览](requirements.md) · [协议约束](pcp.md) · [验收场景](acceptance.md)
+[当前需求基线](requirements.md) · [协议约束](pcp.md) · [验收场景](acceptance.md)
+
+> 本文保留 PCP 路线的实验结果。下文的首版要求指原 `requirements-v1`，仅供后续参考。
 
 2026-12-23，在一台临时 Incus VM 内测试 Debian 13.8 的 `miniupnpd-nftables 2.3.9-2+deb13u1`。在这个环境中，第三方映射可以到达非直连 VIP，但固定端口冲突时出现了未申请的替代映射。
 

@@ -1,19 +1,31 @@
 # external-nat-controller
 
-让 Kubernetes 应用通过 Service 注解申请公网端口，将流量转发到已有的内网负载均衡地址。多个服务可以共用一个公网 IPv4 地址，各自申请需要的 TCP 或 UDP 端口。
+让 Kubernetes 应用通过 `NATMapping` 自定义资源引用已有的 `LoadBalancer` Service，申请公网入口。多个服务可以共用一个公网 IPv4 地址，各自申请需要的 TCP 或 UDP 端口。平台管理员在 `NATGateway` 上按目标 VIP 网段配置 IPv6 防火墙放行或 DNAT。目标 IPv6 地址未匹配任何规则时，控制器报错并拒绝该项申请。
 
-**项目处于需求草案阶段。** 当前只有文档，尚无可部署的控制器。详见[需求草案](docs/requirements.md)。
+**首版需求已冻结，尚无可部署的控制器。** 本地 Git 标签 `requirements-v1` 对应[首版需求基线](docs/requirements.md)。[隔离实验](docs/pcp-lab.md)只验证了特定版本的 MiniUPnPd，目标网关仍待验证。
+
+## 阅读入口
+
+| 想了解的内容 | 文档 |
+| --- | --- |
+| 如何申请映射、配置授权和限制规模 | [资源与策略契约](docs/api.md) |
+| 创建、续租、冲突、清理与 DNS 发布 | [映射生命周期](docs/lifecycle.md) |
+| 共享 VIP 时如何防止端口被提前接管 | [VIP 保留协议](docs/vip-reservation.md) |
+| PCP 的限制及已有实验结果 | [协议约束](docs/pcp.md) · [隔离实验](docs/pcp-lab.md) |
+| 安装、主备、准入、CLI 与监控 | [部署与运维](docs/operations.md) |
+| 如何选择验收场景 | [验收分层与场景索引](docs/acceptance.md) |
+| 持久化、重试和接管的候选实现 | [技术设计参考](docs/implementation-notes.md) |
 
 ## 一个例子
 
-集群中有两个已分配内网虚拟 IP（VIP）的 Service。应用只声明要公开的端口，平台管理员决定允许使用的网关、地址和端口范围。
+集群中有两个已分配内网虚拟 IP（VIP）的 Service。平台管理员用集群级 `NATGateway` 自定义资源配置边界网关。每个 `NATMapping` 引用一个网关和一个目标 Service，声明要公开的端口。同一 Service 需要通过多个网关发布时，应用为每个网关各创建一份 `NATMapping`。控制器分别在 `NATGateway.status` 和 `NATMapping.status` 中报告网关状态和映射结果。
 
 | 公网入口 | 边界网关的 DNAT 目标 | 用途 |
 | --- | --- | --- |
 | `203.0.113.10:8443/TCP` | `192.0.2.10:443/TCP` | Web 服务 |
 | `203.0.113.10:51820/UDP` | `192.0.2.11:51820/UDP` | VPN 服务 |
 
-以上均为文档示例地址。删除 Web 服务的映射声明时，应只撤销第一条映射。内网访问和第二条映射应保持可用。
+以上均为文档示例地址。DNAT 默认要求公网地址，管理员可按网关[显式允许私网及共享地址](docs/api.md#dnat-公网地址)。删除 Web 服务的映射声明时，应只撤销第一条映射。内网访问和第二条映射应保持可用。
 
 ## 与其他控制器的分工
 
@@ -21,6 +33,14 @@
 | --- | --- |
 | 内网负载均衡控制器，例如 incus-lb-controller | 分配或绑定 VIP，维护监听器和后端，向 Service 发布地址 |
 | external-nat-controller | 申请、续租、核对和撤销边界端口映射，报告实际公网入口 |
-| DNS 发布系统，例如 Portolan | 根据发布策略维护公网和内网域名记录 |
+| Portolan（可选） | 直接监听 `NATMapping` 资源，从 `status` 读取已确认的公网入口，按策略维护 DNS 记录 |
 
-三者可独立部署。项目优先研究通过标准 PCP 协议向网关申请映射，首个拟验证的组合为 K3s、Incus OVN 和 OPNsense。该组合不限定后续支持的负载均衡器或网关品牌。
+不同 Service 可以共享内网 VIP。协作模式下，负载均衡控制器按 **VIP、协议和 Service 端口** 确认保留与释放。独立模式由管理员提供同等保护。两种模式都允许 Service 先删除。详见[保留单位](docs/vip-reservation.md#保留单位)。
+
+网关自行管理连接状态。管理员负责接入验证、维护隔离和环境变化后的复验。控制器只处理受管范围内的映射，单条故障默认只影响该条及其依赖的端点。详见[故障处理](docs/requirements.md#故障处理)。
+
+## 首版交付计划
+
+默认在集群内以 Deployment 运行，也支持集群外 VM。默认单副本，按需用 Kubernetes Lease 选主。计划提供 Helm Chart、原生 YAML、独立 CRD 清单、Linux 控制器、Linux 和 macOS 的 `kubectl ext-nat` 插件、状态查询及监控指标。安装方式、架构和管理命令见[部署与运维](docs/operations.md)。
+
+先验证 PCP 第三方映射。首次目标组合为 K3s、Incus OVN 和 OPNsense，后续是否接受网关原生 API 取决于验证结果。

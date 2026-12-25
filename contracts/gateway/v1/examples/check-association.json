@@ -1,0 +1,77 @@
+{
+  "scenario": "check-association",
+  "description": "三个候选按 ID 关联乱序预检结果，第二个端口未授权",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "check",
+        "body": {
+          "expectedRevision": "10",
+          "candidates": [
+            {
+              "mappingId": "m-a",
+              "family": "IPv4",
+              "interface": "wan",
+              "mode": "DNAT",
+              "protocol": "TCP",
+              "addressType": "Static",
+              "externalAddress": "10.40.0.2",
+              "externalPort": 8443,
+              "targetAddress": "10.50.0.10",
+              "targetPort": 443
+            },
+            {
+              "mappingId": "m-b",
+              "family": "IPv4",
+              "interface": "wan",
+              "mode": "DNAT",
+              "protocol": "TCP",
+              "addressType": "Static",
+              "externalAddress": "10.40.0.2",
+              "externalPort": 8444,
+              "targetAddress": "10.50.0.10",
+              "targetPort": 444
+            },
+            {
+              "mappingId": "m-c",
+              "family": "IPv4",
+              "interface": "wan",
+              "mode": "DNAT",
+              "protocol": "TCP",
+              "addressType": "Static",
+              "externalAddress": "10.40.0.2",
+              "externalPort": 8445,
+              "targetAddress": "10.50.0.10",
+              "targetPort": 445
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "10",
+          "results": [
+            {
+              "mappingId": "m-b",
+              "decision": "Deny",
+              "reason": "LocalDenied"
+            },
+            {
+              "mappingId": "m-c",
+              "decision": "Allow",
+              "reason": null
+            },
+            {
+              "mappingId": "m-a",
+              "decision": "Allow",
+              "reason": null
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

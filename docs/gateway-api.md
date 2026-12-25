@@ -1,6 +1,8 @@
 # Gateway API v1
 
-**契约修订 v1-d1 · 2026-12-25 · 含删除回执勘误**　本文和[共用 JSON 样例](../contracts/gateway/v1/examples/README.md)是双方唯一协议基线。用 Markdown 规定语义，用样例记录交互，C1 契约测试直接读取同目录样例。涉及双方的改动先协调，再同步更新文档、样例及相关测试，联验和发布均记录共同采用的 Controller 提交。无需另维护 OpenAPI 定义。此前 0.x 实验包从未声明完整 v1，不兼容旧草案。设备接入细节见 [OPNsense](opnsense.md)，业务条件见[调谐设计](gateway-adapter-design.md)。本文描述目标，未声明已验收。
+**契约修订 v1-d2 · 2026-12-25**　本文和[共用 JSON 样例](../contracts/gateway/v1/examples/README.md)是双方唯一协议基线。用 Markdown 规定语义，用样例记录交互，C1 契约测试直接读取同目录样例。涉及双方的改动先协调，再同步更新文档、样例及相关测试，联验和发布均记录共同采用的 Controller 提交。无需另维护 OpenAPI 定义。此前 0.x 实验包从未声明完整 v1，不兼容旧草案。设备接入细节见 [OPNsense](opnsense.md)，业务条件见[调谐设计](gateway-adapter-design.md)。本文描述目标，未声明已验收。
+
+本次在 v1-d1 删除回执勘误的基础上明确[各兼容等级的操作范围](#兼容性与操作范围)、[预检结果关联](#预检结果关联)及[退避范围](#错误与退避)。修订号只用于双方对照，线上仍用 `apiVersion: "v1"`，路径不变。无需协商修订号，不将它写入网关持久版本 `revision`。
 
 ## 传输和共同字段
 
@@ -33,12 +35,32 @@
 
 ## 发现与预检
 
-- capabilities 返回 `pluginVersion` 和 `platformVersion` 字符串、`compatibility`（Full / CleanupOnly / Unsupported）、`permissions`（Read、Write 子集）、`profiles[]` 和 `limits`。每个 profile 为 `{family,mode,protocol,addressType,multipleExternalEntries}`，精确组合独立，不跨行拼接。多入口数组为 Addresses、Ports、Combined 的子集，空数组仅单入口。插件公布验证过且本地启用的能力，Controller 不再配置或回传副本。共享限制见[多入口](gateway-adapter-design.md#多入口共享内网端点)。仅清理兼容只允许规定的读取与按 ID 纯删除，禁止混合请求、恢复和 resume。
+- capabilities 返回 `pluginVersion` 和 `platformVersion` 字符串、`compatibility`（Full / CleanupOnly / Unsupported）、`permissions`（Read、Write 子集）、`profiles[]` 和 `limits`。每个 profile 为 `{family,mode,protocol,addressType,multipleExternalEntries}`，精确组合独立，不跨行拼接。多入口数组为 Addresses、Ports、Combined 的子集，空数组仅单入口。插件公布验证过且本地启用的能力，Controller 不再配置或回传副本。共享限制见[多入口](gateway-adapter-design.md#多入口共享内网端点)。
 - limits 为 `{maxMappings,maxEndpoints,maxBatch,maxRequestBytes}`，前两项是网关非负整数上限，后两项是单请求项数及字节正整数上限。check 按候选数、apply 按两个数组合计、接口过滤按查询对数检查。客户端拆批须先处理全局业务冲突，每批重新核实版本。不得用分页缺项或截断清单证明删除。
 - status 返回 `{changeToken,health,limits,usage,protection}`。health 为 Ready / Degraded / Unknown，usage 为 `{mappings,endpoints}`，各为非负整数，未知为 null。仅作刷新提示，不代替 observe。
 - interfaces 用 `{}` 枚举全部获准入口接口和可查询族，含无映射、无地址的组合。也可传非空去重 `queries:[{interface,family}]`，任一指定组合超出读取授权或不存在统一拒绝 403 LocalDenied，不泄露其他接口。获准且已配置的组合采集失败仍返回 200，相关组合标 Unknown。成功返回 `interfaces[]`，每个组合一项 `{interface,family,state,addresses,reasons,observedAt}`，可另带 displayName 字符串。state 为 Ready（至少一项 Available）、NotReady（确认无可用地址）或 Unknown（读取不可信）。Unknown 不作为空集，旧快照只供标记过期。reasons 为原因码数组，如 LinkDown、NoAddress、NoEligibleAddress、AddressStabilizing、ObservationFailed。
 - 地址为 `{address,category,state}`。category 取 GlobalUnicast / Private / Shared / ULA，state 取 Available / Stabilizing。仅列允许披露的可用地址及待稳定候选，不列排除项、设备名或内核字段。可用性只代表地址条件，仍须核实具体映射。Controller 据此规划、显示和核对静态成员，动态声明不附地址快照。查询不启动稳定计时。
 - check 请求 `{expectedRevision,candidates:[Mapping]}`，非空，同批 ID 唯一。响应 `results:[{mappingId,decision,reason}]`，Allow / Deny / Unknown，允许时 reason 为 null。仅判断本地授权及支持范围，不占位、不仲裁、不保证提交成功。动态无地址时仍核实逻辑条件和同一授权组的地址范围是否存在可能交集。已知无交集拒绝，资格可证但等待地址允许，授权不可读为 Unknown。apply 再核实。
+
+### 兼容性与操作范围
+
+先通过已认证的 `capabilities` 核实兼容性。下表是 Controller 可调用的最大范围，每次调用还须满足相应权限、[退避](#错误与退避)和业务保护条件。权限、能力组合或预检通过都不能扩大兼容范围。仅有 `Read` 权限时，即使是 CleanupOnly 也不得发送纯删除，须保留清理责任。
+
+| compatibility | 读取 | 受管写入 |
+| --- | --- | --- |
+| Full | capabilities、status、interfaces、check、observe | apply、resume |
+| CleanupOnly | 与 Full 相同，包括 POST interfaces 和 POST check | 仅按 ID 纯删除。apply 必须为 `upsert: []` 且 delete 非空。禁止混合提交、Create、Update、Restore 和 resume |
+| Unsupported | 仅 capabilities | 全部禁止，包括纯删除 |
+
+收到 `Unsupported` 时告警，停止其他管理请求，按周期重新查询 capabilities。保留已有映射和未决清理责任，不能从失去兼容性推断设备已停止或已撤净。兼容性无法核实时也不得沿用旧许可继续调用其他操作。恢复后按新范围重读，重新检查授权和保护，不重放积压写入。此限制不改变插件的本地保护职责。
+
+### 预检结果关联
+
+成功的 check 响应须为每个候选 `mappingId` 恰好返回一项结果，不得返回请求外的 ID。按 ID 精确关联，顺序任意。插件可逐项返回 Unknown。
+
+Controller 先核实响应整体及请求版本，再检查逐项关联。缺项、同一 ID 重复（即使结论相同）、结论冲突或单项内容无效时，将受影响的候选判为 `Unknown`，保留其他可独立核实的结果。对可识别的请求外 ID 报告协议异常并丢弃，不创建候选。无法核实整体响应或界定影响范围时整批按 `Unknown` 处理，例如结果缺少可识别的 ID。禁止按位置补齐或用后一项覆盖前一项。收到 409 时仍须重读重算。
+
+Unknown 既不能放行，也不能当作明确拒绝来排除竞争。仅阻塞受影响的候选及相关竞争，后续 apply 仍须重新授权。见[预检样例](../contracts/gateway/v1/examples/check-association.json)。
 
 ## 逻辑声明与实际入口
 
@@ -89,7 +111,7 @@ apply 请求 `{expectedRevision,upsert:[{intent,mapping}],delete:[mappingId]}`�
 
 ## 错误与退避
 
-可可靠表达时 HTTP 200 返回逐项结论和风险。其他插件 JSON 错误在共同字段外含 `error:{code}`，可选 field 只给字段名。原生拒绝、非 JSON、响应残缺、超时和失联均须保留未决责任，不据此断言没有副作用。
+可可靠表达时 HTTP 200 返回逐项结论和风险。其他插件 JSON 错误在共同字段外含 `error` 对象，必填 `code`，可选 `field` 只给字段名，可选 `retryScope` 指定下述退避范围。原生拒绝、非 JSON、响应残缺、超时和失联均须保留未决责任，不据此断言没有副作用。
 
 reason、reasons 和 error.code 是可扩展诊断码，如 TargetMismatch（目标改写）、PortViolation（端口违规）、Unavailable（服务暂不可用）。未知原因保守保留已知结论和限制，不得用于确认成功或撤净。阶段、操作、能力与结果判定仍按已定义枚举解释。
 
@@ -98,4 +120,11 @@ reason、reasons 和 error.code 是可扩展诊断码，如 TargetMismatch（目
 | 整批 | 400 InvalidRequest / DuplicateId，401 或 403 认证或授权失败，409 RevisionConflict，413 请求过大。已明确整批未执行才可重新计算 |
 | 单项 | InvalidEntry 为网络参数非法，UnsupportedProfile 为合法组合未支持，LocalDenied 为本地拒绝，PolicyUnreadable 为授权未知。IdMismatch、NotFound、EntryConflict、AdminConflict、CapacityExceeded 分别核实身份、占用或额度 |
 | 保护或执行 | PendingOperation、RecoveryBlocked、EvidenceIncomplete、VerifyFailed、ExecutionBlocked 保留原因和相应范围。未核清的提交或清理不可自动当作失败重发 |
-| 传输 | 429 或 503 等带有效 Retry-After 时接受非负秒数或 HTTP 日期。按网关和范围持久保存最早时间，取既有限制、响应及常规退避中最晚者。范围不明限制该网关全部管理请求，本地保护不受影响。重启、切主、撤回、resume 不缩短，期满先重读。首版插件不主动限流 |
+| 传输 | 429 或 503 等响应带有效 `Retry-After` 时接受非负秒数或 HTTP 日期。仅有 `error.retryScope` 不指定等待时长。缺少有效等待时间仍按常规退避及已有约束处理 |
+
+收到有效 `Retry-After` 时，按 `error.retryScope` 和操作语义确定受限请求，不按 HTTP 方法或触发错误的操作推断。
+
+- `Write` 限制该网关的 apply（含纯删除）和 resume，仍可执行其他获准的读取，包括 POST interfaces 和 POST check。
+- `All` 限制该网关全部管理请求，包括 capabilities。字段缺失、值无法识别或无法可靠解析错误体时按 `All` 处理。
+
+按网关和范围持久保存最早可重试时间。每项请求取适用的既有限制、本次响应及常规退避中最晚者。后来的 Write 不能提前解除 All，All 到期后仍须遵守更晚的 Write 截止时间。重启、切主、撤回、resume 不缩短限制。期满先重读核实，不自动重放写入。其他网关和插件本地保护不受影响。首版插件不主动限流。

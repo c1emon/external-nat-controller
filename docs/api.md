@@ -299,7 +299,7 @@ CRD 用 `additionalPrinterColumns` 展示网关、Service、可见计数和汇�
 - `tlsServerName` 可选，指定独立的 TLS 验证名称和 SNI，实际连接仍使用 `host`。省略时按 `host` 验证。`credentialsRef` 和可选的 `caRef` 分别引用控制器命名空间的专用认证 Secret 和 CA ConfigMap。详见[凭据绑定与轮换](gateway-adapter-design.md#凭据绑定与轮换)。
 - `sourceIP` 省略使用系统路由，指定源无法绑定则仅该网关报错，不回退。`checkInterval` 默认 5m，须为正时长。
 - `timeouts.read`、`timeouts.write` 可分别覆盖[全局请求超时](gateway-adapter-design.md#连接和请求超时)，初始默认值分别为 10s、30s。仅调整超时不改变网关身份，无需重新确认接入。
-- 默认每 30 秒查询 status，变化后刷新相关视图。NATGateway.status 报告兼容性、授权接口、可用 IP、能力组合、两项容量、暂停、限制与故障。管理凭据只获专用读取和受管写入权限。
+- 按[兼容等级](gateway-api.md#兼容性与操作范围)和退避范围执行[周期查询](gateway-adapter-design.md#持续调谐与核对时间)。NATGateway.status 报告兼容性、授权接口、可用 IP、能力组合、两项容量、暂停、限制与故障。管理凭据只获专用读取和受管写入权限。
 
 注册、同名重建和更换受保护接入条件后须[验证接入](operations.md#接入验证)并执行 ConfirmCapabilities，绑定网关 UID、接入配置和网络条件。改回也须复验。
 

@@ -1,8 +1,10 @@
 # Gateway API v1 共用场景
 
-[协议 v1-d1](../../../../docs/gateway-api.md)与本目录一起维护。前 3 项为 M1 必验。后续按里程碑选用，预览设备未实现的操作不视为通过。这里的 JSON 是目标交互记录，不是历史抓包，也不要求设备返回固定时间或具体版本号。
+[协议 v1-d2](../../../../docs/gateway-api.md)与本目录一起维护。前 3 项为 M1 必验。后续按里程碑选用，预览设备未实现的操作不视为通过。JSON 记录目标交互，不要求设备返回固定时间或具体版本号。
 
-各场景独立，默认已通过接入验证，具有读写权限，示例私网 IPv4 已由本地管理员授权，拒绝场景排除第二端口。IPv6 文档地址仅占位，实测换成合规地址。首次 observe 可从已有声明开始。request.path 相对于接入根路径，response.body 为线上 JSON。event 是测试条件，discardResponse 表示客户端丢弃回执，responseHeaders 为响应头。409 探针仅作设备侧对照，正常客户端先重查。版本整体映射到现场值，校验跨步骤相等关系与变化顺序。
+各场景独立。未显式演示能力发现时，默认已通过接入验证，兼容性为 Full，具有读写权限。示例私网 IPv4 已由本地管理员授权，拒绝场景排除第二端口。IPv6 文档地址仅占位，实测换成合规地址。首次 observe 可从已有声明开始。request.path 相对于接入根路径，response.body 为线上 JSON。event 是测试条件，discardResponse 表示客户端丢弃回执，responseHeaders 为响应头。409 探针仅作设备侧对照，正常客户端先重查。版本整体映射到现场值，校验跨步骤相等关系与变化顺序。
+
+**v1-d2 对照。** M1 三组 JSON 沿用勘误后的内容。新增预检关联和不兼容复查，更新仅清理时的写入退避。退避由测试环境注入，不要求插件主动限流。示例中的版本与兼容等级只用于该场景，P1 仍为 Unsupported，不得用默认前提放开实际接入。
 
 **v1-d1 删除回执勘误。** 相对初版 `42d4ef6`，仅修正 lost-response 中第二次删除的 `effects`。该 ID 已不存在，插件推进版本并核实撤净，未再次登记禁开或移除声明。线上 `apiVersion` 仍为 `v1`。P1 的历史记录保留原基线，双方对照时注明所用提交。
 
@@ -20,7 +22,20 @@
 - [orphan-filter](orphan-filter.json)　无 ID 异常限制相关范围，撤净后可回收
 - [incident-save-failure](incident-save-failure.json)　本地保护登记失败不得报完整
 - [emergency-restore](emergency-restore.json)　紧急停用开关解除后仍停止
-- [cleanup-backoff](cleanup-backoff.json)　只清理兼容和标准退避
+- [cleanup-backoff](cleanup-backoff.json)　CleanupOnly 下按 ID 纯删除，Write 退避期间仍能读，期满重查后再决策
 - [partial-batch](partial-batch.json)　保留已知结果，批内未执行项明确标记
+- [check-association](check-association.json)　按 ID 识别乱序预检结果，m-a 和 m-c 允许，m-b 拒绝
+- [unsupported](unsupported.json)　只复查 capabilities，缺少退避范围时按 All 等待，升级后重新识别为 CleanupOnly
+
+## 客户端反例
+
+从上述正常交互派生，仅在替身中改动响应，不要求插件产生畸形回执。
+
+| 基础样例 | 改动 | 客户端预期 |
+| --- | --- | --- |
+| check-association | 将结果中 m-c 的 ID 改为 m-b，保留 Allow | m-b 结论冲突、m-c 缺失，两者均为 Unknown，m-a 仍为 Allow |
+| check-association | 删除一项的 mappingId 字段，无法定位异常 | 整批 Unknown，不按位置推断 |
+| cleanup-backoff | 将 capabilities 中的 permissions 改为 `["Read"]` | 允许读取，不发出第一次纯删除，保留清理责任。后续写入退避步骤不执行 |
+| cleanup-backoff | 将 error.retryScope 改为 All、未知值或移除该字段 | 有效 Retry-After 内连 status 也不能查询。期满先重读，不能直接重发删除 |
 
 旧失效交接由 dynamic-follow 取代，旧客户端重试由 autonomous-retry 取代。OPNsense 0.3.0 的原输入仍只用于复现实验。

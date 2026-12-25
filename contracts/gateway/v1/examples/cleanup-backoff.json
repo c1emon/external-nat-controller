@@ -1,6 +1,6 @@
 {
   "scenario": "cleanup-backoff",
-  "description": "只清理兼容和标准退避",
+  "description": "仅清理兼容，写入退避期间可读，期满重查后再按 ID 纯删除",
   "steps": [
     {
       "request": {
@@ -70,7 +70,8 @@
           "apiVersion": "v1",
           "revision": "13",
           "error": {
-            "code": "Unavailable"
+            "code": "Unavailable",
+            "retryScope": "Write"
           }
         }
       },
@@ -80,7 +81,42 @@
     },
     {
       "event": "backoff",
-      "detail": "等待最晚允许时间后重新读取"
+      "detail": "写入仍受限，期间可读取 status，不能再次提交删除或用 status 证明撤净"
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "status"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "13",
+          "changeToken": "s13",
+          "health": "Ready",
+          "limits": {
+            "maxMappings": 64,
+            "maxEndpoints": 100,
+            "maxBatch": 8,
+            "maxRequestBytes": 16384
+          },
+          "usage": {
+            "mappings": 1,
+            "endpoints": 1
+          },
+          "protection": {
+            "complete": true,
+            "emergencyDisabled": false,
+            "retiring": false,
+            "incidents": []
+          }
+        }
+      }
+    },
+    {
+      "event": "backoff",
+      "detail": "到达最晚允许时间，先读 observe，核实原映射仍存在且无未决风险后重新决定删除"
     },
     {
       "request": {

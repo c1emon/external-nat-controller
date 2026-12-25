@@ -10,7 +10,9 @@
 
 ## 2. 接入、地址与调谐
 
-核实[接入确认及权限](operations.md#接入验证)后读兼容性、能力组合、接口和保护。Static 指定地址，Dynamic 跟随逻辑接口，统一精确匹配。插件在设备上独立完成[筛选、稳定、跟随及改绑](external-addresses.md#匹配方式与换址)，Controller 使用[统一周期](gateway-adapter-design.md#持续调谐与核对时间)。离线与零地址均不撤销授权。
+按[接入验证](operations.md#接入验证)核实身份和权限，先查 capabilities。后续调谐、接管和重连均遵守[统一操作范围](gateway-api.md#兼容性与操作范围)。P1 的 0.3.4 实验包固定报告 Unsupported，Controller 只复查 capabilities。历史隔离实验中的直接探针不作为接入例外。
+
+Static 指定地址，Dynamic 跟随逻辑接口，统一精确匹配。插件在设备上独立完成[筛选、稳定、跟随及改绑](external-addresses.md#匹配方式与换址)，Controller 使用[统一周期](gateway-adapter-design.md#持续调谐与核对时间)。离线与零地址均不撤销授权。
 
 ## 3. 写入与恢复
 

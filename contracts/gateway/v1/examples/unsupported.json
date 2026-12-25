@@ -1,0 +1,111 @@
+{
+  "scenario": "unsupported",
+  "description": "不兼容时只复查 capabilities，缺少退避范围时暂停全部管理请求",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "capabilities"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "10",
+          "pluginVersion": "example",
+          "compatibility": "Unsupported",
+          "permissions": [
+            "Read",
+            "Write"
+          ],
+          "profiles": [
+            {
+              "family": "IPv4",
+              "mode": "DNAT",
+              "protocol": "TCP",
+              "addressType": "Static",
+              "multipleExternalEntries": [
+                "Addresses",
+                "Ports",
+                "Combined"
+              ]
+            }
+          ],
+          "limits": {
+            "maxMappings": 64,
+            "maxEndpoints": 100,
+            "maxBatch": 8,
+            "maxRequestBytes": 16384
+          },
+          "platformVersion": "example"
+        }
+      }
+    },
+    {
+      "event": "poll",
+      "detail": "保留清理责任，告警并等到下次兼容性复查。期间不发其他请求"
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "capabilities"
+      },
+      "response": {
+        "status": 503,
+        "body": {
+          "apiVersion": "v1",
+          "revision": null,
+          "error": {
+            "code": "Unavailable"
+          }
+        }
+      },
+      "responseHeaders": {
+        "Retry-After": "60"
+      }
+    },
+    {
+      "event": "backoff",
+      "detail": "未指定范围，按 All 等到最晚允许时间，期间也不查询 capabilities。插件升级后先重新发现兼容性"
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "capabilities"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "11",
+          "pluginVersion": "example-updated",
+          "compatibility": "CleanupOnly",
+          "permissions": [
+            "Read",
+            "Write"
+          ],
+          "profiles": [
+            {
+              "family": "IPv4",
+              "mode": "DNAT",
+              "protocol": "TCP",
+              "addressType": "Static",
+              "multipleExternalEntries": [
+                "Addresses",
+                "Ports",
+                "Combined"
+              ]
+            }
+          ],
+          "limits": {
+            "maxMappings": 64,
+            "maxEndpoints": 100,
+            "maxBatch": 8,
+            "maxRequestBytes": 16384
+          },
+          "platformVersion": "example"
+        }
+      }
+    }
+  ]
+}

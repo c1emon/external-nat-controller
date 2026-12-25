@@ -47,7 +47,9 @@
 | 身份 | 申请映射组改名或重排、端口整数与等价字符串互换、Dynamic 换址不改变逻辑 ID。Service、网关或网关地址组同名重建，以及静态成员 IP 改变时，不沿用旧身份。实际入口同址新版本不挪用旧时间 |
 | 传输 | 测试证书和模拟凭据验证独立 TLS 名称、系统信任显式授权及专用 CA。错误绑定、信任根或重定向不泄露凭据，指定源不可用不回退，设置代理变量仍直连。空 GET 无 Content-Type。POST check 用读超时，写入超时无自动重发 |
 | 契约 | [M1 三组](../ROADMAP.md#m1-先验证两端契约)正常路径与设备探针分测。丢弃回执后从原意图和 observe 核对，允许版本同值或跳号。对照 [lost-response](../contracts/gateway/v1/examples/lost-response.json)，第二次删除须返回 `mappingVersion: null`，`effects` 恰含 `RevisionAdvanced` 和 `WithdrawalVerified`，旧创建被拒。覆盖不完整或存在相关风险时不确认清理 |
-| 代表性反例 | 复用 [partial-batch](../contracts/gateway/v1/examples/partial-batch.json) 调换结果顺序，按 ID 保留单项接纳、未决和拒绝。用 [discovery](../contracts/gateway/v1/examples/discovery.json) 和 [cleanup-backoff](../contracts/gateway/v1/examples/cleanup-backoff.json) 检查接口未知、仅清理限制与退避解析。即使有静态 profile 和读写权限，Unsupported 仍禁止写入 |
+| 逐项结果 | 按 [check-association](../contracts/gateway/v1/examples/check-association.json) 和[客户端反例](../contracts/gateway/v1/examples/README.md#客户端反例)验证乱序、重复与缺失、影响范围不明。额外 ID 不产生候选。复用 [partial-batch](../contracts/gateway/v1/examples/partial-batch.json) 调换提交结果顺序，按 ID 保留单项接纳、未决和拒绝 |
+| 兼容性 | 用 [discovery](../contracts/gateway/v1/examples/discovery.json) 检查接口未知。[CleanupOnly](../contracts/gateway/v1/examples/cleanup-backoff.json) 有读写权限时允许五个读取和纯删除，check 允许也不发 upsert、混合批次或 resume。改为仅 Read 后仍可读取，不能发送纯删除或解除清理责任。按 [Unsupported](../contracts/gateway/v1/examples/unsupported.json) 核对调用记录，有静态能力和读写权限也只发 capabilities，恢复至 CleanupOnly 仍不得创建 |
+| 退避解析 | 用上述两个退避场景检查有效 Retry-After 配合 Write、All、缺失或未知范围。Write 不阻止 POST 读取，All 阻止 capabilities。用替身验证允许的调用顺序，持久化和切主留到后续阶段 |
 
 后续接入调谐时补验以下行为。申请和授权端口分别按有序配对和集合处理，拒绝混用通配符和授权元素内的列表。网关冻结、地址等待或额度用尽不单独改变网关 Ready。核对申请汇总、逐项披露和操作终态。保留名称按端点复用，不能继承旧资源确认。Rejected 走通用异常处理，Invalidated 触发原保护失效清理。
 
@@ -236,7 +238,7 @@
 136. 仅供 [PCP 专项](pcp.md#历史计时验收)参考，原场景为租约时间上下界。
 137. [首次启动中断](lifecycle.md#natmapping-删除与-finalizer)。分别在 Finalizer、映射 Secret 和启动标记写入后中断，随即删除申请。核实未启动时可收尾，启动写入超时先读回确认。模拟已经写入网关且映射 Secret 丢失，确认不会走未启动分支。
 138. [暂停网关退役](operations.md#退役暂停中的网关)。清空有效引用后仍拒绝直接删除和改接。验证有效引用未清、未决请求、过期 ID、并发恢复和新增引用不能绕过退役条件。切主后按原操作恢复。成功退役后拒绝新引用、重建和 Resume，无有效退避时允许删除。以新 UID 注册同一设备时重新验证，不能沿用旧事件或直接新建入口。
-139. [网关退避](operations.md#网关暂停与退避)。按设备要求区分写入受限及所有管理请求受限。重复错误、切主、原申请退出或 Resume 不缩短有效限制。其他网关正常。网关级退避未结束时禁止删除或改接，符合条件的退役不抹掉限制。
+139. [网关退避](operations.md#网关暂停与退避)。按设备要求区分写入受限及所有管理请求受限。两种限制重叠时，All 先到期只恢复获准读取，Write 到期后先重查再决策。重复错误、切主、原申请退出或 Resume 不缩短有效限制。其他网关正常。网关级退避未结束时禁止删除或改接，符合条件的退役不抹掉限制。
 140. [操作容量](api.md#管理员操作资源)。覆盖批量条数、标识长度及完整结果容量边界。构造请求本身可写入、加入逐项结果会超限的操作，验证 CLI 提示拆批，直接提交也在创建时拒绝，未采纳任何确认。合规批次包含过期项时仍能持久化逐项结果、终态及结束时间。在第一项处理后追加会挤占剩余结果空间的元数据，验证更新被拒绝，余下结果可正常写回。
 141. [显式隔离确认](operations.md#确认旧主隔离)。核对交互模式展示的网关、旧主、任期和操作范围。非交互缺少任一确认参数、事件不匹配或出现新写入风险时拒绝。分别确认多个网关和旧任期，重复处理和切主不扩大确认范围。仅确认隔离时不得直接放行 VIP、清理确认或解除暂停。验证正常切换无需人工确认。
 
@@ -287,7 +289,7 @@
 
 | 场景 | 应能观察到的结果 |
 | --- | --- |
-| 专用 ACL、插件缺失或运行状态未知、API 不兼容、缺可选能力 | 不能改本地授权或普通规则，不回退。API 不兼容但插件正常时本地保护可继续，仅在接口兼容且归属可核实时远程清理。缺失或运行状态未知时告警，保留责任，不假定已受保护或已清理 |
+| 专用 ACL、插件缺失或运行状态未知、API 不兼容、缺可选能力 | 不能改本地授权或普通规则，不回退。Unsupported 时插件本地保护可继续，Controller 告警并只复查 capabilities。仅恢复至 Full 或 CleanupOnly、权限与归属均核实且满足清理前提后才可远程清理。缺失或运行状态未知时保留责任，不假定已受保护或已清理 |
 | 静态多址、动态及直连 | 均为精确匹配。临时、重复、未批准和未稳定地址不得提前获得入口。单族重连只影响本族 |
 | 动态空集预建和重连 | 先取得 VIP 保护。丢回执后冻结和切主，按声明确认已接纳，允许设备自主首次开放，不按两端时钟判断 |
 | 接口 IP 枚举与过滤 | 无映射也可查询，排除未授权接口。返回可用、待稳定、NotReady 和 Unknown，读取失败不推断消失 |

@@ -42,7 +42,7 @@ func Wire(m ctrl.Manager, o Options) error {
 		}
 	}
 	w := m.GetWebhookServer()
-	w.Register("/validate", &admission.Webhook{Handler: check.Hook{Reader: e.Reader, Controller: o.Controller, Protect: e.protect, Policy: func(ctx context.Context) *mapping.Policy { return e.Read(ctx).Policy }}})
+	w.Register("/validate", &admission.Webhook{Handler: check.Hook{Reader: e.Reader, Capacity: e.capacity, Controller: o.Controller, Protect: e.protect, Policy: func(ctx context.Context) *mapping.Policy { return e.Read(ctx).Policy }}})
 	started := w.StartedChecker()
 	ready := func(req *http.Request) error {
 		if err := started(req); err != nil {
@@ -134,6 +134,11 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (time.Duration
 			in.Facts.Reason = "InvalidGateway"
 			in.Gateway = nil
 		} else {
+			if e.writer != nil {
+				if err := e.mark(ctx, g, true); err != nil {
+					return 0, err
+				}
+			}
 			prev := g.Status
 			identity(g)
 			if err = e.save(ctx, g, prev); err != nil {
@@ -197,6 +202,26 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (time.Duration
 		return 0, errSync
 	}
 	for _, r := range in.Requests {
+		if e.writer != nil && r.App.DeletionTimestamp != nil && r.App.Status.StartedUID == "" && protectedObject(r.App) {
+			if err := e.abort(ctx, r.App, db); err != nil {
+				return 0, err
+			}
+			continue
+		}
+		if e.writer != nil && g != nil && snap.Current {
+			for _, p := range plans {
+				if p.Action == mapping.Add && p.Owner.MappingUID == string(r.App.UID) {
+					if !e.capacity(ctx, r.App, check.Size(r)) {
+						r.Reason = "CapacityExceeded"
+						break
+					}
+					if err := e.start(ctx, r.App, g, db, check.Size(r)); err != nil {
+						return 0, err
+					}
+					break
+				}
+			}
+		}
 		status := mapping.Public(r, plans)
 		status.StartedUID = r.App.Status.StartedUID
 		status.RecordUID = r.App.Status.RecordUID

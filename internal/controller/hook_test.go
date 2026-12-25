@@ -28,8 +28,9 @@ func install(t *testing.T, opts *envtest.WebhookInstallOptions) webhook.Server {
 	opts.LocalServingHost = "127.0.0.1"
 	opts.ValidatingWebhooks = []*v.ValidatingWebhookConfiguration{{ObjectMeta: meta.ObjectMeta{Name: "nat"}, Webhooks: []v.ValidatingWebhook{{
 		Name: "validate.external-nat.clemon.icu", AdmissionReviewVersions: []string{"v1"}, FailurePolicy: &fail, SideEffects: &none,
-		ClientConfig: v.WebhookClientConfig{Service: &v.ServiceReference{Path: &path, Name: "test", Namespace: "default"}},
-		Rules:        []v.RuleWithOperations{{Operations: []v.OperationType{v.Create, v.Update, v.Delete}, Rule: v.Rule{APIGroups: []string{api.GroupVersion.Group}, APIVersions: []string{"v1alpha1"}, Resources: []string{"*"}}}},
+		MatchConditions: []v.MatchCondition{{Name: "controller-finalizer", Expression: `!(request.operation == "UPDATE" && request.userInfo.username == "admin" && object.spec == oldObject.spec && has(object.metadata.annotations) == has(oldObject.metadata.annotations) && (!has(object.metadata.annotations) || object.metadata.annotations == oldObject.metadata.annotations) && has(object.metadata.labels) == has(oldObject.metadata.labels) && (!has(object.metadata.labels) || object.metadata.labels == oldObject.metadata.labels) && has(object.metadata.ownerReferences) == has(oldObject.metadata.ownerReferences) && (!has(object.metadata.ownerReferences) || object.metadata.ownerReferences == oldObject.metadata.ownerReferences) && (has(object.metadata.finalizers) ? object.metadata.finalizers : []) != (has(oldObject.metadata.finalizers) ? oldObject.metadata.finalizers : []) && (has(object.metadata.finalizers) ? object.metadata.finalizers : []).filter(x,x != "external-nat.clemon.icu/protection") == (has(oldObject.metadata.finalizers) ? oldObject.metadata.finalizers : []).filter(x,x != "external-nat.clemon.icu/protection"))`}},
+		ClientConfig:    v.WebhookClientConfig{Service: &v.ServiceReference{Path: &path, Name: "test", Namespace: "default"}},
+		Rules:           []v.RuleWithOperations{{Operations: []v.OperationType{v.Create, v.Update, v.Delete}, Rule: v.Rule{APIGroups: []string{api.GroupVersion.Group}, APIVersions: []string{"v1alpha1"}, Resources: []string{"*"}}}},
 	}}}}
 	must(t, opts.PrepWithoutInstalling())
 	t.Cleanup(func() { must(t, opts.Cleanup()) })
@@ -150,6 +151,16 @@ func TestWebhook(t *testing.T) {
 	if c.Update(ctx, a) == nil {
 		t.Fatal("fail open")
 	}
+	a.SetFinalizers([]string{finalizer})
+	must(t, c.Update(ctx, a))
+	badFinal := a.DeepCopy()
+	badFinal.SetFinalizers(nil)
+	must(t, unstructured.SetNestedField(badFinal.Object, "other", "spec", "gateway"))
+	if c.Update(ctx, badFinal) == nil {
+		t.Fatal("spec bypass")
+	}
+	a.SetFinalizers(nil)
+	must(t, c.Update(ctx, a))
 	a.Object["status"] = map[string]any{"observedGeneration": int64(1)}
 	must(t, c.Status().Update(ctx, a))
 	if reader.services.Load() != 0 || len(d.Calls()) != 0 {

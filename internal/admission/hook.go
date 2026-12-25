@@ -18,6 +18,7 @@ import (
 var errChanged = errors.New("dependency changed")
 
 type Hook struct {
+	Capacity   func(context.Context, *api.NATMapping, int64) bool
 	Reader     client.Reader
 	Policy     func(context.Context) *m.Policy
 	Controller string
@@ -64,10 +65,34 @@ func (h Hook) allow(ctx context.Context, r a.Request) bool {
 		return false
 	}
 	same := reflect.DeepEqual(cur.Object["spec"], old.Object["spec"])
+	trusted := h.Controller != "" && r.UserInfo.Username == h.Controller
+	for _, key := range []string{api.GroupVersion.Group + "/term", api.GroupVersion.Group + "/release"} {
+		x, xc := cur.GetAnnotations()[key]
+		y, yc := old.GetAnnotations()[key]
+		if x != y || xc != yc {
+			if !trusted || kind != "VIPReservation" {
+				return false
+			}
+		}
+	}
 	if !reflect.DeepEqual(owned(cur), owned(old)) {
-		if h.Controller == "" || r.UserInfo.Username != h.Controller || !same && kind != "VIPReservation" {
+		if !trusted {
 			return false
 		}
+		if r.Operation == v1.Create {
+			return kind == "VIPReservation" && Valid(r.Object.Raw, kind) && len(r.Object.Raw) < 1<<20-32768
+		}
+		for _, obj := range []*unstructured.Unstructured{&cur, &old} {
+			var rest []string
+			for _, f := range obj.GetFinalizers() {
+				if f != api.GroupVersion.Group+"/protection" {
+					rest = append(rest, f)
+				}
+			}
+			obj.SetFinalizers(rest)
+			obj.SetManagedFields(nil)
+		}
+		return reflect.DeepEqual(cur.Object, old.Object)
 	}
 	if same && len(r.Object.Raw) <= len(r.OldObject.Raw) {
 		return true
@@ -129,9 +154,12 @@ func (h Hook) allow(ctx context.Context, r a.Request) bool {
 		if count > int64(limit) && count > prior {
 			return false
 		}
-		reserve += min(count, 1<<30) * 256
+		reserve += min(count, 1<<30) * 1024
 		if !same && prior > count && len(r.Object.Raw) <= len(r.OldObject.Raw) {
 			return true
+		}
+		if h.Capacity != nil && !h.Capacity(ctx, &n, count) {
+			return false
 		}
 	case "NATGatewayAction":
 		var obj api.NATGatewayAction

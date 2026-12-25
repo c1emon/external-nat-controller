@@ -21,13 +21,15 @@
 
 - 使用 Go 标准库 `net/http`、`net/netip`、`encoding/json` 和 `testing`。按契约校验必要字段、类型、枚举和结果关联，允许新增可选响应字段。客户端传递已知结果、未知范围和退避信息，不自行重放写入。按网关协调业务的责任留在调谐层。
 - 替身使用内存状态、可复用的 HTTP Handler 和 `httptest` TLS 服务，记录调用顺序，按测试注入拒绝、停撤、丢回执和观察失败。只模拟统一协议的可见结果，不实现设备筛选、稳定计时、防火墙或自主恢复算法。独立进程、配置和管理接口等实际需要时再评估。
-- 用 envtest 检查[Schema 和简单 CEL](operations.md#网关准入校验)。C1 验证显式 null 在校验前不会丢失或被默认化。依赖 Webhook 的完整拒绝行为从 C2 验证。主资源不能覆盖状态与不同身份的 RBAC 分权分别验收。
+- 用 envtest 检查[Schema 和简单 CEL](operations.md#网关准入校验)。C1 验证显式 null 和受检未知字段在校验前不会丢失或被默认化。依赖 Webhook 的完整拒绝行为从 C2 验证。主资源不能覆盖状态与不同身份的 RBAC 分权分别验收。
 
 ## 准入与状态保护
 
-- [Kubernetes 会在默认化前裁掉非 nullable 字段的空值](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#defaulting-and-nullable)。对可省略的 `families`、`ips`、`servicePorts`、`externalPorts`、`protocols` 及两族组引用，须保留显式 null 到校验阶段，例如在 Schema 中声明 `nullable: true` 并在准入时检查字段是否存在以及原始值。显式 null、空列表或 `families` 与 `ips` 同时出现均拒绝，不能先反序列化成无法区分省略与空值的结构。CREATE、UPDATE 及 Patch 后的对象遵循同一规则。Patch 确实移除了字段时，以最终对象判定省略，不把删除操作当作保留了 null 值。
-
+- 结构化 CRD 默认可能在 Webhook 收到对象前裁掉未知字段。对需要拒绝未知字段的 `spec`，可在相应对象层级设置 `x-kubernetes-preserve-unknown-fields: true`，保留已知字段的类型约束。在显式声明的嵌套对象和数组元素处会重新开始裁剪，须覆盖映射组、地址组等受检层级。Webhook 对准入请求中的原始对象按字段名逐层严格校验，再转换为业务类型。不得依赖客户端开启 Strict，也不把保留的未知字段当作扩展配置。
+- [Kubernetes 会在默认化前裁掉非 nullable 字段的空值](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#defaulting-and-nullable)。对可省略的 `families`、`ips`、`servicePorts`、`externalPorts`、`protocols`、`externalIPGroupRefs` 及其两族引用，冻结和解冻的 `group`、`firewall`，须保留显式 null 到校验阶段，例如在 Schema 中声明 `nullable: true` 并在准入时检查字段是否存在以及原始值。显式 null、空列表或 `families` 与 `ips` 同时出现均拒绝，不能先反序列化成无法区分省略与空值的结构。CREATE、UPDATE 及 Patch 后的对象遵循同一规则。Patch 确实移除了字段时，以最终对象判定省略，不把删除操作当作保留了 null 值。
+- `ConfirmMappingCleanup` 的 `spec.entries` 可采用列表映射（`x-kubernetes-list-type: map`），以必填且非空的 `entryID` 为唯一键拒绝批内重复。处理结果仍须核对对应的 `incidentID`。
 - 主资源更新不写状态。分别测试业务身份、管理声明的 GitOps 身份、控制器和负载均衡控制器，确认各自只能写获准的子资源。使用控制器专用标记的操作须核对身份。
+- [改接保护](api.md#natgateway-删除与变更保护)只比较规范化的受保护字段，不能仅凭 `generation` 推断是否改接。首次签发确认 ID 前记录对应配置。执行确认和使用许可前核对当前配置与记录一致，条件更新状态时遇到版本冲突须重读，禁止迟到的确认恢复旧许可。
 - 策略快照以源 ConfigMap 的 UID 和 `resourceVersion` 标识版本，按条件整体写入。结果未知先读回，冲突时重读当前策略。旧主和迟到写入不得覆盖已生效版本。撤权清理标记持久化后才发送撤销请求。新候选不得覆盖尚未完成[撤权登记](lifecycle.md#策略生效顺序)的唯一快照。
 
 ## 接管与恢复

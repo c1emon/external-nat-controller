@@ -147,3 +147,34 @@ func TestIndependentReplacement(t *testing.T) {
 		t.Fatal("unknown group identity")
 	}
 }
+func TestUncertainCompetitors(t *testing.T) {
+	for _, reason := range []string{"ServiceUnknown", "DependencyUnknown", "WaitingService", "ReferenceDenied"} {
+		in := competition()
+		in.Requests[1].Reason = reason
+		in.Requests[1].Choices = nil
+		if got := in.Plans()[0].Action == Add; got != (reason == "WaitingService" || reason == "ReferenceDenied") {
+			t.Fatal(reason)
+		}
+	}
+	in := competition()
+	in.Requests = in.Requests[:1]
+	m := in.Requests[0].Choices[0].Options[0].Mapping
+	dev := gateway.Deviation{Address: &m.ExternalAddress, ExternalPort: &m.ExternalPort, TargetAddress: &m.TargetAddress, TargetPort: &m.TargetPort, Withdrawal: "Unknown"}
+	in.Facts.Observation.Risks = []gateway.Risk{{Scope: "Mappings", MappingIDs: []string{"other"}, Deviations: []gateway.Deviation{dev}}}
+	if in.Plans()[0].Action == Add {
+		t.Fatal("risk")
+	}
+	in.Facts.Observation.Risks = nil
+	in.Facts.Observation.Mappings = []gateway.Declaration{{Deviations: []gateway.Deviation{dev}}}
+	if in.Plans()[0].Action == Add {
+		t.Fatal("deviation")
+	}
+	m.TargetAddress = "192.0.2.44"
+	m.ExternalPort = 9999
+	if in.Plans()[0].Action != Add {
+		t.Fatal("unrelated deviation")
+	}
+	if CompleteCoverage(gateway.Coverage{Declarations: true, Runtime: true, Risks: true, Reasons: []string{"NewReason"}}) {
+		t.Fatal("unknown reason")
+	}
+}

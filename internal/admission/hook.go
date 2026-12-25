@@ -99,7 +99,7 @@ func (h Hook) allow(ctx context.Context, r a.Request) bool {
 		} else if client.IgnoreNotFound(e) != nil {
 			return false
 		}
-		if r.Operation == v1.Create && (g.DeletionTimestamp != nil || g.Status.Retiring || g.Status.Retired) {
+		if r.Operation == v1.Create && (g.DeletionTimestamp != nil || g.Status.Retiring || g.Status.DeviceRetiring || g.Status.Retired) {
 			return false
 		}
 		p := h.Policy(ctx)

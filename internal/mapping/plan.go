@@ -156,7 +156,7 @@ func (in Input) gate(r Request, c Candidate) string {
 		return "WaitingGateway"
 	}
 	s := g.Status
-	if s.Paused || s.Retired || s.Retiring || s.PendingRound != "" {
+	if s.Paused || s.DeviceRetiring || s.Retired || s.Retiring || s.PendingRound != "" {
 		return "GatewayBlocked"
 	}
 	if s.ConfirmedBy == "" || s.GatewayUID != string(g.UID) {
@@ -249,6 +249,9 @@ func (in Input) Plans() []Plan {
 			for _, o := range choice.Options {
 				id := o.Mapping.MappingID
 				decisions[id] = in.Facts.Decisions[id]
+				if decisions[id] != "Deny" && in.uncertainConflict(o) {
+					decisions[id] = "Unknown"
+				}
 				for _, h := range held {
 					if h.Mapping.MappingID == id && !old[id] {
 						decisions[id] = "Unknown"
@@ -407,6 +410,86 @@ func shareSupported(a, b Candidate, c gateway.Capabilities) bool {
 	for _, p := range c.Profiles {
 		if p.Family == "IPv4" && p.Protocol == "TCP" && p.Mode == "DNAT" && p.AddressType == "Static" && slices.Contains(p.MultipleExternalEntries, kind) {
 			return true
+		}
+	}
+	return false
+}
+
+// Missing fields are wildcards when bounding an unverified deviation.
+func deviationConflict(d gateway.Deviation, m gateway.Mapping) bool {
+	if d.Withdrawal == "Verified" || d.Protocol != nil && *d.Protocol != m.Protocol {
+		return false
+	}
+	return (d.Address == nil || *d.Address == m.ExternalAddress) && (d.ExternalPort == nil || *d.ExternalPort == m.ExternalPort) ||
+		(d.TargetAddress == nil || *d.TargetAddress == m.TargetAddress) && (d.TargetPort == nil || *d.TargetPort == m.TargetPort)
+}
+func (in Input) uncertainConflict(v Candidate) bool {
+	m := v.Mapping
+	for _, d := range in.Facts.Observation.Mappings {
+		for _, dev := range d.Deviations {
+			if deviationConflict(dev, m) {
+				return true
+			}
+		}
+	}
+	for _, risk := range in.Facts.Observation.Risks {
+		if risk.Scope == "Gateway" || slices.Contains(risk.MappingIDs, m.MappingID) {
+			return true
+		}
+		for _, dev := range risk.Deviations {
+			if deviationConflict(dev, m) {
+				return true
+			}
+		}
+		if len(risk.Deviations) == 0 {
+			for _, id := range risk.MappingIDs {
+				if !slices.ContainsFunc(in.Facts.Observation.Mappings, func(d gateway.Declaration) bool { return d.Mapping.MappingID == id }) {
+					return true
+				}
+			}
+		}
+	}
+	for _, r := range in.Requests {
+		if r.Reason != "ServiceUnknown" && r.Reason != "DependencyUnknown" {
+			continue
+		}
+		if r.App.DeletionTimestamp != nil {
+			continue
+		}
+		if r.Reason == "DependencyUnknown" {
+			return true
+		}
+		for _, g := range r.App.Spec.Mappings {
+			if len(g.Protocols) > 0 && !slices.Contains(g.Protocols, "TCP") {
+				continue
+			}
+			if len(g.Families) > 0 && !slices.Contains(g.Families, "IPv4") {
+				continue
+			}
+			group := Group(in.Gateway.Spec, g, "IPv4")
+			if group.Name == "" {
+				continue
+			}
+			a := Access{Namespace: r.App.Namespace, Protocol: "TCP", Mode: "DNAT", Group: string(group.Name)}
+			if g.ServicePorts != nil {
+				if n, p, _ := Ports(g.ServicePorts.String()); n == 1 {
+					a.Service = p
+				}
+			}
+			if g.ExternalPorts == nil {
+				a.External = a.Service
+			} else if n, p, _ := Ports(g.ExternalPorts.String()); n == 1 {
+				a.External = p
+			}
+			if a.Match(in.Gateway.Spec.Policies) == Excluded {
+				continue
+			}
+			if (a.Service == 0 || a.Service == m.TargetPort) && (len(g.IPs) == 0 || slices.Contains(g.IPs, api.Name(m.TargetAddress))) {
+				return true
+			}
+			if (a.External == 0 || a.External == m.ExternalPort) && slices.Contains(group.Addresses, api.Name(m.ExternalAddress)) {
+				return true
+			}
 		}
 	}
 	return false

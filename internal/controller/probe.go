@@ -66,7 +66,7 @@ func probe(ctx context.Context, r reads, requests []mapping.Request) mapping.Fac
 	}
 	f.Observation = obs
 	f.Revision = rev
-	if !protected(status.Protection) || !protected(obs.Protection) || !obs.Coverage.Declarations || !obs.Coverage.Runtime || !obs.Coverage.Risks || status.Health != "Ready" {
+	if !protected(status.Protection) || !protected(obs.Protection) || !mapping.CompleteCoverage(obs.Coverage) || status.Health != "Ready" {
 		f.Reason = "ProtectionUnknown"
 		return f
 	}

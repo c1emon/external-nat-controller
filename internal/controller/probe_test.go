@@ -95,3 +95,24 @@ func TestManagement(t *testing.T) {
 		t.Fatal("emergency")
 	}
 }
+func TestFrozenAndRetiring(t *testing.T) {
+	a := api.ExternalIPGroup{Name: "a", Family: "IPv4", Default: true}
+	b := api.ExternalIPGroup{Name: "b", Family: "IPv4"}
+	gw := api.NATGateway{Spec: api.NATGatewaySpec{ExternalIPGroups: []api.ExternalIPGroup{a, b}}, Status: api.NATGatewayStatus{Frozen: []string{"b"}}}
+	if !frozenChange(gw, api.NATGatewaySpec{ExternalIPGroups: []api.ExternalIPGroup{b}}) || frozenChange(gw, gw.Spec) {
+		t.Fatal("implicit default")
+	}
+	a.Default = false
+	b.Default = true
+	if !frozenChange(gw, api.NATGatewaySpec{ExternalIPGroups: []api.ExternalIPGroup{a, b}}) {
+		t.Fatal("explicit switch")
+	}
+	yes := true
+	f := mapping.Facts{}
+	f.Observation.Protection.Retiring = &yes
+	management(&gw, f)
+	management(&gw, mapping.Facts{Reason: "GatewayUnknown"})
+	if !gw.Status.DeviceRetiring || !locked(gw.Status) {
+		t.Fatal("device retirement")
+	}
+}

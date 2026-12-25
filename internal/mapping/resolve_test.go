@@ -2,6 +2,7 @@ package mapping
 
 import (
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	"fmt"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -104,5 +105,32 @@ func TestBoundBeforeExpansion(t *testing.T) {
 	r.Resolve()
 	if !r.OverLimit || len(r.Choices) != 0 {
 		t.Fatal("unbounded")
+	}
+}
+func TestVIPBudget(t *testing.T) {
+	r := fixture()
+	g := r.App.Spec.Mappings[0]
+	for range 255 {
+		r.App.Spec.Mappings = append(r.App.Spec.Mappings, g)
+	}
+	for i := 2; i < 20; i++ {
+		r.Service.Status.LoadBalancer.Ingress = append(r.Service.Status.LoadBalancer.Ingress, core.LoadBalancerIngress{IP: fmt.Sprintf("192.0.2.%d", i)})
+	}
+	r.Resolve()
+	if !r.OverLimit || len(r.Choices) != 0 {
+		t.Fatal("partial expansion")
+	}
+	for _, cidr := range []api.Name{"192.0.2.1/32", "198.51.100.0/24"} {
+		r.Gateway.Spec.Policies[0].AllowedVIPCIDRs = []api.Name{cidr}
+		s := Request{App: r.App, Service: r.Service, Gateway: r.Gateway, Policy: r.Policy}
+		s.Resolve()
+		if s.OverLimit || len(s.Choices) != 256 {
+			t.Fatal("unauthorized candidates consumed budget")
+		}
+		for _, choice := range s.Choices {
+			if cidr == "192.0.2.1/32" && len(choice.Options) != 1 || cidr != "192.0.2.1/32" && choice.Reason != "Denied" {
+				t.Fatal("wrong selection")
+			}
+		}
 	}
 }

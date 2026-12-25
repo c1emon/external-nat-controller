@@ -74,7 +74,7 @@ P1 采用 `42d4ef6`，0.3.4 的停撤复验不能代替 v1-d2 对照。没有连
 - `make integration` 使用本地 envtest、单实例 Manager、实际 Validating Webhook、合成认证材料、模拟 Service 状态和 TLS 网关替身。[主线](../internal/controller/flow_test.go)从等待 Service、接入确认到 8443 → 443 待保护，加入竞争者后双方冲突，删除一方后自动恢复。另注入可信旧责任和不完整观察，检查撤权、保留占用和退出后重算。全程不调用 apply 或 resume，不写业务 Finalizer、映射 Secret 或 VIPReservation。
 - [退避故障注入](../internal/controller/round_test.go)在登记、收尾和丢回执处注入错误。在同一隔离 API Server 上以新 Manager 恢复未决轮次，检查零调用、删除及改接保护、本地清理计划和另一网关的进展。已核清依据由测试注入，未提供运维恢复入口。
 - [准入与快照](../internal/controller/hook_test.go)、[接入与操作](../internal/controller/access_test.go)、[事件路由](../internal/controller/runtime_test.go)分别运行。策略源与快照使用控制器命名空间的 `external-nat-policy`、`external-nat-policy-snapshot`。C2 的历史归属仅由测试提供，未开启真实持久登记。
-- 容量使用 1 MiB 本地保守上限，预留 32 KiB 基础余量和每个申请结果 256 字节或每个批量操作结果 2048 字节。普通请求失败采用 1 秒最小退避，并遵守更晚的有效期限。C3 需按实际保护记录复验。
+- 容量使用 1 MiB 本地保守上限，预留 32 KiB 基础余量和每个申请结果 256 字节或每个批量操作结果 2048 字节。单份申请最多暂存 4096 个已获平台授权的备选目标，超出时整份暂停扩大，不截取前若干项。该计算上限与策略的逻辑映射数限制分别检查。普通请求失败采用 1 秒最小退避，并遵守更晚的有效期限。C3 需按实际保护记录复验。
 
 ## 目标网关接入
 

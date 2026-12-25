@@ -185,7 +185,7 @@ func Setup(m ctrl.Manager, ns string, ready healthz.Checker, run Process) error 
 		a, b := e.ObjectOld, e.ObjectNew
 		if g, ok := a.(*api.NATGateway); ok {
 			u, v := g.Status, b.(*api.NATGateway).Status
-			if u.ConfirmedBy != v.ConfirmedBy || u.Paused != v.Paused || u.Retired != v.Retired || u.Retiring != v.Retiring || !reflect.DeepEqual(u.ExternalIPGroups, v.ExternalIPGroups) || !reflect.DeepEqual(u.Frozen, v.Frozen) {
+			if u.ConfirmedBy != v.ConfirmedBy || u.Paused != v.Paused || u.Retired != v.Retired || u.Retiring != v.Retiring || u.DeviceRetiring != v.DeviceRetiring || !reflect.DeepEqual(u.ExternalIPGroups, v.ExternalIPGroups) || !reflect.DeepEqual(u.Frozen, v.Frozen) {
 				return true
 			}
 		}

@@ -11,3 +11,8 @@ type Facts struct {
 	Revision, Reason   string
 	Available          map[string]bool
 }
+
+// CompleteCoverage applies the same reason-code boundary as Inspect.
+func CompleteCoverage(c gateway.Coverage) bool {
+	return c.Declarations && c.Runtime && c.Risks && !unknownCoverage(c)
+}

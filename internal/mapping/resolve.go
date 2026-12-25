@@ -57,6 +57,24 @@ func (r *Request) Resolve() {
 		r.Reason = "WaitingGateway"
 		return
 	}
+	// Bound the intermediate alternatives independently of the final
+	// logical count. Multiple VIPs can compete for one result slot.
+	budget := MaxChoices
+	errors := map[netip.Addr]map[uint16]bool{}
+	for _, entry := range r.Service.Status.LoadBalancer.Ingress {
+		ip, err := netip.ParseAddr(entry.IP)
+		if err != nil || !ip.Is4() {
+			continue
+		}
+		for _, port := range entry.Ports {
+			if port.Protocol == "TCP" && port.Error != nil && *port.Error != "" {
+				if errors[ip] == nil {
+					errors[ip] = map[uint16]bool{}
+				}
+				errors[ip][uint16(port.Port)] = true
+			}
+		}
+	}
 	for i, g := range r.App.Spec.Mappings {
 		add := func(reason string) { r.Choices = append(r.Choices, Choice{Index: i, Reason: reason, Count: 1}) }
 		var port, external uint16
@@ -114,7 +132,10 @@ func (r *Request) Resolve() {
 				continue
 			}
 			one := func(ip netip.Addr) {
-				c := r.resolveIPv4(g, ip, port, external)
+				if budget < 0 {
+					return
+				}
+				c := r.resolveIPv4(g, ip, port, external, errors, &budget)
 				c.Index = i
 				r.Choices = append(r.Choices, c)
 			}
@@ -145,9 +166,15 @@ func (r *Request) Resolve() {
 				}
 			}
 		}
+		if budget < 0 {
+			r.Choices = nil
+			r.OverLimit = true
+			r.Reason = "CapacityExceeded"
+			return
+		}
 	}
 }
-func (r Request) resolveIPv4(g api.MappingGroup, want netip.Addr, port, external uint16) Choice {
+func (r Request) resolveIPv4(g api.MappingGroup, want netip.Addr, port, external uint16, portErrors map[netip.Addr]map[uint16]bool, budget *int) Choice {
 	c := Choice{Count: 1, Reason: "WaitingVIP"}
 	gw, svc := r.Gateway, r.Service
 	group := Group(gw.Spec, g, "IPv4")
@@ -189,22 +216,17 @@ func (r Request) resolveIPv4(g api.MappingGroup, want netip.Addr, port, external
 			c.Count = max(1, len(group.Addresses))
 			return c
 		}
+		*budget--
+		if *budget < 0 {
+			return Choice{Reason: "CapacityExceeded"}
+		}
 		item, err := Identify(owner, gateway.Mapping{Interface: string(gw.Spec.Interface), Family: "IPv4", Mode: "DNAT", Protocol: "TCP", AddressType: "Static", ExternalAddress: string(group.Addresses[0]), ExternalPort: external, TargetAddress: ip.String(), TargetPort: port})
 		if err != nil {
 			c.Reason = "IdentityUnknown"
 			return c
 		}
 		cand := Candidate{Owner: owner, Mapping: item, Reservation: reservation, Group: group.Name}
-		for _, entry := range svc.Status.LoadBalancer.Ingress {
-			if entry.IP != ip.String() {
-				continue
-			}
-			for _, p := range entry.Ports {
-				if p.Port == int32(port) && p.Protocol == "TCP" && p.Error != nil && *p.Error != "" {
-					cand.PortError = true
-				}
-			}
-		}
+		cand.PortError = portErrors[ip][port]
 		c.Options = append(c.Options, cand)
 	}
 	if len(c.Options) > 0 {

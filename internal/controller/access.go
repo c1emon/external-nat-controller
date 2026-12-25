@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	a "sigs.k8s.io/controller-runtime/pkg/webhook/admission"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -54,7 +55,7 @@ func endpointAvailable(ctx context.Context, r client.Reader, g *api.NATGateway) 
 }
 func locked(s api.NATGatewayStatus) bool {
 	now := time.Now()
-	return s.PendingAction != "" || s.PendingRound != "" || s.Paused || s.Retiring || s.AllUntil != nil && s.AllUntil.Time.After(now) || s.WriteUntil != nil && s.WriteUntil.Time.After(now)
+	return s.PendingAction != "" || s.PendingRound != "" || s.Paused || s.Retiring || s.DeviceRetiring && !s.Retired || s.AllUntil != nil && s.AllUntil.Time.After(now) || s.WriteUntil != nil && s.WriteUntil.Time.After(now)
 }
 func groups(s api.NATGatewaySpec) map[api.GroupName]api.ExternalIPGroup {
 	out := map[api.GroupName]api.ExternalIPGroup{}
@@ -90,6 +91,9 @@ func (e *Engine) protect(ctx context.Context, r a.Request) bool {
 		return false
 	}
 	s := old.Status
+	if !del && (move && s.Retired || frozenChange(old, n.Spec)) {
+		return false
+	}
 	if move && (locked(s) || !del && (s.Connection != connection(old.Spec) || s.GatewayUID != string(old.UID))) {
 		return false
 	}
@@ -310,7 +314,7 @@ func (e *Engine) actions(ctx context.Context, g *api.NATGateway, actions []api.N
 				reason = "InvalidSpec"
 			} else if x.Spec.Action == "ConfirmCapabilities" {
 				reason = "StaleConfirmation"
-				if !adopted && usable && g != nil && g.Status.PendingAction == "" && g.Status.ConfirmationID != "" && g.Status.ConfirmationID == string(x.Spec.ConfirmationID) {
+				if !adopted && usable && g != nil && g.DeletionTimestamp == nil && !g.Status.Retiring && !g.Status.Retired && !g.Status.DeviceRetiring && g.Status.PendingAction == "" && g.Status.ConfirmationID != "" && g.Status.ConfirmationID == string(x.Spec.ConfirmationID) {
 					prev := g.Status
 					g.Status.ConfirmedBy = id
 					g.Status.PendingAction = id
@@ -390,4 +394,54 @@ func (v authVersions) current(ctx context.Context, e *Engine, g *api.NATGateway)
 		return e.Reader.Get(ctx, client.ObjectKey{Namespace: e.Namespace, Name: string(name)}, obj) == nil && obj.DeletionTimestamp == nil && version == string(obj.UID)+"/"+obj.ResourceVersion
 	}
 	return check("Secret", g.Spec.CredentialsRef, v.secret) && (v.ca == "" || check("ConfigMap", g.Spec.CARef, v.ca))
+}
+
+func frozenChange(old api.NATGateway, next api.NATGatewaySpec) bool {
+	frozen := old.Status.Frozen
+	if len(frozen) == 0 {
+		return false
+	}
+	all := slices.Contains(frozen, "*")
+	blocked := func(group api.GroupName) bool {
+		if all || slices.Contains(frozen, string(group)) {
+			return true
+		}
+		for _, id := range old.Status.ExternalIPGroups {
+			if id.Name == group && slices.Contains(frozen, id.GroupID) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, family := range []api.Family{"IPv4", "IPv6"} {
+		a := mapping.Group(old.Spec, api.MappingGroup{}, family)
+		b := mapping.Group(next, api.MappingGroup{}, family)
+		if b.Name != "" && a.Name != b.Name && blocked(b.Name) {
+			return true
+		}
+	}
+	if next.IPv6 == nil || old.Spec.IPv6 == nil {
+		return false
+	}
+	for _, rule := range next.IPv6.Rules {
+		denied := all || rule.Mode == "Firewall" && slices.Contains(frozen, "Firewall") || rule.Mode == "DNAT" && blocked(mapping.Group(next, api.MappingGroup{}, "IPv6").Name)
+		if !denied {
+			continue
+		}
+		for _, prior := range old.Spec.IPv6.Rules {
+			if prior.Mode == rule.Mode {
+				continue
+			}
+			for _, from := range prior.CIDRs {
+				a, _ := netip.ParsePrefix(string(from))
+				for _, to := range rule.CIDRs {
+					b, _ := netip.ParsePrefix(string(to))
+					if a.Overlaps(b) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }

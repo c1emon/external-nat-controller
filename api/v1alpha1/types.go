@@ -59,6 +59,7 @@ type NATGatewayStatus struct {
 	PendingAction      string             `json:"pendingAction,omitempty"`
 	Paused             bool               `json:"paused,omitempty"`
 	Retiring           bool               `json:"retiring,omitempty"`
+	DeviceRetiring     bool               `json:"deviceRetiring,omitempty"`
 	Retired            bool               `json:"retired,omitempty"`
 	Frozen             []string           `json:"frozen,omitempty"`
 	PendingRound       string             `json:"pendingRound,omitempty"`

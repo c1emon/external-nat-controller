@@ -85,6 +85,23 @@ func TestAccess(t *testing.T) {
 		must(t, c.Create(ctx, x))
 		return x
 	}
+	prevStatus := g.Status
+	g.Status.Retired = true
+	must(t, e.save(ctx, g, prevStatus))
+	retired := []api.NATGatewayAction{*act("ConfirmCapabilities")}
+	must(t, e.actions(ctx, g, retired, true))
+	if retired[0].Status.Result != "Failed" || g.Status.ConfirmedBy != "" {
+		t.Fatal("retired confirmation")
+	}
+	must(t, c.Delete(ctx, &retired[0]))
+	move := g.DeepCopy()
+	move.Spec.Host = "other.invalid"
+	if c.Update(ctx, move) == nil {
+		t.Fatal("retired move")
+	}
+	prevStatus = g.Status
+	g.Status.Retired = false
+	must(t, e.save(ctx, g, prevStatus))
 	x, y := act("ConfirmCapabilities"), act("ConfirmCapabilities")
 	if c.Delete(ctx, x) == nil {
 		t.Fatal("early delete")

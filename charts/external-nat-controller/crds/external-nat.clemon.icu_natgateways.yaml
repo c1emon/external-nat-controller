@@ -271,6 +271,8 @@ spec:
                 type: string
               connection:
                 type: string
+              deviceRetiring:
+                type: boolean
               externalIPGroups:
                 items:
                   properties:

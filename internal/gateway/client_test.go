@@ -328,3 +328,34 @@ func TestContradictions(t *testing.T) {
 		t.Fatal("overlap")
 	}
 }
+
+func TestContradictoryReceipts(t *testing.T) {
+	ver := "1"
+	reason := "LocalDenied"
+	for _, row := range []Result{
+		{Operation: "Delete", Outcome: "Deleted", Effects: []string{"RevisionAdvanced", "WithdrawalVerified", "DeclarationRemoved"}},
+		{Operation: "Delete", Outcome: "Deleted", MappingVersion: &ver, Effects: []string{"OpeningStarted"}},
+		{Operation: "Create", Outcome: "Rejected", Reason: &reason, Effects: []string{"OpeningStarted"}},
+		{Operation: "Update", Outcome: "Updated", MappingVersion: &ver, Effects: []string{"OpeningStarted"}},
+		{Operation: "Update", Outcome: "Updated", MappingVersion: &ver, Effects: []string{"RecoveryBlocked"}},
+		{Operation: "Update", Outcome: "Updated", MappingVersion: &ver, Effects: []string{"WithdrawalVerified"}},
+		{Operation: "Create", Outcome: "Unchanged", MappingVersion: &ver, Effects: []string{"RevisionAdvanced"}},
+	} {
+		if row.valid("1", "2") {
+			t.Errorf("accepted contradiction: %+v", row)
+		}
+	}
+	update := Result{Operation: "Update", Outcome: "Updated", MappingVersion: &ver, Effects: []string{"MetadataSaved"}}
+	if update.valid("1", "1") || !update.valid("1", "2") {
+		t.Error("metadata revision")
+	}
+	c := ready(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"apiVersion":"v1","revision":"2","risks":[],"results":[
+ {"mappingId":"b","operation":"Delete","outcome":"Deleted","reason":null,"mappingVersion":null,"effects":["WithdrawalVerified","RevisionAdvanced"]},
+ {"mappingId":"a","operation":"Delete","outcome":"Deleted","reason":null,"mappingVersion":null,"effects":["DeclarationRemoved","WithdrawalVerified","RevisionAdvanced"]}]}`)
+	})
+	got, err := c.Apply(t.Context(), ApplyRequest{"1", []Upsert{}, []string{"a", "b"}})
+	if err != ErrProtocol || got.Results[0].Outcome != "Unknown" || got.Results[1].Outcome != "Deleted" {
+		t.Fatal(got, err)
+	}
+}

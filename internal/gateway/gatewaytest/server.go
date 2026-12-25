@@ -18,6 +18,8 @@ import (
 	g "external-nat.clemon.icu/controller/internal/gateway"
 )
 
+const maxMappings = 64
+
 type Device struct {
 	mu                      sync.Mutex
 	revision                int
@@ -119,7 +121,7 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "capabilities":
 		send(200, g.Capabilities{Header: d.header(), PluginVersion: "test", PlatformVersion: "test", Compatibility: "Full", Permissions: []string{"Read", "Write"},
 			Profiles: []g.Profile{{Family: "IPv4", Mode: "DNAT", Protocol: "TCP", AddressType: "Static"}},
-			Limits:   g.Limits{MaxMappings: 64, MaxEndpoints: 64, MaxBatch: 64, MaxRequestBytes: maxBytes}})
+			Limits:   g.Limits{MaxMappings: maxMappings, MaxEndpoints: maxMappings, MaxBatch: 64, MaxRequestBytes: maxBytes}})
 	case "check":
 		var in g.CheckRequest
 		if g.Decode(body, &in, true) != nil || !in.Valid() {
@@ -211,11 +213,65 @@ func (d *Device) apply(in g.ApplyRequest) g.Receipt {
 		d.next()
 		out.Results = append(out.Results, r)
 	}
-	for _, u := range in.Upsert {
+	conflicts := d.conflicts(in.Upsert)
+	// Only uncontested new IDs can consume capacity. Allocate in byte order.
+	ordered := slices.Clone(in.Upsert)
+	slices.SortFunc(ordered, func(a, b g.Upsert) int { return strings.Compare(a.Mapping.MappingID, b.Mapping.MappingID) })
+	for _, u := range ordered {
+		if reason := conflicts[u.Mapping.MappingID]; reason != "" {
+			out.Results = append(out.Results, g.Result{MappingID: u.Mapping.MappingID, Operation: u.Intent, Outcome: "Rejected", Reason: &reason})
+			continue
+		}
 		out.Results = append(out.Results, d.create(in.ExpectedRevision, u))
 	}
 	out.Header = d.header()
 	return out
+}
+
+// This fixture advertises only static IPv4 TCP and no endpoint sharing.
+// Compare eligible newcomers before mutating state, after explicit deletes.
+func (d *Device) conflicts(batch []g.Upsert) map[string]string {
+	rejected := map[string]string{}
+	var candidates []g.Mapping
+	for _, u := range batch {
+		m := u.Mapping
+		if _, exists := d.declarations[m.MappingID]; exists || u.Intent != "Create" || d.denial(m) != "" {
+			continue
+		}
+		for _, old := range d.declarations {
+			if reason := conflict(m, old.Mapping); reason != "" {
+				rejected[m.MappingID] = reason
+				if reason == "EntryConflict" {
+					break
+				}
+			}
+		}
+		if rejected[m.MappingID] == "" {
+			candidates = append(candidates, m)
+		}
+	}
+	for i, a := range candidates {
+		for _, b := range candidates[i+1:] {
+			if reason := conflict(a, b); reason != "" {
+				for _, id := range []string{a.MappingID, b.MappingID} {
+					if rejected[id] != "EntryConflict" {
+						rejected[id] = reason
+					}
+				}
+			}
+		}
+	}
+	return rejected
+}
+
+func conflict(a, b g.Mapping) string {
+	if a.ExternalAddress == b.ExternalAddress && a.ExternalPort == b.ExternalPort {
+		return "EntryConflict"
+	}
+	if a.TargetAddress == b.TargetAddress && a.TargetPort == b.TargetPort {
+		return "UnsupportedProfile"
+	}
+	return ""
 }
 
 func (d *Device) create(base string, u g.Upsert) g.Result {
@@ -245,19 +301,9 @@ func (d *Device) create(base string, u g.Upsert) g.Result {
 		r.Reason = &reason
 		return r
 	}
-	if len(d.declarations) >= 64 {
+	if len(d.declarations) >= maxMappings {
 		r.Reason = ptr("CapacityExceeded")
 		return r
-	}
-	for _, other := range d.declarations {
-		if m.ExternalAddress == other.Mapping.ExternalAddress && m.ExternalPort == other.Mapping.ExternalPort {
-			r.Reason = ptr("EntryConflict")
-			return r
-		}
-		if m.TargetAddress == other.Mapping.TargetAddress && m.TargetPort == other.Mapping.TargetPort {
-			r.Reason = ptr("UnsupportedProfile")
-			return r
-		}
 	}
 	v := d.next()
 	now := time.Now().UTC()

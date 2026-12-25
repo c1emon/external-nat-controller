@@ -2,6 +2,7 @@ package gatewaytest
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -76,5 +77,74 @@ func TestDevice(t *testing.T) {
 	o, err = c.Observe(ctx)
 	if err != nil || !mapping.Withdrawn(m, del.ExpectedRevision, o, true) {
 		t.Fatal(o, err)
+	}
+}
+
+func TestFirstCompetition(t *testing.T) {
+	a := g.Mapping{MappingID: "a", Interface: "wan", Mode: "DNAT", Family: "IPv4", Protocol: "TCP", AddressType: "Static", ExternalAddress: "10.1.0.1", ExternalPort: 8443, TargetAddress: "10.0.0.1", TargetPort: 443}
+	for _, sameIngress := range []bool{true, false} {
+		b := a
+		b.MappingID = "b"
+		if sameIngress {
+			b.TargetPort++
+		} else {
+			b.ExternalPort++
+		}
+		for _, pair := range [][]g.Mapping{{a, b}, {b, a}} {
+			d := New()
+			apply := func(ms ...g.Mapping) g.Receipt {
+				in := g.ApplyRequest{ExpectedRevision: *d.header().Revision, Delete: []string{}}
+				for _, m := range ms {
+					in.Upsert = append(in.Upsert, g.Upsert{Intent: "Create", Mapping: m})
+				}
+				return d.apply(in)
+			}
+			r := apply(pair...)
+			if len(d.declarations) != 0 || *r.Revision != "10" || r.Results[0].Outcome != "Rejected" || r.Results[1].Outcome != "Rejected" {
+				t.Fatal(r)
+			}
+			if apply(a).Results[0].Outcome != "Accepted" || apply(b).Results[0].Outcome != "Rejected" || len(d.declarations) != 1 {
+				t.Fatal("lost existing owner")
+			}
+		}
+	}
+	d := New()
+	d.Deny(444)
+	b := a
+	b.MappingID = "b"
+	b.TargetPort = 444
+	r := d.apply(g.ApplyRequest{ExpectedRevision: *d.header().Revision, Upsert: []g.Upsert{{Intent: "Create", Mapping: b}, {Intent: "Create", Mapping: a}}, Delete: []string{}})
+	checkWinner(t, r, "LocalDenied")
+}
+
+func checkWinner(t *testing.T, r g.Receipt, reason string) {
+	t.Helper()
+	results := map[string]g.Result{}
+	for _, row := range r.Results {
+		results[row.MappingID] = row
+	}
+	b := results["b"]
+	if len(r.Results) != 2 || results["a"].Outcome != "Accepted" || b.Outcome != "Rejected" || b.Reason == nil || *b.Reason != reason {
+		t.Fatal("unexpected allocation", r)
+	}
+}
+
+func TestLastSlot(t *testing.T) {
+	create := func(id string, port uint16) g.Upsert {
+		return g.Upsert{Intent: "Create", Mapping: g.Mapping{MappingID: id, Interface: "wan", Mode: "DNAT", Family: "IPv4", Protocol: "TCP", AddressType: "Static", ExternalAddress: "10.1.0.1", ExternalPort: port, TargetAddress: "10.0.0.1", TargetPort: port}}
+	}
+	a, b := create("a", 443), create("b", 444)
+	for _, batch := range [][]g.Upsert{{b, a}, {a, b}} {
+		d := New()
+		var initial []g.Upsert
+		for i := 0; i < maxMappings-1; i++ {
+			initial = append(initial, create(fmt.Sprintf("old-%d", i), uint16(1000+i)))
+		}
+		d.apply(g.ApplyRequest{ExpectedRevision: "10", Upsert: initial, Delete: []string{}})
+		r := d.apply(g.ApplyRequest{ExpectedRevision: *d.header().Revision, Upsert: batch, Delete: []string{}})
+		if len(d.declarations) != maxMappings || d.declarations["a"].Mapping.MappingID != "a" {
+			t.Fatal("wrong allocation", r)
+		}
+		checkWinner(t, r, "CapacityExceeded")
 	}
 }

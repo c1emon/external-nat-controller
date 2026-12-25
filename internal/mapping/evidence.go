@@ -32,12 +32,16 @@ type EndpointKey struct {
 type Entry struct {
 	Commit, Runtime      Fact
 	AppliedAt, CheckedAt time.Time
+	// Retain the last negative observation until a fresh same-version match.
+	InvalidatedAt time.Time
 }
 type Evidence struct {
 	Accepted              Fact
 	MappingVersion, Phase string
 	Uncertain             bool
 	Entries               map[EndpointKey]Entry
+	// History survives incomplete reads without presenting stale entries.
+	history map[EndpointKey]Entry
 }
 
 func affected(o gateway.Observation, id string) bool {
@@ -51,14 +55,41 @@ func affected(o gateway.Observation, id string) bool {
 	}
 	return false
 }
+
+// A known partial runtime read does not revoke a prior commit. An
+// unrecognized coverage limitation cannot safely be scoped that narrowly.
+func unknownCoverage(c gateway.Coverage) bool {
+	for _, reason := range c.Reasons {
+		if reason != "EvidenceIncomplete" || c.Runtime {
+			return true
+		}
+	}
+	return false
+}
+
+func unknownDeclaration(reasons []string) bool {
+	for _, reason := range reasons {
+		switch reason {
+		case "WaitingForAddress", "Stabilizing", "CapacityExceeded", "EntryConflict":
+			continue
+		default:
+			return true
+		}
+	}
+	return false
+}
 func trusted(o gateway.Observation) bool {
 	return o.APIVersion == "v1" && o.Revision != nil && gateway.ValidVersion(*o.Revision) && o.Valid()
 }
 
 // Inspect correlates a single recorded logical version with a fresh view
-// from the same verified gateway. A lost receipt never implies rejection.
-func Inspect(in Intent, o gateway.Observation, previous map[EndpointKey]Entry) Evidence {
+// from the same verified gateway. Pass the previous result for this intent,
+// including after an incomplete read. A lost receipt never implies rejection.
+func Inspect(in Intent, o gateway.Observation, previous *Evidence) Evidence {
 	out := Evidence{Uncertain: true}
+	if previous != nil {
+		out.history = previous.history
+	}
 	if !in.Mapping.Valid() || !gateway.ValidVersion(in.BaseRevision) || !trusted(o) || gateway.Compare(*o.Revision, in.BaseRevision) < 0 || !o.Coverage.Declarations {
 		return out
 	}
@@ -76,55 +107,75 @@ func Inspect(in Intent, o gateway.Observation, previous map[EndpointKey]Entry) E
 		out.Accepted = Yes
 		out.MappingVersion = d.MappingVersion
 		out.Phase = d.Phase
-		out.Uncertain = affected(o, id) || len(d.Deviations) > 0
+		limited := unknownCoverage(o.Coverage) || unknownDeclaration(d.Reasons)
+		blocked := affected(o, id) || len(d.Deviations) > 0 || limited
+		out.Uncertain = blocked
 		out.Entries = map[EndpointKey]Entry{}
 		for _, ep := range d.Endpoints {
 			addr := netip.MustParseAddr(ep.Address)
 			if in.Mapping.AddressType != "Dynamic" && addr != netip.MustParseAddr(in.Mapping.ExternalAddress) {
-				return Evidence{Uncertain: true}
+				return Evidence{Uncertain: true, history: out.history}
 			}
 			key := EndpointKey{id, d.MappingVersion, addr, ep.EndpointVersion}
-			entry := Entry{AppliedAt: previous[key].AppliedAt, CheckedAt: previous[key].CheckedAt}
-			if ep.Commit.Result == "Succeeded" {
-				if entry.AppliedAt.IsZero() {
-					entry.AppliedAt = *ep.Commit.AppliedAt
-				}
-				if entry.AppliedAt.Equal(*ep.Commit.AppliedAt) && !out.Uncertain {
-					entry.Commit = Yes
-				}
-			} else if ep.Commit.Result == "Failed" {
-				entry.Commit = No
-			}
-			if o.Coverage.Runtime || ep.Runtime.Result == "Missing" || ep.Runtime.Result == "Mismatch" {
-				switch ep.Runtime.Result {
-				case "Match":
-					entry.Runtime = Yes
-					if entry.Commit == Yes && !ep.Runtime.CheckedAt.Before(entry.AppliedAt) && d.Phase == "Active" && ep.Runtime.CheckedAt.After(entry.CheckedAt) {
-						entry.CheckedAt = *ep.Runtime.CheckedAt
-					}
-				case "Missing", "Mismatch":
-					entry.Runtime = No
-					entry.Commit = No
-				}
-			}
-			if d.Phase == "Stopped" {
-				entry.Commit = No
-			}
+			entry, uncertain := inspectEntry(ep, out.history[key], d.Phase, o.Coverage.Runtime, limited, blocked)
+			out.Uncertain = out.Uncertain || uncertain
 			out.Entries[key] = entry
 		}
+		out.history = out.Entries
 		return out
 	}
-	if !affected(o, id) && gateway.Compare(*o.Revision, in.BaseRevision) > 0 {
+	if !unknownCoverage(o.Coverage) && !affected(o, id) && gateway.Compare(*o.Revision, in.BaseRevision) > 0 {
 		out.Accepted = No
 		out.Uncertain = false
+		out.history = nil
 	}
 	return out
+}
+
+func inspectEntry(ep gateway.Endpoint, prior Entry, phase string, complete, limited, blocked bool) (Entry, bool) {
+	e := prior
+	e.Commit, e.Runtime = Unknown, Unknown
+	uncertain := len(ep.Reasons) != 0
+	if ep.Commit.Result == "Succeeded" {
+		if e.AppliedAt.IsZero() {
+			e.AppliedAt = *ep.Commit.AppliedAt
+		}
+		if !e.AppliedAt.Equal(*ep.Commit.AppliedAt) {
+			uncertain = true
+		}
+	}
+	switch ep.Runtime.Result {
+	case "Missing", "Mismatch":
+		e.Runtime = No
+		if ep.Runtime.CheckedAt.After(e.InvalidatedAt) {
+			e.InvalidatedAt = *ep.Runtime.CheckedAt
+		}
+	case "Match":
+		at := ep.Runtime.CheckedAt
+		if at.Before(e.AppliedAt) || at.Before(e.CheckedAt) || (!e.InvalidatedAt.IsZero() && !at.After(e.InvalidatedAt)) {
+			uncertain = true
+		}
+		if complete && !limited && !uncertain {
+			e.Runtime = Yes
+			if !blocked && phase == "Active" && ep.Commit.Result == "Succeeded" {
+				e.InvalidatedAt = time.Time{}
+				e.CheckedAt = *at
+			}
+		}
+	}
+	switch {
+	case phase == "Stopped" || ep.Commit.Result == "Failed" || e.Runtime == No || !e.InvalidatedAt.IsZero():
+		e.Commit = No
+	case ep.Commit.Result == "Succeeded" && !blocked && !uncertain:
+		e.Commit = Yes
+	}
+	return e, uncertain
 }
 
 // Withdrawn requires a version fence beyond the last possible write plus
 // a complete observation. Callers must separately exclude outstanding writers.
 func Withdrawn(original gateway.Mapping, lastWriteBase string, o gateway.Observation, writersExcluded bool) bool {
-	if !writersExcluded || !original.Valid() || !gateway.ValidVersion(lastWriteBase) || !trusted(o) || gateway.Compare(*o.Revision, lastWriteBase) <= 0 || !o.Coverage.Declarations || !o.Coverage.Runtime || affected(o, original.MappingID) {
+	if !writersExcluded || !original.Valid() || !gateway.ValidVersion(lastWriteBase) || !trusted(o) || gateway.Compare(*o.Revision, lastWriteBase) <= 0 || !o.Coverage.Declarations || !o.Coverage.Runtime || unknownCoverage(o.Coverage) || affected(o, original.MappingID) {
 		return false
 	}
 	for _, d := range o.Mappings {

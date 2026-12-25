@@ -120,7 +120,33 @@ func TestLocalAPI(t *testing.T) {
 					t.Errorf("expected immutable %s: %v", bad, err)
 				}
 			}
-			if tc.kind == "NATMapping" {
+			switch tc.kind {
+			case "NATGateway":
+				spec := gateway + `"externalIPGroups":[{"name":"wan-v6","family":"IPv6","mode":"Dynamic","interface":"wan6"}]`
+				dynamicGroup, err := create(spec, "dynamic")
+				if err != nil {
+					t.Fatal(err)
+				}
+				assertSpec(dynamicGroup, spec)
+			case "NATGatewayAction":
+				for name, spec := range map[string]string{
+					"cleanup":  cleanup + `[{"entryID":"a","incidentID":"i"},{"entryID":"b","incidentID":"j"}]`,
+					"freeze":   `"gateway":"edge","action":"Freeze","group":"public-v4","confirmationID":"x"`,
+					"unfreeze": `"gateway":"edge","action":"Unfreeze","firewall":true,"confirmationID":"y"`,
+				} {
+					action, err := create(spec, name)
+					if err != nil {
+						t.Fatalf("%s: %v", name, err)
+					}
+					assertSpec(action, spec)
+				}
+			case "VIPReservation":
+				released, err := api.Patch(ctx, "good", types.MergePatchType, []byte(`{"spec":{"intent":"Release","requestID":"2"}}`), metav1.PatchOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				assertSpec(released, strings.Replace(tc.spec, `"intent":"Reserve","requestID":"1"`, `"intent":"Release","requestID":"2"`, 1))
+			case "NATMapping":
 				for _, fields := range []string{`{"families":null,"externalIPGroupRefs":null}`, `{}`} {
 					u, err = api.Patch(ctx, "good", types.JSONPatchType, []byte(`[{"op":"replace","path":"/spec/mappings/0","value":`+fields+`}]`), metav1.PatchOptions{})
 					if err != nil {

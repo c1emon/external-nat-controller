@@ -82,12 +82,12 @@ func TestRecovery(t *testing.T) {
 	later := time.Unix(20, 0)
 	ep := &o.Mappings[0].Endpoints[0]
 	ep.Commit.AppliedAt = &later
-	if got := Inspect(in, o, first.Entries).Entries[k]; got.Commit != Unknown || got.AppliedAt != old.AppliedAt {
+	if got := Inspect(in, o, &first).Entries[k]; got.Commit != Unknown || got.AppliedAt != old.AppliedAt {
 		t.Fatal(got)
 	}
 	ep.EndpointVersion = "13"
 	k.EndpointVersion = "13"
-	if got := Inspect(in, o, first.Entries).Entries[k]; got.AppliedAt != later {
+	if got := Inspect(in, o, &first).Entries[k]; got.AppliedAt != later {
 		t.Fatal(got)
 	}
 	ep.Address = "2001:db8::2"
@@ -163,5 +163,102 @@ func TestContraryEvidence(t *testing.T) {
 	in.MappingVersion = "12"
 	if got := Inspect(in, o, nil); got.Accepted != Unknown || !got.Uncertain {
 		t.Fatal(got)
+	}
+}
+
+func TestSameVersionRecovery(t *testing.T) {
+	for _, negative := range []string{"Missing", "Mismatch"} {
+		t.Run(negative, func(t *testing.T) {
+			in, o := view()
+			ep := &o.Mappings[0].Endpoints[0]
+			first := Inspect(in, o, nil)
+			var k EndpointKey
+			for k = range first.Entries {
+			}
+			prev := first
+			for _, step := range []struct {
+				result          string
+				sec             int64
+				complete        bool
+				commit, runtime Fact
+			}{
+				{negative, 20, true, No, No},
+				{"Unknown", 0, true, No, Unknown},
+				{"Match", 21, false, No, Unknown},
+				{"Match", 15, true, No, Unknown},
+				{"Match", 20, true, No, Unknown},
+				{"Match", 30, true, Yes, Yes},
+			} {
+				ep.Runtime.Result = step.result
+				ep.Runtime.CheckedAt = nil
+				if step.sec != 0 {
+					at := time.Unix(step.sec, 0)
+					ep.Runtime.CheckedAt = &at
+				}
+				o.Coverage.Runtime = step.complete
+				got := Inspect(in, o, &prev)
+				e := got.Entries[k]
+				wantTime := int64(10)
+				if step.commit == Yes {
+					wantTime = 30
+				}
+				if e.Commit != step.commit || e.Runtime != step.runtime || e.AppliedAt.Unix() != 10 || e.CheckedAt.Unix() != wantTime {
+					t.Fatalf("%+v: %+v", step, e)
+				}
+				prev = got
+				if step.result == negative {
+					partial := o
+					partial.Coverage.Declarations = false
+					partial.Mappings = nil
+					prev = Inspect(in, partial, &prev)
+					if !prev.Uncertain || len(prev.Entries) != 0 {
+						t.Fatal("stale display after partial read")
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestDiagnosticScope(t *testing.T) {
+	for _, scope := range []string{"coverage", "declaration", "endpoint", "before-commit"} {
+		t.Run(scope, func(t *testing.T) {
+			in, o := view()
+			d := &o.Mappings[0]
+			other := d.Endpoints[0]
+			other.Address = "2001:db8::2"
+			d.Endpoints = append(d.Endpoints, other)
+			future := []string{"FutureFault"}
+			switch scope {
+			case "coverage":
+				o.Coverage.Reasons = future
+			case "declaration":
+				d.Reasons = future
+			case "endpoint":
+				d.Endpoints[0].Reasons = future
+			case "before-commit":
+				early := time.Unix(9, 0)
+				d.Endpoints[0].Runtime.CheckedAt = &early
+			}
+			got := Inspect(in, o, nil)
+			if !got.Uncertain || len(got.Entries) != 2 {
+				t.Fatal(got)
+			}
+			for key, e := range got.Entries {
+				if key.Address.String() == other.Address && (scope == "endpoint" || scope == "before-commit") {
+					if e.Commit != Yes || e.Runtime != Yes {
+						t.Fatal("unrelated endpoint", e)
+					}
+				} else if e.Runtime == Yes || !e.CheckedAt.IsZero() || scope != "before-commit" && e.Commit == Yes {
+					t.Fatal("invalid success", e)
+				}
+			}
+		})
+	}
+	in, o := view()
+	o.Mappings = nil
+	o.Coverage.Reasons = []string{"FutureFault"}
+	if Withdrawn(in.Mapping, "9", o, true) || Inspect(in, o, nil).Accepted != Unknown {
+		t.Fatal("unknown coverage cleared responsibility")
 	}
 }

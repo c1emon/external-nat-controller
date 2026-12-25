@@ -190,12 +190,44 @@ func (r Result) valid(base, current string) bool {
 	if r.Outcome != "Accepted" && r.MappingVersion != nil && Compare(*r.MappingVersion, base) > 0 {
 		return false
 	}
+	// A batch revision can advance for another ID. Effects describe only
+	// the operation on this ID, including when its outcome is uncertain.
+	for _, effect := range r.Effects {
+		if r.Outcome == "Unchanged" {
+			return false
+		}
+		switch effect {
+		case "RevisionAdvanced":
+			if current == base {
+				return false
+			}
+		case "OpeningStarted", "CommitSaved", "MappingSaved":
+			if !one(r.Operation, "Create", "Restore") || r.Outcome == "Rejected" {
+				return false
+			}
+		case "MetadataSaved":
+			if r.Operation == "Delete" || r.Outcome == "Rejected" {
+				return false
+			}
+		case "RecoveryBlocked", "WithdrawalVerified":
+			if r.Operation == "Update" {
+				return false
+			}
+		case "DeclarationRemoved":
+			if r.Operation != "Delete" || r.MappingVersion == nil || r.Outcome == "Rejected" {
+				return false
+			}
+		}
+	}
 	switch r.Outcome {
 	case "Accepted":
 		return one(r.Operation, "Create", "Restore") && r.MappingVersion != nil && Compare(*r.MappingVersion, base) > 0
 	case "Updated":
-		return r.Operation == "Update" && r.MappingVersion != nil
+		return r.Operation == "Update" && r.MappingVersion != nil && Compare(current, base) > 0
 	case "Deleted":
+		if r.MappingVersion == nil && (len(r.Effects) != 2 || !subset(r.Effects, "RevisionAdvanced", "WithdrawalVerified")) {
+			return false
+		}
 		return r.Operation == "Delete" && Compare(current, base) > 0 && r.Reason == nil
 	case "Unchanged":
 		return r.Operation != "Delete" && r.MappingVersion != nil

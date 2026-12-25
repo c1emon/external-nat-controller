@@ -118,7 +118,12 @@ type VIPReservation struct {
 }
 
 type VIPReservationStatus struct {
-	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+	RequestID          string       `json:"requestID,omitempty"`
+	Result             string       `json:"result,omitempty"`
+	Reason             string       `json:"reason,omitempty"`
+	Message            string       `json:"message,omitempty"`
+	LastTransitionTime *metav1.Time `json:"lastTransitionTime,omitempty"`
+	ObservedGeneration int64        `json:"observedGeneration,omitempty"`
 }
 
 // +kubebuilder:object:root=true

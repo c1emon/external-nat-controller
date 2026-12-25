@@ -24,6 +24,8 @@ type operation struct {
 	Risks                                              []gateway.Risk
 }
 type responsibility struct {
+	RenewID               string
+	Creating, Invalidated bool
 	mapping.Candidate
 	Service                           client.ObjectKey
 	Generation                        int64

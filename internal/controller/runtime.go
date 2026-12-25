@@ -160,6 +160,9 @@ func Setup(m ctrl.Manager, ns string, ready healthz.Checker, run Process) error 
 			}
 		}
 		switch x := o.(type) {
+		case *api.VIPReservation:
+			gateways()
+			add(o.GetAnnotations()[purpose])
 		case *api.NATMapping:
 			add(string(x.Spec.Gateway))
 		case *api.NATGatewayAction:
@@ -199,6 +202,7 @@ func Setup(m ctrl.Manager, ns string, ready healthz.Checker, run Process) error 
 	skip := true
 	return ctrl.NewControllerManagedBy(m).Named("natgateway").WithOptions(controller.Options{MaxConcurrentReconciles: 4, SkipNameValidation: &skip}).
 		Watches(&api.NATGateway{}, route, changed).Watches(&api.NATGatewayAction{}, route, changed).Watches(&api.NATMapping{}, route, changed).
+		Watches(&api.VIPReservation{}, route, builder.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
 		Watches(&core.Service{}, route, builder.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
 		WatchesMetadata(&core.Secret{}, route).WatchesMetadata(&core.ConfigMap{}, route).
 		Complete(reconcile.Func(func(ctx context.Context, r ctrl.Request) (ctrl.Result, error) {

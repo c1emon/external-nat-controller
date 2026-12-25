@@ -98,9 +98,20 @@ spec:
               rule: self.intent == oldSelf.intent || self.requestID != oldSelf.requestID
           status:
             properties:
+              lastTransitionTime:
+                format: date-time
+                type: string
+              message:
+                type: string
               observedGeneration:
                 format: int64
                 type: integer
+              reason:
+                type: string
+              requestID:
+                type: string
+              result:
+                type: string
             type: object
         required:
         - spec

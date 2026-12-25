@@ -129,9 +129,24 @@ spec:
               rule: self.serviceRef == oldSelf.serviceRef && self.gateway == oldSelf.gateway
           status:
             properties:
+              decisions:
+                items:
+                  properties:
+                    index:
+                      format: int32
+                      type: integer
+                    reason:
+                      type: string
+                  required:
+                  - index
+                  - reason
+                  type: object
+                type: array
               observedGeneration:
                 format: int64
                 type: integer
+              reason:
+                type: string
             type: object
         required:
         - spec

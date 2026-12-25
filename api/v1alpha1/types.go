@@ -25,7 +25,9 @@ type NATMapping struct {
 }
 
 type NATMappingStatus struct {
-	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+	Reason             string     `json:"reason,omitempty"`
+	Decisions          []Decision `json:"decisions,omitempty"`
+	ObservedGeneration int64      `json:"observedGeneration,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -130,4 +132,9 @@ type ActionEntry struct {
 	CleanupEntry `json:",inline"`
 	Result       string `json:"result"`
 	Reason       string `json:"reason"`
+}
+
+type Decision struct {
+	Index  int32  `json:"index"`
+	Reason string `json:"reason"`
 }

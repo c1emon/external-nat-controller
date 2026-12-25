@@ -175,6 +175,7 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (time.Duration
 		}
 		in.Old = db.Prior(b.Name)
 		active.input = in
+		active.invalidate(ctx)
 	}
 	// A failed management write blocks expansion but not independently
 	// provable local revocations. Discard the failed writer's local copy.

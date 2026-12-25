@@ -13,14 +13,14 @@ func TestPartialNegative(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v := responsibility{Candidate: mapping.Candidate{Owner: owner, Mapping: m}, Base: "1"}
+	v := responsibility{Candidate: mapping.Candidate{Owner: owner, Mapping: m}, Base: "1", Rejection: "Rejected", RetryAfter: time.Unix(80, 0)}
 	now := time.Unix(100, 0)
 	rev := "4"
 	off := false
 	ep := gateway.Endpoint{Address: m.ExternalAddress, Category: "GlobalUnicast", EndpointVersion: "3", Commit: gateway.Commit{Result: "Succeeded", AppliedAt: &now}, Runtime: gateway.Runtime{Result: "Match", CheckedAt: &now}}
 	o := gateway.Observation{Header: gateway.Header{APIVersion: "v1", Revision: &rev}, Coverage: gateway.Coverage{Declarations: true, Runtime: true, Risks: true}, Protection: gateway.Protection{Complete: true, EmergencyDisabled: &off, Retiring: &off}, Mappings: []gateway.Declaration{{Mapping: m, BaseRevision: "1", MappingVersion: "2", Phase: "Active", Endpoints: []gateway.Endpoint{ep}}}}
 	v.inspect(o, true)
-	if v.Version != "2" || len(v.History) != 1 || v.History[0].Commit != mapping.Yes {
+	if v.Rejection != "" || !v.RetryAfter.IsZero() || v.Version != "2" || len(v.History) != 1 || v.History[0].Commit != mapping.Yes {
 		t.Fatal("acceptance")
 	}
 	o.Coverage.Declarations = false
@@ -33,7 +33,7 @@ func TestPartialNegative(t *testing.T) {
 	o.Coverage.Declarations = true
 	entry.Runtime.Result = "Match"
 	v.inspect(o, true)
-	if v.History[0].Commit != mapping.No {
+	if v.History[len(v.History)-1].Commit != mapping.No {
 		t.Fatal("equal match")
 	}
 	later := now.Add(time.Second)
@@ -45,7 +45,13 @@ func TestPartialNegative(t *testing.T) {
 	entry.EndpointVersion = "4"
 	entry.Runtime.Result = "Missing"
 	v.inspect(o, false)
-	if v.EndpointVersion != "4" || v.History[0].Commit != mapping.No {
+	if v.EndpointVersion != "4" || v.History[len(v.History)-1].Commit != mapping.No {
 		t.Fatal("old version")
+	}
+	entry.EndpointVersion = "3"
+	entry.Runtime.Result = "Match"
+	v.inspect(o, true)
+	if v.EndpointVersion != "4" || len(v.History) != 2 || v.History[1].InvalidatedAt.IsZero() {
+		t.Fatal("late success replaced newer failure")
 	}
 }

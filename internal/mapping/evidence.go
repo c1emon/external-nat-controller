@@ -197,7 +197,12 @@ func (e Evidence) History() []History {
 	for k, v := range e.history {
 		h = append(h, History{k, v})
 	}
-	slices.SortFunc(h, func(a, b History) int { return a.Address.Compare(b.Address) })
+	slices.SortFunc(h, func(a, b History) int {
+		if n := a.Address.Compare(b.Address); n != 0 {
+			return n
+		}
+		return gateway.Compare(a.EndpointVersion, b.EndpointVersion)
+	})
 	return h
 }
 func RestoreHistory(in Intent, h []History) (Evidence, bool) {

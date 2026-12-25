@@ -128,6 +128,8 @@ func (e *Engine) submit(ctx context.Context, cl *gateway.Client, g *api.NATGatew
 		switch result.Outcome {
 		case "Accepted":
 			v.Version = *result.MappingVersion
+			v.RetryAfter = time.Time{}
+			v.Rejection = ""
 			resolved = true
 		case "Rejected", "Failed":
 			if create && result.MappingVersion == nil && len(out.Risks) == 0 && len(result.Effects) == 0 {
@@ -139,6 +141,8 @@ func (e *Engine) submit(ctx context.Context, cl *gateway.Client, g *api.NATGatew
 		}
 	}
 	if resolved && v.Base == "" {
+		v.RetryAfter = time.Now().UTC().Add(30 * time.Second)
+		v.Rejection = result.Outcome
 		v.Op = nil
 		return e.persist(ctx, r)
 	}

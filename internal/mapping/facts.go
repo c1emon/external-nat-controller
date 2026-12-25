@@ -3,6 +3,7 @@ package mapping
 import "external-nat.clemon.icu/controller/internal/gateway"
 
 type Facts struct {
+	Additional         *gateway.Observation
 	Failed, WriteRetry bool
 	Capabilities       gateway.Capabilities
 	Status             gateway.Status

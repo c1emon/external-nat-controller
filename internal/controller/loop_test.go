@@ -126,9 +126,14 @@ func TestClosedLoop(t *testing.T) {
 					t.Fatal("independent reservation")
 				}
 			} else {
+				if count() != 1 {
+					t.Fatal("replayed")
+				}
+				oldRequest := x.Spec.RequestID
 				signal("Invalidated", 0)
+				eventually(t, "invalidation withdraws without app deletion", func() bool { return count() == 2 && reserve("Reserve") && x.Spec.RequestID != oldRequest })
 			}
-			if count() != 1 {
+			if mode == "Independent" && count() != 1 {
 				t.Fatal("replayed")
 			}
 			must(t, c.Delete(ctx, svc))

@@ -61,6 +61,9 @@ func TestProbe(t *testing.T) {
 			defer c.Close()
 			req := candidates()
 			f := probe(context.Background(), c, req)
+			if tc.new == "missing" && (f.Additional == nil || len(f.Decisions) != 2) {
+				t.Fatal("partial check lost observation")
+			}
 			if f.Reason != tc.reason || tc.new == "Unsupported" && len(d.Calls()) != 1 {
 				t.Fatal(f.Reason, d.Calls())
 			}

@@ -5,6 +5,7 @@ import (
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/mapping"
+	"time"
 )
 
 type cycle struct {
@@ -65,8 +66,10 @@ func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) er
 				continue
 			}
 			for _, v := range r.Entries {
-				p := v.prior()
-				v.History = mapping.Contrary(p.Intent, f.Observation, p.Evidence).History()
+				if f.Additional != nil {
+					v.negative(*f.Additional)
+				}
+				v.negative(f.Observation)
 			}
 			if err := c.changedRecord(ctx, r); err != nil {
 				return err
@@ -85,6 +88,9 @@ func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) er
 		for _, v := range r.Entries {
 			if v.Base == "" || v.Withdrawn {
 				continue
+			}
+			if f.Additional != nil {
+				v.negative(*f.Additional)
 			}
 			v.inspect(f.Observation, eligible(q, v, f, plans, c.snap.Current) && c.protected(ctx, v))
 			v.withdraw(f.Observation, c.writer.check(ctx))
@@ -112,7 +118,7 @@ func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) er
 			continue
 		}
 		v := r.Entries[p.Mapping.MappingID]
-		if v == nil || v.Cleaning || v.Reservation != p.Reservation || !c.protected(ctx, v) {
+		if v == nil || v.RetryAfter.After(time.Now()) || v.Cleaning || v.Reservation != p.Reservation || !c.protected(ctx, v) {
 			continue
 		}
 		q := c.request(r.AppUID)
@@ -150,7 +156,7 @@ func (c *cycle) exit(ctx context.Context, f mapping.Facts) error {
 			}
 		}
 	}
-	if clearView(f.Observation) {
+	if clearView(f.Observation) || c.batch.Gateway == nil || c.batch.Gateway.DeletionTimestamp != nil {
 		if err := c.released(ctx, c.db, c.batch.Name); err != nil {
 			return err
 		}
@@ -171,4 +177,42 @@ func (c *cycle) send(ctx context.Context, cl *gateway.Client, g *api.NATGateway,
 	}
 	defer func() { cl.BeforeSend = before }()
 	return c.submit(ctx, cl, g, c.db, a, v, f, check)
+}
+
+// Best effort before any management request. A failed status update must
+// never discard the cleanup decision or postpone an independently safe delete.
+func (c *cycle) invalidate(ctx context.Context) {
+	for _, q := range c.input.Requests {
+		a := q.App
+		if len(a.Status.Mappings) == 0 && len(a.Status.Decisions) == 0 {
+			continue
+		}
+		reason := q.Reason
+		if a.DeletionTimestamp != nil && reason == "" {
+			reason = "Withdrawn"
+		}
+		if rec := c.db[string(a.UID)]; rec != nil && reason == "" {
+			for _, m := range a.Status.Mappings {
+				if v := rec.Entries[m.MappingID]; v != nil && v.Cleaning {
+					reason = "Cleaning"
+					break
+				}
+			}
+		}
+		if reason == "" {
+			continue
+		}
+		copy := a.DeepCopy()
+		copy.Status.Mappings = nil
+		copy.Status.Decisions = nil
+		copy.Status.ObservedGeneration = a.Generation
+		copy.Status.Reason = reason
+		copy.Status.Eligible = "False"
+		if reason == "PolicyUnknown" || reason == "DependencyUnknown" || reason == "ServiceUnknown" {
+			copy.Status.Eligible = "Unknown"
+		}
+		if c.Client.Status().Update(ctx, copy) == nil {
+			*a = *copy
+		}
+	}
 }

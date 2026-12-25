@@ -146,10 +146,15 @@ func probe(ctx context.Context, r reads, requests []mapping.Request) mapping.Fac
 	}
 	if partial {
 		o, err := r.Observe(ctx)
+		if err == nil {
+			f.Additional = &o
+		}
 		if failed(err) || !same(o.Header) || !mapping.CompleteCoverage(o.Coverage) || !protected(o.Protection) || len(o.Risks) != 0 {
 			f.Revision = ""
 			return f
 		}
+		first := f.Observation
+		f.Additional = &first
 		f.Observation = o
 	}
 	f.Reason = ""

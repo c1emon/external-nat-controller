@@ -12,6 +12,7 @@ import (
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"strings"
+	"time"
 )
 
 const prefix = "external-nat-mapping-"
@@ -24,6 +25,8 @@ type operation struct {
 	Risks                                              []gateway.Risk
 }
 type responsibility struct {
+	RetryAfter             time.Time
+	Rejection              string
 	Phase, EndpointVersion string
 	Deviations             []gateway.Deviation
 	CreateOp               *operation

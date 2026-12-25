@@ -51,3 +51,34 @@ func TestSubmit(t *testing.T) {
 		t.Fatal("lost create")
 	}
 }
+
+func TestFenceUnknownCreate(t *testing.T) {
+	e, g, a, db, p, _ := fixture(t, "Independent")
+	ctx := t.Context()
+	r := db[string(a.UID)]
+	v := r.Entries[p.Mapping.MappingID]
+	_, err := e.managed(ctx, g, nil, &authVersions{}, func(cl *gateway.Client, f mapping.Facts) error {
+		v.Base = f.Revision
+		v.Op = &operation{Kind: "Create", Pending: true, ID: "late", Round: "old", Expected: f.Revision, Term: "old"}
+		must(t, e.persist(ctx, r))
+		v.withdraw(f.Observation, true)
+		if v.Withdrawn {
+			t.Fatal("empty observe")
+		}
+		return e.submit(ctx, cl, g, db, a, v, f, func() bool { return true })
+	})
+	must(t, err)
+	if v.Withdrawn || v.Op.Kind != "Delete" || v.CreateOp == nil || !v.CreateOp.Pending {
+		t.Fatal("lost fence")
+	}
+	f, err := e.poll(ctx, g, nil)
+	must(t, err)
+	v.withdraw(f.Observation, false)
+	if v.Withdrawn {
+		t.Fatal("writer exclusion")
+	}
+	v.withdraw(f.Observation, true)
+	if !v.Withdrawn || v.CreateOp.Pending {
+		t.Fatal("unresolved")
+	}
+}

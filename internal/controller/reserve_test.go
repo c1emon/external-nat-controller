@@ -107,3 +107,30 @@ func TestReserve(t *testing.T) {
 		t.Fatal("stale confirmation")
 	}
 }
+
+func TestReserveDeletedBeforeBind(t *testing.T) {
+	e, _, a, db, p, _ := fixture(t, "Cooperative")
+	ctx := t.Context()
+	r := db[string(a.UID)]
+	v := r.Entries[p.Mapping.MappingID]
+	x, err := e.reservation(ctx, p.Candidate)
+	must(t, err)
+	v.ReservationUID = ""
+	v.ReservationGeneration = 0
+	v.Creating = true
+	must(t, e.persist(ctx, r))
+	must(t, e.Client.Delete(ctx, x))
+	must(t, e.refresh(ctx, db))
+	if v.Creating || v.ReservationUID != string(x.UID) || v.ReservationGeneration != 2 || e.protected(ctx, v) {
+		t.Fatal("lost in-flight reserve")
+	}
+	v.Cleaning = true
+	v.withdraw(gateway.Observation{}, true)
+	must(t, e.persist(ctx, r))
+	for range 2 {
+		must(t, e.handoff(ctx, db, r, v, gateway.Observation{}, nil))
+	}
+	if len(r.Entries) != 0 {
+		t.Fatal("stuck handoff")
+	}
+}

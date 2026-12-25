@@ -136,7 +136,7 @@ func (e *Engine) bind(ctx context.Context, r *record, v *responsibility, x *api.
 			}
 		}
 	}
-	if v.Creating && x.Spec == v.spec() && protectedObject(x) && x.UID != "" && x.Generation == 1 && x.Annotations[purpose] == r.Gateway {
+	if v.Creating && x.Spec == v.spec() && protectedObject(x) && x.UID != "" && (x.Generation == 1 || x.Generation == 2 && x.DeletionTimestamp != nil) && x.Annotations[purpose] == r.Gateway {
 		v.ReservationUID = string(x.UID)
 		v.ReservationGeneration = x.Generation
 		v.Creating = false

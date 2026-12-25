@@ -94,6 +94,8 @@ Controller 正式客户端使用本地 TLS 替身，插件在隔离 OPNsense 来
 
 - [主线测试](../internal/controller/loop_test.go)使用实际 Manager、Webhook、隔离 API Server、合成凭据、本地 TLS 替身及测试代码模拟的 LB 状态。独立模式覆盖等待 Service、8443 → 443、创建回执丢失后重读、竞争者不得抢占、Service 和申请删除。协作模式覆盖错版确认、Reserved、Invalidated、Release 后重启、旧保留未删除时阻止复用，以及新请求重新确认。
 - [提交测试](../internal/controller/submit_test.go)在替身接收 apply 时检查管理轮次和逐项登记。[恢复测试](../internal/controller/journal_test.go)核对历史反证、同名替换、清单损坏和 Lease 丢失。[释放测试](../internal/controller/exit_test.go)核对未确认 Reserve 的交接和资源回收。删除会改变 CRD 对象代次，先记录匹配的 Released，再请求删除。
+- [证据回归](../internal/controller/results_test.go)验证部分观察提供的反证不会被等时成功或更旧的入口版本覆盖。补读前后的两份观察分别保留可关联的反证。已明确拒绝且没有副作用的创建按项等待 30 秒后再重算，遇到核实接纳时清除旧拒绝。
+- [保留回归](../internal/controller/reserve_test.go)覆盖首个 Reserve 已到达但 UID 尚未写回时发生误删。旧创建是否送达无法核清时保留责任。另以预先登记且可能迟到的 Create 测试纯删除推进版本、重读并排除旧写入者后才能完成撤净。
 - 仅隔离测试选择可写网关。普通命令入口没有启用设备写入的参数。Lease 采用独占创建，正常退出先停发并等待在途任务，再按 UID 和版本交还。异常退出留下的 Lease 不自动抢占，未核清的管理轮次继续阻塞全部管理请求。
 - 没有接入已有集群、实际网关或真实 LB，未证明真实转发、地址池互斥或多主隔离。M2 需插件满足 Full、读写权限和静态能力后独立联验。
 

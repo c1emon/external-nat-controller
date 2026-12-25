@@ -24,6 +24,8 @@ func (v *responsibility) inspect(o gateway.Observation, eligible bool) mapping.E
 	result := mapping.Inspect(p.Intent, o, &p.Evidence)
 	if result.Accepted == mapping.Yes {
 		v.Version = result.MappingVersion
+		v.Rejection = ""
+		v.RetryAfter = time.Time{}
 		v.Phase = result.Phase
 		if v.Op != nil && v.Op.Kind == "Create" {
 			v.Op.Pending = false
@@ -34,9 +36,10 @@ func (v *responsibility) inspect(o gateway.Observation, eligible bool) mapping.E
 			}
 		}
 		positive := eligible && !v.Cleaning && !result.Uncertain && mapping.CompleteCoverage(o.Coverage)
-		v.EndpointVersion = ""
 		for _, next := range result.History() {
-			v.EndpointVersion = next.EndpointVersion
+			if v.EndpointVersion == "" || gateway.Compare(next.EndpointVersion, v.EndpointVersion) > 0 {
+				v.EndpointVersion = next.EndpointVersion
+			}
 			if !positive {
 				var old mapping.Entry
 				for _, h := range v.History {
@@ -50,17 +53,30 @@ func (v *responsibility) inspect(o gateway.Observation, eligible bool) mapping.E
 				old.Runtime = mapping.Unknown
 				next.Entry = old
 			}
-			v.History = []mapping.History{next}
+			found := false
+			for i, h := range v.History {
+				if next.EndpointKey == h.EndpointKey {
+					v.History[i] = next
+					found = true
+					break
+				}
+			}
+			if !found {
+				v.History = append(v.History, next)
+			}
 		}
 	}
-	p = v.prior()
+	v.negative(o)
+	return result
+}
+func (v *responsibility) negative(o gateway.Observation) {
+	p := v.prior()
 	v.History = mapping.Contrary(p.Intent, o, p.Evidence).History()
 	for _, h := range v.History {
 		if !h.InvalidatedAt.IsZero() && (v.EndpointVersion == "" || gateway.Compare(h.EndpointVersion, v.EndpointVersion) > 0) {
 			v.EndpointVersion = h.EndpointVersion
 		}
 	}
-	return result
 }
 func truth(f mapping.Fact) string { return [...]string{"Unknown", "True", "False"}[f] }
 func stamp(t time.Time) string {
@@ -102,6 +118,11 @@ func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping
 		if v.Cleaning || v.Invalidated {
 			decision.Eligible = "False"
 			decision.Reason = "Cleaning"
+			continue
+		}
+		if v.Rejection != "" {
+			decision.Reason = v.Rejection
+			decision.Eligible = "False"
 			continue
 		}
 		ready := eligible(r, v, f, plans, current) && e.protected(ctx, v)
@@ -164,7 +185,7 @@ func eligible(r mapping.Request, v *responsibility, f mapping.Facts, plans []map
 	}
 	for _, choice := range r.Choices {
 		c, why := choice.Select(f.Decisions)
-		if why == "" && c.Reservation == v.Reservation && c.Mapping.MappingID == v.Mapping.MappingID {
+		if why == "" && (v.Version != "" || c.Reservation == v.Reservation) && c.Mapping.MappingID == v.Mapping.MappingID {
 			return true
 		}
 	}

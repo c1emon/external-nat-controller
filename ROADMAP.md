@@ -1,6 +1,6 @@
 # External NAT Controller 开发路线图
 
-**2026-12-25 · C1 本地验证完成，M1 待双方对照。** [M0 需求与可行性研究](README.md#验证与历史资料)已完成。[OPNsense P1](../opnsense-external-nat/docs/m14-validation.md) 已提交 `6ce77d6`，0.3.1 至 0.3.4 分轮完成设备侧静态实验。P1 采用本仓 v1-d1 初版 `42d4ef6`。Controller C1 与插件 P2 共同以 [v1-d2](docs/gateway-api.md) 和[同版样例](contracts/gateway/v1/examples/README.md)为目标，包含 `7c84fa3` 的删除回执勘误。双方对照时记录同一份 Controller 提交，P1 历史证据范围不变。
+**2026-12-25 · C1、C2 本地验证完成，M1 待双方对照。** [M0 需求与可行性研究](README.md#验证与历史资料)已完成。[OPNsense P1](../opnsense-external-nat/docs/m14-validation.md) 已提交 `6ce77d6`，0.3.1 至 0.3.4 分轮完成设备侧静态实验。P1 采用本仓 v1-d1 初版 `42d4ef6`。Controller C1 与插件 P2 共同以 [v1-d2](docs/gateway-api.md) 和[同版样例](contracts/gateway/v1/examples/README.md)为目标，包含 `7c84fa3` 的删除回执勘误。双方对照时记录同一份 Controller 提交，P1 历史证据范围不变。
 
 **首个可演示结果**　在隔离环境中，应用通过一份 `NATMapping` 将公网 TCP 8443 转发到 Service VIP 的 TCP 443。重复调谐不改规则，删除申请能确认转发已撤销，再交还端点。先用这条路径验证写入和退出，再扩展协议与平台。
 
@@ -41,7 +41,7 @@ C1 限本地单元测试、隔离 envtest 和测试替身。业务调谐、实�
 
 ## C2 业务调谐拆分
 
-已形成[工程设计](docs/c2-design.md)与[分步验收](docs/c2-design.md#分步验收)，实现尚未开始。单实例在隔离环境只读网关，生成可重算的计划。C3 完成端点保护与写前登记后才接通设备变更。
+已按[工程设计](docs/c2-design.md)完成 C2.1–C2.7 和整体复审，见[隔离验证结果](docs/acceptance.md#c2-本地验证结果)。单实例在隔离环境只读网关，生成可重算的计划。C3 完成端点保护与写前登记后才接通设备变更。
 
 | 步骤 | 交付 |
 | --- | --- |

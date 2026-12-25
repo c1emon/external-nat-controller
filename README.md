@@ -2,7 +2,7 @@
 
 让 Kubernetes 应用通过 `NATMapping` 自定义资源引用已有的 `LoadBalancer` Service，申请公网入口。多个服务可以共用一个公网 IPv4 地址，各自申请需要的 TCP 或 UDP 端口。平台管理员在 `NATGateway` 上按目标 VIP 网段配置 IPv6 防火墙放行或 DNAT。目标 IPv6 地址未匹配任何规则时，控制器报错并拒绝该项申请。
 
-**首版的 OPNsense 和 OpenWrt 均须安装网关插件。** Controller 使用[统一 Gateway API](docs/gateway-api.md)提交逻辑映射，插件在持续授权下自主跟随接口地址，核对实际转发。四种 Kubernetes 资源使用 `external-nat.clemon.icu/v1alpha1`。已确定 [C1 开发计划](ROADMAP.md#c1-基础框架拆分)，Controller 尚未编码，无可安装的 CRD 或可部署版本。见[首版需求](docs/requirements.md)。
+**首版的 OPNsense 和 OpenWrt 均须安装网关插件。** Controller 使用[统一 Gateway API](docs/gateway-api.md)提交逻辑映射，插件在持续授权下自主跟随接口地址，核对实际转发。四种 Kubernetes 资源使用 `external-nat.clemon.icu/v1alpha1`。已确定 [C1 开发计划](ROADMAP.md#c1-基础框架拆分)，Controller 正在开发，尚无可部署版本。见[首版需求](docs/requirements.md)。
 
 ## 阅读入口
 
@@ -56,3 +56,7 @@ OPNsense 首版面向经验证的 26.7 Community Edition 补丁版本。网关�
 - [防火墙挂载实验](docs/opnsense-firewall-hooks.md) · [地址诊断](docs/opnsense-ipv6-discovery.md) · [补充验证](docs/gateway-followup-validation.md)。已有隔离 VM 结果不证明完整插件、控制器联动或真实网关已验收。
 - [多厂商隔离实验](docs/gateway-api-validation.md) · [OPNsense 专项](docs/opnsense-api-validation.md) · [复现步骤](experiments/gateway-api/README.md)。
 - [PCP](docs/pcp.md) 保留为租约型协议参考。可用 `git show requirements-v1:docs/requirements.md` 查看原冻结基线。首版没有 PCP 自动回退。
+
+## 本地开发
+
+使用 Go 1.27.5。运行 `make build` 构建入口（尚未接入调谐，启动时退出），`make generate` 生成 API 代码和 CRD，`make test` 运行单元测试，`make integration` 用 setup-envtest 获取 Kubernetes 1.37.0 并启动隔离测试。首次运行需要下载依赖。测试不使用现有集群。

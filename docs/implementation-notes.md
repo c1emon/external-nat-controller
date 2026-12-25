@@ -6,9 +6,9 @@
 
 ## C1 工程基线
 
-采用 Go 和 controller-runtime，手动组织工程，用 controller-gen 生成代码和 CRD，不引入完整 Kubebuilder 脚手架。Kubernetes 1.37 是本地开发基线。初始候选为 Go 1.27.5、controller-runtime v0.25.3、Kubernetes Go 模块 v0.37.0、envtest 1.37.0。[C1.1](../ROADMAP.md#c1-基础框架拆分) 核实并固定工具版本，C7 根据实测公布支持范围。
+采用 Go 和 controller-runtime，手动组织工程，用 controller-gen 生成代码和 CRD，不引入完整 Kubebuilder 脚手架。Kubernetes 1.37 是本地开发基线。本地固定为 Go 1.27.5、controller-runtime v0.25.3、Kubernetes Go 模块 v0.37.0、envtest 1.37.0。Makefile 固定 controller-gen v0.23.0 和 setup-envtest v0.25.3，C7 根据实测公布支持范围。
 
-单 Go Module `external-nat.clemon.icu/controller`。下表为计划布局，尚未创建。
+单 Go Module `external-nat.clemon.icu/controller`。工程布局如下。
 
 | 位置 | 职责 |
 | --- | --- |

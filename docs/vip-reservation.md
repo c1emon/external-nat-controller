@@ -43,7 +43,9 @@
 
 **目标 Service 未设置 `spec.loadBalancerClass` 且默认规则选中协作模式时，`VIPReservation.spec` 也省略 `loadBalancerClass`。** 由负责默认 Service 的负载均衡控制器核对 Service UID 和完整端点分配记录，处理保留和释放。仅负责指定类名的控制器忽略该资源。
 
-**每个 Service UID 和内网端点组合对应一份集群级 `VIPReservation`。** 候选身份字段为 `spec.serviceRef.uid`、`spec.vip`、`spec.protocol`、`spec.servicePort`，与原类名一起固定，地址按规范化值比较。端点的排他检查不含 Service UID、网关、命名空间或类名，不能因换了所属对象而绕过。新 UID 即使获得同一地址，也不能继承原确认或提前占用旧端点。
+**同一内网端点在集群内使用唯一的保留名称。** Controller 仅按规范化 VIP、协议、Service 端口确定性生成 `metadata.name`（`vipr-` 加端点摘要）。Service UID、网关、命名空间及类名均不参与命名。名称唯一性辅助互斥，实际保护仍由负载均衡控制器落实。
+
+保留是对原 Service 已分配端点的保护，不再次分配 VIP。`spec.serviceRef`（含 UID）、`spec.vip`、`spec.protocol`、`spec.servicePort` 和原类名固定。遇到同名对象必须核对完整端点、原归属和保留资源 UID，禁止按名称接管。原保留完成释放和删除后，新 Service 才能创建同名保留，不能继承旧 UID 的确认。
 
 同一 Service UID 的同一端点跨网关、跨命名空间共享协作保留。不同协议、端口或 VIP 分别申请、确认、失效和释放。删除其中一份申请不得解除其他申请仍依赖的保留。删除目标 Service 或申请所在的命名空间后仍须保留这份资源。两个网关都映射同一 Service 的 TCP 443 和 UDP 443 时，共用两份保留。
 
@@ -59,7 +61,20 @@ Service 同名重建、换址或更换协议和端口后，旧 UID 或旧端点�
 
 ## 确认有效性与故障处理
 
-**每次意图变更都要能与确认一一对应。** 以下为候选字段。External NAT Controller 创建保留、失效后请求重新确认或切换为释放时，在同一次更新中写入 `spec.intent`（`Reserve` 或 `Release`）和新的 `spec.requestID`。同一次请求的重试、重启和接管沿用原 ID。重新确认即使意图仍是 `Reserve` 也必须更换 ID，使 [`metadata.generation`](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#status-subresource) 前进。
+**每次意图变更都要能与确认一一对应。** External NAT Controller 创建保留、失效后请求重新确认或切换为释放时，在同一次更新中写入 `spec.intent`（`Reserve` 或 `Release`）和新的 `spec.requestID`。同一次请求的重试、重启和接管沿用原 ID。重新确认即使意图仍是 `Reserve` 也必须更换 ID，使 [`metadata.generation`](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#status-subresource) 前进。
+
+负载均衡控制器通过一个 `status.result` 报告本次请求的结果，用 `reason`、`message` 和 `lastTransitionTime` 补充原因和变化时间。
+
+| 结果 | 含义与处理 |
+| --- | --- |
+| `Pending` | 正在处理，等待确认 |
+| `Rejected` | 明确无法保留的通用拒绝。报告原因，不创建映射，等待正常调谐重新核实，不另设占用处理或专用重试流程 |
+| `Reserved` | 已确认对原端点的保护生效，其他条件仍须检查 |
+| `Invalidated` | 已确认的保留明确失效，按下文取消资格并清理，不得用 Rejected 代替 |
+| `Released` | 已确认本次释放，含确认从未保留且旧请求不会再执行的情况 |
+| `Unknown` | 暂时无法核实，暂停相关不安全操作，保留已有责任 |
+
+除匹配本次 Release 的 Released 外，任何结果都不能作为释放确认。未得到有效保留确认前不向网关创建映射。
 
 负载均衡控制器执行前核对最新意图，完成后按资源版本条件写入 `status.observedGeneration`、`status.requestID` 和结果。写冲突时重新核实，不得将旧结果改标为新确认。只有资源 UID、Service UID、原类名、VIP、协议、Service 端口、请求 ID、代次和结果对应的意图全部匹配时，才可采纳保留或释放确认。控制器接管时也执行同一检查。释放确认核对保留资源上固定的原类名，不要求已删除或已变更的 Service 仍由原控制器负责。
 

@@ -2,7 +2,26 @@
 
 [需求总览](requirements.md) · [验收分层](acceptance.md#验收分层)
 
-这里收录候选实现、标准参数和故障注入思路。可以替换记录布局和内部写入步骤，仍须满足[映射归属](lifecycle.md#映射归属与状态变化)、[披露限制](api.md#授权规则)、[端点交接](vip-reservation.md#释放责任交接)及协议约束。涉及具体字段的回归场景随实现调整。
+下节记录已确定的 C1 工程基线。后续章节收录候选实现、标准参数和故障注入思路。记录布局和内部写入步骤可以调整，仍须满足[映射归属](lifecycle.md#映射归属与状态变化)、[披露限制](api.md#授权规则)、[端点交接](vip-reservation.md#释放责任交接)及协议约束。
+
+## C1 工程基线
+
+采用 Go 和 controller-runtime，手动组织工程，用 controller-gen 生成代码和 CRD，不引入完整 Kubebuilder 脚手架。Kubernetes 1.37 是本地开发基线。初始候选为 Go 1.27.5、controller-runtime v0.25.3、Kubernetes Go 模块 v0.37.0、envtest 1.37.0。[C1.1](../ROADMAP.md#c1-基础框架拆分) 核实并固定工具版本，C7 根据实测公布支持范围。
+
+单 Go Module `external-nat.clemon.icu/controller`。下表为计划布局，尚未创建。
+
+| 位置 | 职责 |
+| --- | --- |
+| `api/v1alpha1` | 公开四种资源及列表类型、常量、Scheme 注册和 DeepCopy。与 Controller 一起发布，不依赖内部业务包，不单拆 SDK 或生成完整 Clientset |
+| `cmd/controller` | 控制器入口。用 Makefile 组织生成、构建、单元和本地集成测试 |
+| `internal/gateway` | 独立的 v1 协议类型、通用 HTTPS 客户端和测试替身。协议与客户端不依赖 Kubernetes 类型，不嵌入设备适配或业务调谐 |
+| `internal/mapping` | 规范化身份与证据判断。只接收已核实的[业务身份](gateway-adapter-design.md#业务入口与网关配置)，缺少必要身份时停止，不能用组名或下标代替 |
+| `charts/external-nat-controller/crds/` | controller-gen 直接生成四个 CRD，复验重新生成无差异。C7 从这份清单生成独立发布物 |
+| `contracts/gateway/v1/examples/` | 共用交互样例直接作为契约测试输入，与[统一协议](gateway-api.md)一起维护 |
+
+- 使用 Go 标准库 `net/http`、`net/netip`、`encoding/json` 和 `testing`。按契约校验必要字段、类型、枚举和结果关联，允许新增可选响应字段。客户端传递已知结果、未知范围和退避信息，不自行重放写入。按网关协调业务的责任留在调谐层。
+- 替身使用内存状态、可复用的 HTTP Handler 和 `httptest` TLS 服务，记录调用顺序，按测试注入拒绝、停撤、丢回执和观察失败。只模拟统一协议的可见结果，不实现设备筛选、稳定计时、防火墙或自主恢复算法。独立进程、配置和管理接口等实际需要时再评估。
+- 用 envtest 检查[Schema 和简单 CEL](operations.md#网关准入校验)。C1 验证显式 null 在校验前不会丢失或被默认化。依赖 Webhook 的完整拒绝行为从 C2 验证。主资源不能覆盖状态与不同身份的 RBAC 分权分别验收。
 
 ## 准入与状态保护
 

@@ -2,7 +2,7 @@
 
 让 Kubernetes 应用通过 `NATMapping` 自定义资源引用已有的 `LoadBalancer` Service，申请公网入口。多个服务可以共用一个公网 IPv4 地址，各自申请需要的 TCP 或 UDP 端口。平台管理员在 `NATGateway` 上按目标 VIP 网段配置 IPv6 防火墙放行或 DNAT。目标 IPv6 地址未匹配任何规则时，控制器报错并拒绝该项申请。
 
-**首版的 OPNsense 和 OpenWrt 均须安装网关插件。** Controller 使用[统一 Gateway API](docs/gateway-api.md)提交逻辑映射，插件在持续授权下自主跟随接口地址，核对实际转发。当前处于设备实验和协议对齐阶段，尚无可部署的完整版本。见[首版需求](docs/requirements.md)。
+**首版的 OPNsense 和 OpenWrt 均须安装网关插件。** Controller 使用[统一 Gateway API](docs/gateway-api.md)提交逻辑映射，插件在持续授权下自主跟随接口地址，核对实际转发。四种 Kubernetes 资源使用 `external-nat.clemon.icu/v1alpha1`。已确定 [C1 开发计划](ROADMAP.md#c1-基础框架拆分)，Controller 尚未编码，无可安装的 CRD 或可部署版本。见[首版需求](docs/requirements.md)。
 
 ## 阅读入口
 

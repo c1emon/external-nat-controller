@@ -15,23 +15,43 @@ Controller 只实现一个 [Gateway API v1](gateway-api.md) 客户端和业务�
 - 插件按能力组合公布最终可用范围，默认单入口。Addresses 允许同端口多地址，Ports 允许同地址多端口，Combined 允许两者及混合。前两项不能推断混合。接入管理员在设备验证可以共存、独立核实并撤销后本地启用。Controller 只查能力规划，不重复许可或随映射授权。
 - 实际开放前合并检查存量、在途、待清理和本批入口。第二个地址使同一目标的两个端口形成混合时，缺 Combined 则保留合法现状并阻止扩展，离线也一样。原占用优先，首次同时竞争者均等待，不按地址序裁决。容量排序只作用于已经合规且无争议的集合。
 - 移除仍有依赖的本地能力须先收缩并核清，列明阻塞范围。意外失去能力或能力存疑时保留原归属，不自动挑选保留项，暂停受影响的新增与重建。能安全独立撤销则撤销，否则阻塞相关范围并报告。
-### 管理员侧候选字段
 
-沿用四个 CRD。以下字段名为候选，接入、授权和保护行为以[资源契约](api.md#网关接入方案)为准。应用侧不能选择凭据、厂商参数或原生规则优先级。
+### 连接和请求超时
 
-| 位置 | 建议含义 |
-| --- | --- |
-| `NATGateway.spec.provider` | 选择 OPNsense 或 OpenWrt 插件接入方式 |
-| `spec.address`、`port`、`sourceIP` | HTTPS 管理端点、管理端口和可选本地源地址。默认按系统路由，指定地址不能绑定时只阻塞该网关，不回退。管理地址不能代替公网地址 |
-| `spec.credentialsRef`、`caRef` | 按名称引用控制器命名空间内的专用网关认证 Secret 和可选信任根。按下文校验使用范围和服务端身份，禁止明文连接、跳过证书验证和向其他端点转发凭据 |
-| `spec.interface`、`externalIPGroups`、`policies`、`ipv6.rules` | 默认逻辑入口、[命名组](external-addresses.md)、业务授权及目标网段模式 |
-| `spec.checkInterval` | 控制完整核对。接口发现、稳定等待、设备巡检在插件侧配置 |
+按[网关接入配置](api.md#网关接入方案)直连 `host:port`。provider 只确定固定路径和原生认证方式。OPNsense 使用 `/api/external_nat/v1/` 和 HTTPS Basic 认证。GET 不带请求体，省略 `Content-Type`，可发送 `Accept: application/json`。POST 发送 UTF-8 JSON 对象并设置 JSON 内容类型。禁止明文、跳过证书验证和向重定向目标转发凭据。
 
-**接入配置保护。** 按[网关及组级保护](api.md#有效引用与地址组保护)核对全局唯一性、有效引用、各自的身份及未决责任。静态成员变化或接口实际换址按[地址组生命周期](external-addresses.md#匹配方式与换址)处理。声明、授权、能力及实际匹配范围缺一不可。
+网关客户端忽略 `HTTP_PROXY`、`HTTPS_PROXY` 和 `NO_PROXY`，不改变 Kubernetes 客户端的代理行为。未设置 `sourceIP` 时按系统路由连接，绑定或直连失败时仅限制该网关，禁止更换来源或通过代理回退。默认按 host 验证服务端身份。指定 `tlsServerName` 时按该 DNS 名称设置 SNI 和验证证书，不改变实际拨号目标。
 
-**凭据使用范围。** 网关管理员只能选用凭据管理员已授权给该厂商和管理端点的专用认证 Secret。凭据管理员在 Secret 侧限定用途、厂商、规范化主机与端口及允许的信任根（含使用系统信任的情形）。仅有 `NATGateway` 写权限不能修改这些限制，也不能借用逐申请 Secret 或其他设备的凭据。
+| 全局初始值 | 网关覆盖字段 | 操作 |
+| --- | --- | --- |
+| 10s | `spec.timeouts.read` | capabilities、status、interfaces、check、observe |
+| 30s | `spec.timeouts.write` | apply、resume |
 
-首次认证及凭据、信任配置变化时，控制器先在本地核对上述绑定，缺失或不符时不发送凭据。通过后仍须校验 HTTPS 服务端身份。允许同一引用下轮换凭据，换代即停用旧会话，校验通过后重建会话并复核设备与权限。不能据新凭据接管旧规则。失败只阻塞相关网关，保留原清理责任。准入不连接设备。
+按操作语义分别继承全局设置，POST 预检也用读取超时。请求超时与 `checkInterval`、设备退避分别处理。写超时保留未决责任，在允许的时间先重读，不自动延长超时或重放。仅调整超时不触发接入复验。受保护连接和组身份按[网关及组级保护](api.md#有效引用与地址组保护)核对。
+
+### 凭据绑定与轮换
+
+`credentialsRef` 指向控制器命名空间的专用认证 Secret。OPNsense 使用 `kubernetes.io/basic-auth`，`username` 和 `password` 分别由凭据管理员填入 API Key 和 API Secret。下例只展示与[示例网关](api.md#应用如何申请公网入口)对应的绑定信息，省略认证数据。
+
+```yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: edge-api
+  namespace: external-nat-system
+  annotations:
+    external-nat.clemon.icu/provider: OPNsense
+    external-nat.clemon.icu/host: "192.0.2.1"
+    external-nat.clemon.icu/port: "443"
+    external-nat.clemon.icu/tls-server-name: gateway.example.com
+    external-nat.clemon.icu/ca-ref: edge-ca
+type: kubernetes.io/basic-auth
+```
+
+- 首次认证及换代前，在本地核对专用用途、provider、规范化主机、有效端口、独立 TLS 名称和信任根。使用默认主机验证时省略双方的独立 TLS 名称。任一必要绑定缺失或不符都不发送凭据，禁止借用映射 Secret 或其他设备的凭据。
+- `spec.caRef` 指向控制器命名空间内的独立 ConfigMap，`data["ca.crt"]` 存放一个或多个 PEM CA 证书，支持共享和新旧并存。指定时仅信任该集合，缺失、为空或解析失败不回退。省略 `spec.caRef` 时须由 Secret 明确授权系统信任，候选注解写法为 `external-nat.clemon.icu/ca-ref: "@system"`。缺少注解不能默认授权。Controller 不接收 CA 私钥。
+- 只有凭据管理员可维护认证 Secret（含 annotations），信任根的写入权限也须独立受控。仅有 NATGateway 写权限不能更改这些授权。准入不连接设备。
+- 同一引用下可轮换凭据或 CA。变更后停用旧连接，重新校验绑定及 HTTPS 身份、重建会话并复核权限。失败只阻塞相关网关，保留原责任，不能凭新凭据接管旧规则。
 
 [接入确认](operations.md#确认网关能力)只确认管理连接、隔离和运维前提，设备能力以插件当前公布为准。不能用直连代替缺少的 IPv6 端口转换。
 

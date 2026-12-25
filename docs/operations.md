@@ -36,6 +36,8 @@
 
 ## 网关准入校验
 
+CRD Schema 处理类型、必填项、枚举、数值和长度约束。简单 CEL 规则处理 `families` 与 `ips` 互斥、`NATMapping.spec.serviceRef` 和 `spec.gateway` 不可变、`NATGatewayAction.spec` 不可变。端口表达式、IP 规范化、CIDR 重叠、容量与跨资源保护等复杂校验由 Webhook 和调谐共用 Go 逻辑。合法端口表达式展开数量不等时按[端口配对规则](api.md#端口一一对应)只报组错误。
+
 [Finalizer](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/) 可以延迟删除完成，但请求已被 API 接受。为保证被引用的网关可继续正常使用，首版通过 [Validating Admission Webhook](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/) 在 API 接受请求前拒绝不允许的删除和变更。
 
 | 部署方式 | API Server 访问入口 | 安装要求 |
@@ -48,7 +50,7 @@
 两种部署均按[状态写入权限](api.md#资源与策略契约)分别授予主资源和状态子资源权限。只允许控制器维护 `NATGateway/status`，包括验证、冻结、暂停、退避和退役结果。管理网关声明或创建操作资源的身份不因此获得状态写权限。
 
 - 对 `NATGateway` 的 `CREATE` 和修改接入点的 `UPDATE` 检查[接入点唯一性](api.md#网关接入方案)，排除自身，拒绝与其他注册重复的规范化管理主机及端口组合。并发准入可能同时通过，调谐时和写入前再次核对。发现重复时标记相关网关冲突，暂停新建、重建和有争议的写入，仅允许归属明确的清理。消除重复后重新核对，不自动解除已有异常暂停。
-- 对 NATGateway 删除、改接或组身份和接口变更，按[引用保护](api.md#有效引用与地址组保护)核对业务、未决、退避、暂停及退役。准入不连接设备。检查整份地址组、授权、默认组、模式及冻结限制，覆盖隐式变化。业务授权、检查周期和静态成员可以独立调整。拒绝设备侧策略、能力开关和原生参数。排除 status 子资源。
+- 对 NATGateway 删除、改接或组身份和接口变更，按[引用保护](api.md#有效引用与地址组保护)核对业务、未决、退避、暂停及退役。准入不连接设备。检查整份地址组、授权、默认组、模式及冻结限制，覆盖隐式变化。业务授权、检查周期和静态成员可以独立调整。拒绝设备侧策略、能力开关和原生参数。删除地址组后，Controller 尚未确认旧组退出时拒绝同名重建。排除 status 子资源。
 - 对 `NATMapping` 的 `CREATE` 和修改 `spec` 的 `UPDATE` 校验静态格式、字段互斥、不可变引用、[展开上限及容量](api.md#展开数量与存储容量)。对仅增加元数据体积的更新也保护后续状态及清理余量。仅写回状态、仅缩减元数据或由控制器移除专用 Finalizer 不受容量检查阻塞。修改 `spec` 时按展开规模和所需空间判断，输入字节减少不能豁免。业务用户不得写 `status`。依赖未创建不拒绝申请。新建时读取最新网关状态，区分不存在与查询失败，退役中或已退役拒绝。[冻结](#冻结和解除冻结)按业务映射逐项阻塞，不单凭冻结拒绝声明。
 - 创建、更新及 Patch 后仍存在的显式 null 不得触发地址、端口或协议默认值。真正删除字段时按省略处理。见[准入实现参考](implementation-notes.md#准入与状态保护)。
 - 独立保护 `NATMapping`、`NATGateway` 和 `VIPReservation` 上的控制器专用 Finalizer。按 API Server 认证的控制器身份放行其仅维护自身 Finalizer 的更新，无需调用外部 Webhook。其他身份增删该标记须被准入拒绝，覆盖创建时预置、单独修改元数据及随 `spec` 一并提交的变更。控制器创建带该标记的保留资源时仍须核对身份。普通删除请求按各资源的删除规则处理。仅允许控制器管理保留资源的写入任期、待释放标记和申请启动标记。
@@ -105,7 +107,7 @@ kubectl ext-nat action describe resume-edge-abc12
 
 **业务用户**只读 `NATMapping`。控制器仅向其 `status` 同步当前申请获准查看的组名、地址族、静态或动态模式、实际入口、相关等待或失败原因（含稳定、冻结及能力状态）、[四项条件](gateway-adapter-design.md#逐入口分层状态)和逐入口时间。不披露其他组、其他申请、管理端点、设备对象、内部规则或映射 Secret 内容。逐项遵守[授权与披露限制](api.md#授权规则)。
 
-`mapping list` 默认每份申请一行，带网关和目标 Service。`--expand` 按实际地址、协议、端口和目标展开，包括组名或 Firewall、核对依据、`Eligible`、`ConfigSynced`、`Applied`、`RuntimeVerified`、最近成功核对和确认提交时间。`mapping describe` 另列[阻塞原因及清理进度](lifecycle.md#逐入口生命周期)。旧目标清理记录不重复计作当前请求。原申请结束后，管理员在保留资源上跟进释放。
+`mapping list` 默认每份申请一行，带网关、目标 Service 和[申请汇总](api.md#映射结果与汇总)。`--expand` 展开 `status.mappings[].endpoints[]`，按实际地址、协议、端口和目标展示，区分申请组名称或当前下标、网关地址组或 Firewall，并列出核对依据、四项条件及时间。`mapping describe` 另列[阻塞原因及清理进度](lifecycle.md#逐入口生命周期)。旧目标清理记录不重复计作当前请求。原申请结束后，管理员在保留资源上跟进释放。
 
 ```text
 NAME         GATEWAY   SERVICE   CONFIRMED   WAITING   STATUS           LAST-CHECKED
@@ -171,7 +173,7 @@ kubectl ext-nat gateway confirm-capabilities edge --confirmation-id verify-001 -
 ```
 
 ```yaml
-apiVersion: external-nat.io/v1alpha1
+apiVersion: external-nat.clemon.icu/v1alpha1
 kind: NATGatewayAction
 metadata:
   generateName: confirm-capabilities-edge-
@@ -197,7 +199,7 @@ kubectl ext-nat gateway unfreeze edge --firewall
 ```
 
 ```yaml
-apiVersion: external-nat.io/v1alpha1
+apiVersion: external-nat.clemon.icu/v1alpha1
 kind: NATGatewayAction
 metadata:
   generateName: freeze-edge-
@@ -206,7 +208,7 @@ spec:
   action: Freeze
   confirmationID: freeze-002
 ---
-apiVersion: external-nat.io/v1alpha1
+apiVersion: external-nat.clemon.icu/v1alpha1
 kind: NATGatewayAction
 metadata:
   generateName: unfreeze-edge-
@@ -249,10 +251,10 @@ spec:
 kubectl ext-nat gateway resume edge --incident-id incident-001 --yes
 ```
 
-以下为对应的操作资源示例，字段尚未定版。
+以下为对应的操作资源示例。
 
 ```yaml
-apiVersion: external-nat.io/v1alpha1
+apiVersion: external-nat.clemon.icu/v1alpha1
 kind: NATGatewayAction
 metadata:
   generateName: resume-edge-
@@ -271,7 +273,7 @@ kubectl ext-nat gateway retire edge --incident-id incident-001 --yes
 ```
 
 ```yaml
-apiVersion: external-nat.io/v1alpha1
+apiVersion: external-nat.clemon.icu/v1alpha1
 kind: NATGatewayAction
 metadata:
   generateName: retire-edge-
@@ -294,7 +296,7 @@ kubectl ext-nat gateway confirm-isolation edge --incident-id isolation-002 --yes
 ```
 
 ```yaml
-apiVersion: external-nat.io/v1alpha1
+apiVersion: external-nat.clemon.icu/v1alpha1
 kind: NATGatewayAction
 metadata:
   generateName: isolate-edge-
@@ -330,7 +332,7 @@ kubectl ext-nat mapping confirm-cleanup web-public -n network-system \
 ```
 
 ```yaml
-apiVersion: external-nat.io/v1alpha1
+apiVersion: external-nat.clemon.icu/v1alpha1
 kind: NATGatewayAction
 metadata:
   generateName: confirm-cleanup-edge-
@@ -362,7 +364,7 @@ entry-02  incident-102  已拒绝，异常已过期
 
 按操作 UID 和当前确认 ID 或异常 ID 幂等处理。批量清理确认还要逐项绑定原申请 UID 和入口 ID。一个确认只能成功转换一次，并发请求中已由其他操作处理的项返回拒绝。确认清理前先核实必要的隔离和已知在途风险。
 
-已生效但结果尚未写回的操作，接管后按原依据补写，不重复执行。无法判定时保持未完成并报告原因，全部条目都有结果才写入终态和结束时间。详见[操作结果回写](implementation-notes.md#操作结果回写)。
+已生效但结果尚未写回的操作，接管后按原依据补写，不重复执行。执行结果未知时保持 `Running` 并报告原因。全部条目都有结果后，按[操作状态](api.md#操作状态)持久化 `phase: Completed`、最终 `result` 和 `finishedAt`。详见[操作结果回写](implementation-notes.md#操作结果回写)。
 
 **CLI 默认同步等待执行结果。** 提交成功后输出 `NATGatewayAction` 名称，等待控制器回写最终结果。操作全部成功时以零退出码返回，失败或部分成功时显示失败项及原因并以非零退出码返回。
 

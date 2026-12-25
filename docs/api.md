@@ -2,16 +2,18 @@
 
 [需求总览](requirements.md) · [验收场景](acceptance.md)
 
-字段和示例供首版设计使用，尚未生成可安装的 CRD。本页定义对外契约，通用失败行为见[故障处理](requirements.md#故障处理)。
+四种自定义资源共用 `apiVersion: external-nat.clemon.icu/v1alpha1`。CRD 自身使用 `apiextensions.k8s.io/v1`，名称为下表的资源复数加 `.external-nat.clemon.icu`。Kubernetes API 与网关插件的 [Gateway API v1](gateway-api.md) 独立版本化。以下是首版对外契约，尚未生成可安装的 CRD。
 
-| 资源 | 作用域 | 声明与结果 |
-| --- | --- | --- |
-| `NATMapping` | 应用命名空间 | 应用声明 `serviceRef`、`gateway` 和 `mappings`。控制器写入[逐项状态](gateway-adapter-design.md#逐入口分层状态) |
-| `NATGateway` | 集群 | 管理员指定接入点、地址组、可选能力和授权。控制器报告[运行状态](operations.md#地址组与映射查询)、接入确认、冻结、暂停及异常 |
-| `VIPReservation` | 集群 | External NAT Controller 声明 Service UID、VIP、协议、Service 端口、类名和保留或释放意图。负载均衡控制器写入[保留结果](vip-reservation.md#共享保留与职责分工) |
-| `NATGatewayAction` | 集群 | 管理员通过 CLI 提交一次操作，控制器记录执行结果、原因和结束时间 |
+| 资源 | 资源复数 | 作用域 | 声明与结果 |
+| --- | --- | --- | --- |
+| `NATMapping` | `natmappings` | 应用命名空间 | 应用声明 Service、网关和映射组。控制器写入[申请结果](#映射结果与汇总) |
+| `NATGateway` | `natgateways` | 集群 | 管理员指定接入点、地址组和授权。控制器报告[网关状态](#网关状态)、能力、接入确认、冻结及异常 |
+| `VIPReservation` | `vipreservations` | 集群 | External NAT Controller 声明端点归属与保留或释放意图。负载均衡控制器写入[保留结果](vip-reservation.md#确认有效性与故障处理) |
+| `NATGatewayAction` | `natgatewayactions` | 集群 | 管理员通过 CLI 提交一次操作，控制器记录[执行阶段和结果](#操作状态) |
 
 四种资源均启用独立的 [status 子资源](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#status-subresource)。只有 External NAT Controller 能写 `NATMapping/status`、`NATGateway/status` 和 `NATGatewayAction/status`。仅获准的负载均衡控制器能写 `VIPReservation/status`。主资源写权限不包含状态写权限，普通更新或 GitOps 同步不能覆盖状态。
+
+C1 定义完整首版 `spec`，按开发阶段补齐 `status`。Schema 接受声明不保证当前构建能执行它。调谐时对尚未实现的功能明确报告 `UnsupportedFeature`，禁止忽略限制、降级替换或执行依赖该功能的变更。独立项按[故障处理](requirements.md#故障处理)判断。
 
 ## 策略 ConfigMap
 
@@ -57,19 +59,25 @@ data:
 
 **`spec.mappings` 支持动态增删映射组和修改全部组内字段。** 控制器按地址组、端口、协议和目标展开后，按逻辑映射差异处理新增、移除和变更项。仍获授权且未变化的映射保留原身份和提交记录，按周期核对。仅调整映射组顺序，或将端口范围改写为等价列表，不应触发网关规则重建。
 
-**首版支持 IPv4/IPv6 双栈。** 默认目标地址族由 ConfigMap 配置，默认公网地址组由网关指定，IPv6 入口模式由 `NATGateway` 配置。下面展示集群级网关、已有的 Service 和对应的映射申请。示例使用一个网关和明确指定的 TCP 端口，CRD 版本和字段为候选方案，不能直接用于部署。
+组内可选 `name`，填写时须符合 Kubernetes DNS Label 命名规则，在本申请内唯一。该名称用于展示和定位错误，未命名时用当前组下标及请求参数定位。名称、下标都不参与去重或生成 `mappingId`，改名不重建入口。网关的[地址组身份](#有效引用与地址组保护)另行管理。
+
+**首版支持 IPv4/IPv6 双栈。** 默认目标地址族由 ConfigMap 配置，默认公网地址组由网关指定，IPv6 入口模式由 `NATGateway` 配置。以下示例展示集群级网关、已有的 Service 和对应的映射申请。
 
 ```yaml
-apiVersion: external-nat.io/v1alpha1
+apiVersion: external-nat.clemon.icu/v1alpha1
 kind: NATGateway
 metadata:
   name: edge
 spec:
   provider: OPNsense
-  address: 192.0.2.1
+  host: 192.0.2.1
   port: 443
+  tlsServerName: gateway.example.com
   credentialsRef: edge-api
   caRef: edge-ca
+  timeouts:
+    read: 10s
+    write: 30s
   checkInterval: 5m
   externalIPGroups:
     - name: public-v4
@@ -83,8 +91,8 @@ spec:
       allowedExternalIPGroups: ["public-v4"]
       allowedVIPCIDRs: ["192.0.2.0/24"]
       allowedProtocols: [TCP]
-      allowedExternalPorts: ["443", "8443"]
-      allowedServicePorts: ["443"]
+      allowedExternalPorts: [443, "8443"]
+      allowedServicePorts: [443]
     - allowedNamespaces: ["dev"]
       allowedModes: [DNAT]
       allowedExternalIPGroups: ["public-v4"]
@@ -111,7 +119,7 @@ spec:
       protocol: TCP
       port: 9090
 ---
-apiVersion: external-nat.io/v1alpha1
+apiVersion: external-nat.clemon.icu/v1alpha1
 kind: NATMapping
 metadata:
   name: web-public
@@ -122,11 +130,12 @@ spec:
     name: web
   gateway: edge
   mappings:
-    - ips: ["192.0.2.10"]
+    - name: https-alt
+      ips: ["192.0.2.10"]
       externalIPGroupRefs:
         ipv4: public-v4
-      externalPorts: "8443"
-      servicePorts: "443"
+      externalPorts: 8443
+      servicePorts: 443
     - ips: ["192.0.2.11"]
       servicePorts: "443"
 ```
@@ -140,7 +149,9 @@ spec:
 
 **省略 `externalPorts` 时，公网端口逐项沿用解析后的 Service 端口号。** 单端口 Service 可以同时省略 `servicePorts` 和 `externalPorts`。默认得到的公网端口仍须通过网关授权和冲突检查。若被占用，报告冲突，不改用其他端口。
 
-候选字段 `externalPorts` 和 `servicePorts` 支持单个端口、含首尾的连续范围和逗号分隔的列表。两侧按书写顺序分别展开，再按位置一一配对。申请和网关授权中的数字端口均为 1–65535 的十进制整数，范围起点不得大于终点。拒绝零值、负数、越界、空项和非法范围，不裁剪或回绕。仅授权列表允许单独的 `["*"]`，业务申请不得使用通配端口。显式非法字段在写入时拒绝，省略时才适用默认规则。`servicePorts`、`externalPorts` 和 `protocols` 显式为 null 时均拒绝写入，不得回落到默认值。
+`externalPorts` 和 `servicePorts` 使用 `IntOrString`。单端口 `443` 与 `"443"` 等价，改写不改变身份。连续范围（含首尾）和逗号列表使用字符串。两侧按书写顺序展开，逐个位置配对。申请不接受 Service 端口名或通配符。
+
+申请和授权中的数字端口均为 1–65535 的十进制整数，范围起点不得大于终点。零值、负数、小数、越界、空项和非法范围在写入时拒绝，不裁剪或回绕。`servicePorts`、`externalPorts` 和 `protocols` 显式为 null 时均拒绝写入，只有省略才适用默认规则。
 
 | 公网端口 | Service 端口 | 展开结果 |
 | --- | --- | --- |
@@ -150,7 +161,7 @@ spec:
 | `8000-8002` | `9000-9002` | `8000 → 9000`、`8001 → 9001`、`8002 → 9002` |
 | `8443,8080` | `443,80` | `8443 → 443`、`8080 → 80` |
 
-两侧可以混用范围和列表。展开后数量不等时，整组报错，不截断或补齐。配对后逐项核对 Service 实际声明的端口、协议和网关权限。某个端口缺失或未获授权时，只对该项报错，其他端口保持原来的对应关系。
+两侧可以混用范围和列表。格式合法但展开后数量不等时，调谐仅对该组报错，不截断或补齐，其他组照常处理。配对后逐项核对 Service 实际声明的端口、协议和网关权限。某个端口缺失或未获授权时，只对该项报错，其他端口保持原来的对应关系。
 
 ## 协议选择
 
@@ -222,6 +233,19 @@ mappings:
 
 超限时优先保留全部存量、未决和清理记录。仅对无法安全展开或写入的新增部分使用资源级摘要，不按列表顺序挑选部分申请。摘要标明超限原因、限制、已列出数量、未展开数量及其是否仅为下界。例如 256 条原映射因新增协议变为 512 条，保留原 256 条，另报 256 条未展开。计数提前停止时只给可证明的下界，不能伪造精确总数。详见 [CLI 展示](operations.md#管理员操作入口)。
 
+## 映射结果与汇总
+
+`NATMapping.status.observedGeneration` 标记已核对的声明代次。`status.mappings[]` 每项对应一个逻辑映射，记录获准展示的组、族、模式、协议、端口、目标、`mappingID`、已知的 `mappingVersion` 和原因。Kubernetes 字段 `mappingID` 对应网关协议的 `mappingId`。
+
+- `endpoints[]` 记录已尝试的实际入口，含地址、`endpointVersion`、[四项条件与时间](gateway-adapter-design.md#逐入口分层状态)。同一逻辑映射可以有零个或多个实际入口。
+- `waiting[]` 记录同次 observe 中已知但尚未尝试的地址及原因。动态零地址时保留逻辑结果和等待原因，`endpoints` 为空，不生成占位版本。
+- 尚无法解析成逻辑映射的请求按申请组和可见输入单列，说明缺少 Service、VIP 等原因，不虚构 ID。没有实际入口时，在逻辑项或未解析请求上记录已能判断的条件，如首次保留等待时的 `Eligible=Unknown`、已接纳且完整读回时的 `ConfigSynced=True`。不能据此报告实际开放或填入成功时间。
+- 历史清理项与当前结果分开。先执行[披露限制](#授权规则)，再生成明细和汇总。
+
+`status.summary` 与逐项结果一起写回。`state` 取 `Ready`、`Pending`、`PartialSuccess`、`Failed`、`Degraded`。`confirmed` 为已确认实际入口数，`attempted` 为当前已尝试实际入口数，`waiting` 为等待数。状态优先级、零地址计数和代次检查见[查询口径](operations.md#地址组与映射查询)。禁止用计数、错误或时间披露未授权内容，整份引用被拒时省略派生明细和计数。
+
+资源级 `status.conditions` 提供 `Ready`，仅在当前代次全部确认且正常时为 True。CRD 用 `additionalPrinterColumns` 展示网关、Service、可见计数和汇总状态，支持 `kubectl get natmapping` 和 `kubectl wait --for=condition=Ready natmapping/web-public`。原生列展示最近一次写回值，代次落后时可能过期。汇总不决定归属、清理、端点释放或[下游是否采信](gateway-adapter-design.md#下游消费边界)。
+
 ## 授权规则
 
 平台管理员通过 ConfigMap 配置哪些来源命名空间（`NATMapping` 所在地）可以引用哪些目标命名空间（Service 所在地）。来源和目标均可指定范围或允许任意命名空间。例如，可以允许 `network-system` 引用任意命名空间的 Service，也可以允许任意来源引用任意目标。跨命名空间引用未获授权时，控制器报告错误，不建立映射。
@@ -246,6 +270,8 @@ mappings:
 
 未配置 `spec.policies` 或规则列表为空时，拒绝全部申请。单条规则缺少当前模式必需的任一权限字段或对应列表为空时，该规则不授予权限，其他规则仍独立判断。没有完整匹配的规则时，报告拒绝原因。ConfigMap 不提供网关使用权限的默认值或覆盖规则。
 
+**授权端口为集合。** `allowedExternalPorts` 和 `allowedServicePorts` 使用 `[]IntOrString`，例如 `[80, "443", "8000-8099"]`。每个元素只写一个端口或一个范围，不接受 `["80,443"]`。通配符只能单独写成 `["*"]`，禁止与其他项混用。两份集合独立匹配，不按位置配对。缺失或空列表不授予该项权限。
+
 **网关插件独立授权。** 默认拒绝。每项须分别完整满足一条平台规则和一条本地规则，各层不跨规则拼接。插件校验逻辑接口、模式、协议、目标 CIDR、内外端口及 DNAT 外部范围。端口可为单值、范围或通配。动态无地址时按可确定的完整授权预检，实际开放前再检查具体地址。Firewall 校验直连目标和同一端口。
 
 **网关授权按项限制披露。** Service 引用获准但某项缺少网关、模式或组权限时，该项仅返回申请者输入和拒绝原因。撤权后移除该项的实际入口、保留详情、异常 ID 等派生信息，汇总也不得泄露其地址数量和检查时间。其他获准项照常展示。旧入口核实与清理使用受限的映射 Secret。跨命名空间引用被拒时仍对整个申请统一拒绝。
@@ -265,8 +291,10 @@ mappings:
 创建或变更网关时按规范化管理主机和端口检查唯一性，切换厂商、凭据或源地址不得规避。共用一张映射表的多个端点由管理员选一注册，不自动发现别名。
 
 - `provider` 支持 OPNsense、OpenWrt，两者均须安装原生插件。`interface` 指定默认逻辑入口，应用不能传厂商参数、原生规则、匹配方式或设备授权。
-- `credentialsRef` 及可选的 `caRef` 引用控制器命名空间的专用认证 Secret 和信任根。省略信任根时使用获准的系统信任。遵守[凭据使用及轮换约束](gateway-adapter-design.md#管理员侧候选字段)。设备认证与映射 Secret隔离。管理地址不得充当自动发现的公网地址。
+- `host` 必填，接受 IPv4、IPv6 或 DNS 主机名。`port` 默认 443。强制 HTTPS 直连，API 根路径由 provider 固定。不得提供 URL、路径、认证信息、查询参数或片段。管理地址不得充当自动发现的公网地址。
+- `tlsServerName` 可选，指定独立的 TLS 验证名称和 SNI，实际连接仍使用 `host`。省略时按 `host` 验证。`credentialsRef` 和可选的 `caRef` 分别引用控制器命名空间的专用认证 Secret 和 CA ConfigMap。详见[凭据绑定与轮换](gateway-adapter-design.md#凭据绑定与轮换)。
 - `sourceIP` 省略使用系统路由，指定源无法绑定则仅该网关报错，不回退。`checkInterval` 默认 5m，须为正时长。
+- `timeouts.read`、`timeouts.write` 可分别覆盖[全局请求超时](gateway-adapter-design.md#连接和请求超时)，初始默认值分别为 10s、30s。仅调整超时不改变网关身份，无需重新确认接入。
 - 默认每 30 秒查询 status，变化后刷新相关视图。NATGateway.status 报告兼容性、授权接口、可用 IP、能力组合、两项容量、暂停、限制与故障。管理凭据只获专用读取和受管写入权限。
 
 注册、同名重建和更换受保护接入条件后须[验证接入](operations.md#接入验证)并执行 ConfirmCapabilities，绑定网关 UID、接入配置和网络条件。改回也须复验。
@@ -277,6 +305,21 @@ mappings:
 
 网关或地址组尚未创建时允许提交申请，按项说明等待原因。无权时明确拒绝并遵守披露限制。不更换网关、不改选地址组。依赖恢复后自动核对。
 
+## 网关状态
+
+`NATGateway.status` 通过 `observedGeneration` 和独立的三态 `conditions` 报告基础管理能力。
+
+| 条件 | 判断依据 |
+| --- | --- |
+| `Connected` | 最近一次管理 API 通信是否成功 |
+| `Compatible` | 当前是否满足 `Full` 兼容要求，另列插件返回的具体兼容级别 |
+| `AccessConfirmed` | 管理员是否已确认当前网关 UID 和接入条件 |
+| `PermissionsValid` | 当前凭据是否具备所需的读取和受管写入权限 |
+| `Paused`、`Retired` | 分别表示异常暂停和已完成退役 |
+| `Ready` | 基础管理能力是否正常。接入已确认、通信正常、完全兼容、权限及必要保护已核实且无网关级禁用时为 True |
+
+未确认接入、仅清理兼容、不兼容、权限不足、异常暂停、紧急停用或退役时 `Ready=False`。仅因失联或证据不全而无法判断时为 Unknown，保留已知限制。业务冻结、地址等待、额度已满及单项失败本身不改变 Ready。接口、地址组、能力、容量、冻结范围、退避截止时间和独立暂停事件分别记录。具体操作仍须逐项检查前提，Ready 不授予写权限，也不能一律阻断安全清理。
+
 ## 有效引用与地址组保护
 
 **有效引用用于保护删除、改接和退役。** `Eligible` 表示逐项业务资格，[冻结](operations.md#冻结和解除冻结)按是否新增业务映射判断。已获跨命名空间引用许可后，按当前申请、依赖及未完成责任判断保护范围。
@@ -284,7 +327,7 @@ mappings:
 1. 针对每个请求用目前可确定的事实过滤单条授权规则。至少一条规则具备所需授权字段且与所有已知条件相容，才可能形成有效引用。等待 Service、VIP、保留、能力验证或冲突解除不解除已确定的引用。这种保护不能代替写设备前的完整授权。
 2. 网关按 `NATMapping UID + NATGateway UID` 保护。更细的范围还要加上本次地址组身份或 Firewall 类型。同一范围的多个端口共享引用，最后一项退出才解除。IPv6 首次等待 VIP、无法选定模式时只保护已确定的网关，不能预占可能使用的各组或 Firewall。组缺失时不建立该组的引用。依赖补齐后重新判断。
 3. 明确无权且无风险的申请不阻止删除。等待解冻的申请也按当前有效引用判断保护。已撤权或解除的引用不再享有原资格，但旧入口、待交接责任、未决操作及迟到写入风险在核清前仍阻止相关删除与改接。暂时无法核实原授权时保留已有保护。无法判定是否仍有责任时拒绝相关破坏性变更。
-4. 名称用于查找。设备记录绑定网关 UID 和网关内该组从创建到移除的独立身份。成员和默认标志调整不重置组身份。同名重建时按新身份核对授权、冻结及能力，自动关联仍符合条件的申请，不继承旧对象的归属、组级冻结或提交证据。网关重建须重新许可，同一网关上使用已许可接入条件的同类组可复用该网关的接入确认。不能证明同一身份时先核清旧责任。
+4. Controller 自动为每个地址组分配 `groupID`，在 `NATGateway.status.externalIPGroups[]` 按名称记录。管理员无需填写。名称仅用于查找，内部记录绑定网关 UID 和组实例身份。成员、顺序和默认标志调整不重置身份。组移除后，准入在 Controller 确认旧组退出前拒绝同名重建，避免离线期间错过删除。重建后分配新 ID，重新核对授权、冻结和能力，不继承原归属、组级冻结或提交证据。网关重建须重新许可，同一网关上使用已许可接入条件的同类组可复用该网关的接入确认。身份不明时先核清旧责任，禁止按名称生成映射身份。
 
 暂时读不到 Service 或 VIP 时保留原保护。确认目标消失或 Service 同名重建时，旧映射须失效并清理。等待目标恢复期间仍按已确定且与当前授权相容的范围保护，取得新 VIP 后重算。即使使用同一组，也不能将新 Service UID 或新目标视为冻结前的原映射。
 
@@ -294,7 +337,7 @@ mappings:
 
 **存在网关级有效引用或未核清责任时拒绝删除、改接及退役。** 拒绝请求不会触发级联删除或撤销。先迁移、撤销平台授权或删除相关申请，核清所有旧风险，再提交变更。新网关上的申请生效不解除原责任。管理员可提前[冻结新增业务映射](operations.md#冻结和解除冻结)。 只收紧插件本地授权不会解除已有引用或清理责任。
 
-受保护的网关级配置包括 `spec.provider`、管理主机及端口、`sourceIP`、认证和信任引用、影响接入范围或对象定位的厂商参数。禁止通过改默认接口绕过组级保护。组级变更按上节单独判断。同一实际网关换接入点不能并行注册第二份。
+受保护的网关级配置包括 `spec.provider`、`host`、`port`、`sourceIP`、`tlsServerName`、认证和信任引用、影响接入范围或对象定位的厂商参数。变更独立 TLS 名称须重新确认接入，不能借此重复注册同一管理端点。禁止通过改默认接口绕过组级保护。组级变更按上节单独判断。同一实际网关换接入点不能并行注册第二份。
 
 **异常暂停期间，即使没有有效引用也禁止直接删除或修改受保护的接入配置。** 正常使用须先恢复，永久退役须显式提交 [Retire](operations.md#退役暂停中的网关)。临时核实尚无结论时也不得通过删除或改接绕过核实。将同一资源换接其他实际网关不能转移未解除的事件。
 
@@ -368,3 +411,9 @@ Service 引用及该入口的网关授权仍有效时，控制器在 `NATMapping
 **地址为空仍可能有清理责任。** 人工清理的 entryID 为操作资源中的原责任引用，绑定 mappingId、逻辑版本和已有的地址与实际版本。不得为实际入口另分配网关 ID。必须确认整条声明、可恢复入口和在途影响已解除，不能以某个历史地址消失代替。
 
 **请求范围合法后，逐项核对入口和对应的异常。** 有旧主写入风险的项必须先完成[隔离核实](operations.md#旧主隔离与未决操作)并使用隔离后生成的异常 ID。最终采纳前须核清已知的在途写入风险，包括迟到的撤销。仍有风险时该项拒绝并说明原因，不得计为成功。有效项正常确认，过期或不匹配的项分别报错，不回滚其他项。控制器将每项结果和失败原因写入 `NATGatewayAction.status`。全部确认时返回成功，全部被拒绝时返回失败，两者并存时返回部分成功。确认成功仅表示采纳该项人工核实结果，后续释放前仍须复核有无新风险及其他清理条件。
+
+### 操作状态
+
+`NATGatewayAction.status.phase` 取 `Pending`（等待处理）、`Running`（执行中或等待核实）、`Completed`（全部结果已确定并持久化）。开始执行时记录 `startedAt`，以 `reason` 说明当前原因。批量确认按 `entries[].entryID` 和 `incidentID` 关联逐项的 `result` 与原因，已完成项可先保存。
+
+只有 `Completed` 才填写操作级 `result` 和 `finishedAt`。全部成功为 `Succeeded`，部分成功为 `PartialSuccess`，全部失败或明确拒绝为 `Failed`。回执丢失或执行结果未知时保持 Running，不能提前结束、删除或开始计算保留期。见[操作结果与等待](operations.md#操作结果与等待)。

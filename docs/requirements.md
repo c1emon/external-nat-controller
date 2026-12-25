@@ -6,7 +6,7 @@
 
 - 本文及[资源与策略](api.md)、[公网地址组](external-addresses.md)、[映射生命周期](lifecycle.md)、[端点保留](vip-reservation.md)、[网关适配与入口状态](gateway-adapter-design.md)、[OPNsense 插件接入契约](opnsense.md)和[部署与运维](operations.md)共同规定首版功能、对外行为、职责边界和交付范围。
 - [验收场景](acceptance.md)规定核心验收、代表性异常和扩展回归。实际网关须按接入范围确认，[隔离实验](gateway-api-validation.md)只记录已有证据。
-- 在保持上述契约的前提下，候选字段名、示例清单和[技术设计参考](implementation-notes.md)中的实现方案可在设计与开发阶段调整。
+- 四种 Kubernetes 资源使用 `external-nat.clemon.icu/v1alpha1`。[C1](../ROADMAP.md#c1-基础框架拆分) 定义完整首版 Spec，Status 随阶段完善。尚未实现的功能明确报告 `UnsupportedFeature`，不静默降级。已确定的字段和对外行为以[资源契约](api.md)为准，[工程基线](implementation-notes.md#c1-工程基线)之外的候选实现可按实际验证调整。
 
 影响契约的后续变更须同步修订相关条款和验收场景。旧标签和已完成的实验记录保留，不以历史设计建议覆盖现行要求。
 

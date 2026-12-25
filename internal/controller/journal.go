@@ -24,9 +24,11 @@ type operation struct {
 	Risks                                              []gateway.Risk
 }
 type responsibility struct {
-	CreateOp              *operation
-	RenewID               string
-	Creating, Invalidated bool
+	Phase, EndpointVersion string
+	Deviations             []gateway.Deviation
+	CreateOp               *operation
+	RenewID                string
+	Creating, Invalidated  bool
 	mapping.Candidate
 	Service                           client.ObjectKey
 	Generation                        int64

@@ -210,3 +210,33 @@ func RestoreHistory(in Intent, h []History) (Evidence, bool) {
 	}
 	return e, len(e.history) == len(h)
 }
+
+// Contrary preserves individually correlated negative facts even when
+// the surrounding declaration list cannot establish presence or absence.
+func Contrary(i Intent, o gateway.Observation, prev Evidence) Evidence {
+	if !trusted(o) || i.MappingVersion == "" {
+		return prev
+	}
+	for _, d := range o.Mappings {
+		if d.MappingVersion != i.MappingVersion || d.BaseRevision != i.BaseRevision || canonical(d.Mapping) != canonical(i.Mapping) {
+			continue
+		}
+		for _, ep := range d.Endpoints {
+			if ep.Address != i.Mapping.ExternalAddress || ep.Runtime.Result != "Missing" && ep.Runtime.Result != "Mismatch" {
+				continue
+			}
+			k := EndpointKey{i.Mapping.MappingID, d.MappingVersion, netip.MustParseAddr(ep.Address), ep.EndpointVersion}
+			if prev.history == nil {
+				prev.history = map[EndpointKey]Entry{}
+			}
+			x := prev.history[k]
+			x.Commit = No
+			x.Runtime = No
+			if ep.Runtime.CheckedAt.After(x.InvalidatedAt) {
+				x.InvalidatedAt = *ep.Runtime.CheckedAt
+			}
+			prev.history[k] = x
+		}
+	}
+	return prev
+}

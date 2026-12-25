@@ -25,12 +25,14 @@ type NATMapping struct {
 }
 
 type NATMappingStatus struct {
-	StartedUID         string     `json:"startedUID,omitempty"`
-	RecordUID          string     `json:"recordUID,omitempty"`
-	CompletedUID       string     `json:"completedUID,omitempty"`
-	Reason             string     `json:"reason,omitempty"`
-	Decisions          []Decision `json:"decisions,omitempty"`
-	ObservedGeneration int64      `json:"observedGeneration,omitempty"`
+	Mappings           []MappingResult `json:"mappings,omitempty"`
+	Eligible           string          `json:"eligible,omitempty"`
+	StartedUID         string          `json:"startedUID,omitempty"`
+	RecordUID          string          `json:"recordUID,omitempty"`
+	CompletedUID       string          `json:"completedUID,omitempty"`
+	Reason             string          `json:"reason,omitempty"`
+	Decisions          []Decision      `json:"decisions,omitempty"`
+	ObservedGeneration int64           `json:"observedGeneration,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -144,6 +146,34 @@ type ActionEntry struct {
 }
 
 type Decision struct {
-	Index  int32  `json:"index"`
-	Reason string `json:"reason"`
+	Eligible string `json:"eligible,omitempty"`
+	Index    int32  `json:"index"`
+	Reason   string `json:"reason"`
+}
+
+type MappingResult struct {
+	Index          int32            `json:"index"`
+	Group          GroupName        `json:"group"`
+	Family         string           `json:"family"`
+	Mode           string           `json:"mode"`
+	Protocol       string           `json:"protocol"`
+	ExternalPort   int32            `json:"externalPort"`
+	TargetAddress  string           `json:"targetAddress"`
+	TargetPort     int32            `json:"targetPort"`
+	MappingID      string           `json:"mappingID"`
+	MappingVersion string           `json:"mappingVersion,omitempty"`
+	Reason         string           `json:"reason"`
+	Eligible       string           `json:"eligible"`
+	ConfigSynced   string           `json:"configSynced"`
+	Endpoints      []EndpointResult `json:"endpoints,omitempty"`
+}
+type EndpointResult struct {
+	Address         string `json:"address"`
+	EndpointVersion string `json:"endpointVersion"`
+	Eligible        string `json:"eligible"`
+	ConfigSynced    string `json:"configSynced"`
+	Applied         string `json:"applied"`
+	RuntimeVerified string `json:"runtimeVerified"`
+	LastAppliedAt   string `json:"lastAppliedAt,omitempty"`
+	LastCheckedAt   string `json:"lastCheckedAt,omitempty"`
 }

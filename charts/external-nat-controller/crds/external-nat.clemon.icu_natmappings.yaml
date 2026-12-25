@@ -134,6 +134,8 @@ spec:
               decisions:
                 items:
                   properties:
+                    eligible:
+                      type: string
                     index:
                       format: int32
                       type: integer
@@ -142,6 +144,85 @@ spec:
                   required:
                   - index
                   - reason
+                  type: object
+                type: array
+              eligible:
+                type: string
+              mappings:
+                items:
+                  properties:
+                    configSynced:
+                      type: string
+                    eligible:
+                      type: string
+                    endpoints:
+                      items:
+                        properties:
+                          address:
+                            type: string
+                          applied:
+                            type: string
+                          configSynced:
+                            type: string
+                          eligible:
+                            type: string
+                          endpointVersion:
+                            type: string
+                          lastAppliedAt:
+                            type: string
+                          lastCheckedAt:
+                            type: string
+                          runtimeVerified:
+                            type: string
+                        required:
+                        - address
+                        - applied
+                        - configSynced
+                        - eligible
+                        - endpointVersion
+                        - runtimeVerified
+                        type: object
+                      type: array
+                    externalPort:
+                      format: int32
+                      type: integer
+                    family:
+                      type: string
+                    group:
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    index:
+                      format: int32
+                      type: integer
+                    mappingID:
+                      type: string
+                    mappingVersion:
+                      type: string
+                    mode:
+                      type: string
+                    protocol:
+                      type: string
+                    reason:
+                      type: string
+                    targetAddress:
+                      type: string
+                    targetPort:
+                      format: int32
+                      type: integer
+                  required:
+                  - configSynced
+                  - eligible
+                  - externalPort
+                  - family
+                  - group
+                  - index
+                  - mappingID
+                  - mode
+                  - protocol
+                  - reason
+                  - targetAddress
+                  - targetPort
                   type: object
                 type: array
               observedGeneration:

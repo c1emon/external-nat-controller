@@ -1,0 +1,217 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"net/netip"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	core "k8s.io/api/core/v1"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/rest"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/healthz"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
+	"sigs.k8s.io/controller-runtime/pkg/metrics/server"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	"sigs.k8s.io/controller-runtime/pkg/webhook"
+)
+
+var errSync = errors.New("cache not ready")
+
+const (
+	byGateway    = "spec.gateway"
+	byService    = "spec.serviceRef"
+	byEndpoint   = "endpoint"
+	bySecret     = "credentials"
+	byCA         = "ca"
+	PolicyName   = "external-nat-policy"
+	SnapshotName = "external-nat-policy-snapshot"
+)
+
+func Endpoint(s api.NATGatewaySpec) string {
+	h := strings.ToLower(strings.TrimSuffix(string(s.Host), "."))
+	if ip, e := netip.ParseAddr(h); e == nil {
+		h = ip.Unmap().String()
+	}
+	port := 443
+	if s.Port != nil {
+		port = int(*s.Port)
+	}
+	return net.JoinHostPort(h, strconv.Itoa(port))
+}
+func NewManager(cfg *rest.Config, ns, probe string, w webhook.Server) (ctrl.Manager, error) {
+	s := runtime.NewScheme()
+	if err := api.AddToScheme(s); err != nil {
+		return nil, err
+	}
+	if err := core.AddToScheme(s); err != nil {
+		return nil, err
+	}
+	local := cache.ByObject{Namespaces: map[string]cache.Config{ns: {}}}
+	return ctrl.NewManager(cfg, ctrl.Options{Scheme: s, WebhookServer: w, HealthProbeBindAddress: probe, Metrics: server.Options{BindAddress: "0"}, Cache: cache.Options{ReaderFailOnMissingInformer: true, ByObject: map[client.Object]cache.ByObject{&core.Secret{}: local, &core.ConfigMap{}: local}}})
+}
+
+type Batch struct {
+	Name     string
+	Gateway  *api.NATGateway
+	Mappings []api.NATMapping
+	Actions  []api.NATGatewayAction
+}
+type Process func(context.Context, Batch) (time.Duration, error)
+
+func Setup(m ctrl.Manager, ns string, ready healthz.Checker, run Process) error {
+	// Register every informer before the readiness barrier takes its snapshot.
+	objects := []client.Object{&core.Service{}}
+	for _, kind := range []string{"Secret", "ConfigMap"} {
+		o := new(meta.PartialObjectMetadata)
+		o.SetGroupVersionKind(core.SchemeGroupVersion.WithKind(kind))
+		objects = append(objects, o)
+	}
+	for _, o := range objects {
+		if _, err := m.GetCache().GetInformer(context.Background(), o, cache.BlockUntilSynced(false)); err != nil {
+			return err
+		}
+	}
+	var synced atomic.Bool
+	if err := m.Add(manager.RunnableFunc(func(ctx context.Context) error {
+		if m.GetCache().WaitForCacheSync(ctx) {
+			synced.Store(true)
+		}
+		<-ctx.Done()
+		synced.Store(false)
+		return nil
+	})); err != nil {
+		return err
+	}
+	check := func(r *http.Request) error {
+		if !synced.Load() {
+			return errSync
+		}
+		return ready(r)
+	}
+	if err := m.AddReadyzCheck("dependencies", check); err != nil {
+		return err
+	}
+	for _, idx := range []struct {
+		obj   client.Object
+		field string
+		value func(client.Object) string
+	}{
+		{&api.NATMapping{}, byGateway, func(o client.Object) string { return string(o.(*api.NATMapping).Spec.Gateway) }},
+		{&api.NATGatewayAction{}, byGateway, func(o client.Object) string { return string(o.(*api.NATGatewayAction).Spec.Gateway) }},
+		{&api.NATMapping{}, byService, func(o client.Object) string {
+			r := o.(*api.NATMapping).Spec.ServiceRef
+			n := string(r.Namespace)
+			if n == "" {
+				n = o.GetNamespace()
+			}
+			return n + "/" + string(r.Name)
+		}},
+		{&api.NATGateway{}, byEndpoint, func(o client.Object) string { return Endpoint(o.(*api.NATGateway).Spec) }},
+		{&api.NATGateway{}, bySecret, func(o client.Object) string { return string(o.(*api.NATGateway).Spec.CredentialsRef) }},
+		{&api.NATGateway{}, byCA, func(o client.Object) string { return string(o.(*api.NATGateway).Spec.CARef) }},
+	} {
+		if err := m.GetFieldIndexer().IndexField(context.Background(), idx.obj, idx.field, func(o client.Object) []string { return []string{idx.value(o)} }); err != nil {
+			return err
+		}
+	}
+	c := m.GetClient()
+	route := handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, o client.Object) []reconcile.Request {
+		var out []reconcile.Request
+		add := func(n string) {
+			if n != "" {
+				out = append(out, reconcile.Request{NamespacedName: client.ObjectKey{Name: n}})
+			}
+		}
+		gateways := func(opts ...client.ListOption) {
+			var list api.NATGatewayList
+			if c.List(ctx, &list, opts...) == nil {
+				for _, g := range list.Items {
+					add(g.Name)
+				}
+			}
+		}
+		mappings := func(opts ...client.ListOption) {
+			var list api.NATMappingList
+			if c.List(ctx, &list, opts...) == nil {
+				for _, a := range list.Items {
+					add(string(a.Spec.Gateway))
+				}
+			}
+		}
+		switch x := o.(type) {
+		case *api.NATMapping:
+			add(string(x.Spec.Gateway))
+		case *api.NATGatewayAction:
+			add(string(x.Spec.Gateway))
+		case *api.NATGateway:
+			add(x.Name)
+			gateways(client.MatchingFields{byEndpoint: Endpoint(x.Spec)})
+		case *core.Service:
+			mappings(client.MatchingFields{byService: client.ObjectKeyFromObject(x).String()})
+		default:
+			if o.GetNamespace() != ns {
+				return nil
+			}
+			if o.GetObjectKind().GroupVersionKind().Kind == "Secret" {
+				gateways(client.MatchingFields{bySecret: o.GetName()})
+			} else if o.GetName() == PolicyName || o.GetName() == SnapshotName {
+				gateways()
+				mappings()
+			} else {
+				gateways(client.MatchingFields{byCA: o.GetName()})
+			}
+		}
+		return out
+	})
+	changed := builder.WithPredicates(predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
+		a, b := e.ObjectOld, e.ObjectNew
+		return a.GetGeneration() != b.GetGeneration() || a.GetUID() != b.GetUID() || !a.GetDeletionTimestamp().Equal(b.GetDeletionTimestamp())
+	}})
+	skip := true
+	return ctrl.NewControllerManagedBy(m).Named("natgateway").WithOptions(controller.Options{MaxConcurrentReconciles: 4, SkipNameValidation: &skip}).
+		Watches(&api.NATGateway{}, route, changed).Watches(&api.NATGatewayAction{}, route, changed).Watches(&api.NATMapping{}, route, changed).
+		Watches(&core.Service{}, route, builder.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
+		WatchesMetadata(&core.Secret{}, route).WatchesMetadata(&core.ConfigMap{}, route).
+		Complete(reconcile.Func(func(ctx context.Context, r ctrl.Request) (ctrl.Result, error) {
+			if check(nil) != nil {
+				return ctrl.Result{RequeueAfter: time.Second}, nil
+			}
+			b := Batch{Name: r.Name}
+			g := new(api.NATGateway)
+			if err := c.Get(ctx, r.NamespacedName, g); err == nil {
+				b.Gateway = g
+			} else if client.IgnoreNotFound(err) != nil {
+				return ctrl.Result{}, err
+			}
+			var requests api.NATMappingList
+			var actions api.NATGatewayActionList
+			for _, l := range []client.ObjectList{&requests, &actions} {
+				if err := c.List(ctx, l, client.MatchingFields{byGateway: r.Name}); err != nil {
+					return ctrl.Result{}, err
+				}
+			}
+			b.Mappings = requests.Items
+			b.Actions = actions.Items
+			after, err := run(ctx, b)
+			if after <= 0 && (g.Name != "" || len(b.Mappings)+len(b.Actions) > 0) {
+				after = 5 * time.Minute
+			}
+			return ctrl.Result{RequeueAfter: after}, err
+		}))
+}

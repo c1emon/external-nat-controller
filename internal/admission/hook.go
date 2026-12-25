@@ -7,6 +7,7 @@ import (
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	m "external-nat.clemon.icu/controller/internal/mapping"
 	v1 "k8s.io/api/admission/v1"
+	core "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"reflect"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -94,8 +95,29 @@ func (h Hook) allow(ctx context.Context, r a.Request) bool {
 		if p != nil {
 			limit = p.Limit
 		}
-		count := Count(n.Spec, p)
-		prior := Count(o.Spec, p)
+		count := m.Count(n.Spec, p)
+		prior := m.Count(o.Spec, p)
+		ns := string(n.Spec.ServiceRef.Namespace)
+		if ns == "" {
+			ns = n.Namespace
+		}
+		if g.UID != "" && p.Reference(n.Namespace, ns) {
+			valid, err := Historical(ctx, h.Reader, &g, "NATGateway")
+			if err != nil {
+				return false
+			}
+			if valid && count <= m.MaxChoices {
+				var svc core.Service
+				if err := h.Reader.Get(ctx, client.ObjectKey{Namespace: ns, Name: string(n.Spec.ServiceRef.Name)}, &svc); err == nil {
+					count = Expanded(&n, &g, &svc, p)
+					if o.UID != "" {
+						prior = Expanded(&o, &g, &svc, p)
+					}
+				} else if client.IgnoreNotFound(err) != nil {
+					return false
+				}
+			}
+		}
 		if count > int64(limit) && count > prior {
 			return false
 		}
@@ -115,4 +137,21 @@ func (h Hook) allow(ctx context.Context, r a.Request) bool {
 		}
 	}
 	return int64(len(r.Object.Raw))+reserve <= 1<<20
+}
+
+func Expanded(x *api.NATMapping, g *api.NATGateway, s *core.Service, p *m.Policy) int64 {
+	r := m.Request{App: x, Gateway: g, Service: s, Policy: p}
+	r.Resolve()
+	return Size(r)
+}
+func Size(r m.Request) int64 {
+	counts := make([]int64, len(r.App.Spec.Mappings))
+	for _, c := range r.Choices {
+		counts[c.Index] += int64(c.Count)
+	}
+	var n int64
+	for i, v := range r.App.Spec.Mappings {
+		n += max(counts[i], m.Count(api.NATMappingSpec{Mappings: []api.MappingGroup{v}}, r.Policy))
+	}
+	return n
 }

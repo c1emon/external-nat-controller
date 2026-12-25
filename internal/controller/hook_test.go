@@ -129,6 +129,13 @@ func TestWebhook(t *testing.T) {
 	must(t, c.Create(ctx, missing, client.DryRunAll))
 	must(t, c.Create(ctx, a, client.DryRunAll))
 	must(t, c.Create(ctx, a))
+	engine := &Engine{Store: &Store{Reader: reader, Namespace: "default"}}
+	for _, name := range []api.Name{"web", "absent"} {
+		denied := &api.NATMapping{ObjectMeta: meta.ObjectMeta{Namespace: "default"}, Spec: api.NATMappingSpec{ServiceRef: api.ServiceReference{Name: name, Namespace: "other"}}}
+		if engine.resolve(ctx, denied, gw, s.Read(ctx).Policy).Reason != "ReferenceDenied" {
+			t.Fatal("disclosure")
+		}
+	}
 	u := obj(bad[1])
 	u.SetResourceVersion(a.GetResourceVersion())
 	if c.Update(ctx, u) == nil {

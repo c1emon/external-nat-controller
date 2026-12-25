@@ -214,24 +214,3 @@ func gatewayValid(s api.NATGatewaySpec) bool {
 	}
 	return true
 }
-func Count(s api.NATMappingSpec, p *m.Policy) int64 {
-	var total int64
-	for _, g := range s.Mappings {
-		n := max(len(g.Families), len(g.IPs))
-		if n == 0 && p != nil {
-			n = len(p.Families)
-		}
-		ports := 1
-		for _, v := range []*intstr.IntOrString{g.ServicePorts, g.ExternalPorts} {
-			if v != nil {
-				x, _, _ := m.Ports(v.String())
-				ports = max(ports, x)
-			}
-		}
-		total += int64(max(1, n)) * int64(max(1, len(g.Protocols))) * int64(ports)
-		if total > 1<<30 {
-			return 1 << 30
-		}
-	}
-	return total
-}

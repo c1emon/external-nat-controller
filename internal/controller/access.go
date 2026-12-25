@@ -136,6 +136,14 @@ func (e *Engine) protect(ctx context.Context, r a.Request) bool {
 			}
 			continue
 		}
+		var svc core.Service
+		err := e.Reader.Get(ctx, target(&x), &svc)
+		if client.IgnoreNotFound(err) != nil {
+			return false
+		}
+		if err == nil {
+			x.Spec.Mappings = possibleGroups(x, old, svc, p)
+		}
 		if references(x, old.Spec, p, move, changed) {
 			return false
 		}

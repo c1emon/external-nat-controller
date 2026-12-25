@@ -1,0 +1,268 @@
+package mapping
+
+import (
+	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	"external-nat.clemon.icu/controller/internal/gateway"
+	core "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
+	"net/netip"
+	"slices"
+)
+
+type Candidate struct {
+	Owner       Owner
+	Mapping     gateway.Mapping
+	PortError   bool
+	Reservation string
+	Group       api.GroupName
+}
+type Choice struct {
+	Index   int
+	Options []Candidate
+	Reason  string
+	Count   int
+}
+type Request struct {
+	App       *api.NATMapping
+	Gateway   *api.NATGateway
+	Service   *core.Service
+	Policy    *Policy
+	Reason    string
+	Choices   []Choice
+	OverLimit bool
+}
+
+// The admission envelope reserves 256 bytes per result within 1 MiB.
+const MaxChoices = 4096
+
+func (r *Request) Resolve() {
+	r.Choices = nil
+	if Count(r.App.Spec, r.Policy) > MaxChoices {
+		r.OverLimit = true
+		r.Reason = "CapacityExceeded"
+		return
+	}
+	if r.Reason != "" {
+		return
+	}
+	if r.Service == nil || r.Service.DeletionTimestamp != nil {
+		r.Reason = "WaitingService"
+		return
+	}
+	if r.Service.Spec.Type != core.ServiceTypeLoadBalancer {
+		r.Reason = "NotLoadBalancer"
+		return
+	}
+	if r.Gateway == nil {
+		r.Reason = "WaitingGateway"
+		return
+	}
+	for i, g := range r.App.Spec.Mappings {
+		add := func(reason string) { r.Choices = append(r.Choices, Choice{Index: i, Reason: reason, Count: 1}) }
+		var port, external uint16
+		ns, ne := 1, 1
+		if g.ServicePorts != nil {
+			ns, port, _ = Ports(g.ServicePorts.String())
+		} else if len(r.Service.Spec.Ports) == 1 {
+			port = uint16(r.Service.Spec.Ports[0].Port)
+		} else {
+			add("AmbiguousPort")
+			continue
+		}
+		if g.ExternalPorts != nil {
+			ne, external, _ = Ports(g.ExternalPorts.String())
+		} else {
+			ne, external = ns, port
+		}
+		if ns != ne {
+			add("PortCountMismatch")
+			continue
+		}
+		if ns != 1 {
+			add("UnsupportedFeature")
+			continue
+		}
+		protocols := g.Protocols
+		if len(protocols) == 0 {
+			for _, v := range r.Service.Spec.Ports {
+				if v.Port == int32(port) {
+					protocols = append(protocols, api.Protocol(v.Protocol))
+				}
+			}
+		}
+		if len(protocols) == 0 {
+			add("MissingPort")
+			continue
+		}
+		width := max(1, len(g.IPs), len(g.Families))
+		if len(g.IPs)+len(g.Families) == 0 && r.Policy != nil {
+			width = len(r.Policy.Families)
+		}
+		if len(protocols) > (MaxChoices-len(r.Choices))/width {
+			r.Choices = nil
+			r.Reason = "CapacityExceeded"
+			r.OverLimit = true
+			return
+		}
+		for _, proto := range protocols {
+			if proto != "TCP" {
+				add("UnsupportedFeature")
+				continue
+			}
+			if !slices.ContainsFunc(r.Service.Spec.Ports, func(v core.ServicePort) bool { return v.Port == int32(port) && v.Protocol == "TCP" }) {
+				add("MissingPort")
+				continue
+			}
+			one := func(ip netip.Addr) {
+				c := r.resolveIPv4(g, ip, port, external)
+				c.Index = i
+				r.Choices = append(r.Choices, c)
+			}
+			if len(g.IPs) > 0 {
+				for _, v := range g.IPs {
+					ip, _ := netip.ParseAddr(string(v))
+					if ip.Is4() {
+						one(ip)
+					} else {
+						add("UnsupportedFeature")
+					}
+				}
+				continue
+			}
+			families := g.Families
+			if len(families) == 0 {
+				if r.Policy == nil {
+					add("PolicyUnknown")
+					continue
+				}
+				families = r.Policy.Families
+			}
+			for _, f := range families {
+				if f == "IPv4" {
+					one(netip.Addr{})
+				} else {
+					add("UnsupportedFeature")
+				}
+			}
+		}
+	}
+}
+func (r Request) resolveIPv4(g api.MappingGroup, want netip.Addr, port, external uint16) Choice {
+	c := Choice{Count: 1, Reason: "WaitingVIP"}
+	gw, svc := r.Gateway, r.Service
+	group := Group(gw.Spec, g, "IPv4")
+	if group.Name == "" {
+		c.Reason = "WaitingGroup"
+		return c
+	}
+	a := Access{Namespace: r.App.Namespace, Group: string(group.Name), Protocol: "TCP", Mode: "DNAT", Service: port, External: external}
+	owner := Owner{MappingUID: string(r.App.UID), GatewayUID: string(gw.UID), ServiceUID: string(svc.UID)}
+	if svc.Spec.LoadBalancerClass != nil {
+		owner.Class = *svc.Spec.LoadBalancerClass
+	}
+	for _, id := range gw.Status.ExternalIPGroups {
+		if id.Name == group.Name {
+			owner.GroupID = id.GroupID
+		}
+	}
+	reservation := ""
+	if r.Policy != nil {
+		reservation = r.Policy.VIP.ByClass[owner.Class]
+		if reservation == "" {
+			reservation = r.Policy.VIP.Default
+		}
+	}
+	seen := map[netip.Addr]bool{}
+	for _, in := range svc.Status.LoadBalancer.Ingress {
+		ip, e := netip.ParseAddr(in.IP)
+		if e != nil || !ip.Is4() || want.IsValid() && want != ip || seen[ip] {
+			continue
+		}
+		seen[ip] = true
+		a.VIP = ip
+		if a.Match(gw.Spec.Policies) != Allowed {
+			c.Reason = "Denied"
+			continue
+		}
+		if group.Mode == "Dynamic" || len(group.Addresses) != 1 {
+			c.Reason = "UnsupportedFeature"
+			c.Count = max(1, len(group.Addresses))
+			return c
+		}
+		item, err := Identify(owner, gateway.Mapping{Interface: string(gw.Spec.Interface), Family: "IPv4", Mode: "DNAT", Protocol: "TCP", AddressType: "Static", ExternalAddress: string(group.Addresses[0]), ExternalPort: external, TargetAddress: ip.String(), TargetPort: port})
+		if err != nil {
+			c.Reason = "IdentityUnknown"
+			return c
+		}
+		cand := Candidate{Owner: owner, Mapping: item, Reservation: reservation, Group: group.Name}
+		for _, entry := range svc.Status.LoadBalancer.Ingress {
+			if entry.IP != ip.String() {
+				continue
+			}
+			for _, p := range entry.Ports {
+				if p.Port == int32(port) && p.Protocol == "TCP" && p.Error != nil && *p.Error != "" {
+					cand.PortError = true
+				}
+			}
+		}
+		c.Options = append(c.Options, cand)
+	}
+	if len(c.Options) > 0 {
+		c.Reason = ""
+	}
+	return c
+}
+
+// Select only after all same-revision check results and known conflicts are available.
+func (c Choice) Select(decisions map[string]string) (Candidate, string) {
+	if c.Reason != "" {
+		return Candidate{}, c.Reason
+	}
+	var chosen Candidate
+	allowed := 0
+	unknown := false
+	for _, o := range c.Options {
+		switch decisions[o.Mapping.MappingID] {
+		case "Allow":
+			chosen = o
+			allowed++
+		case "Deny":
+		default:
+			unknown = true
+		}
+	}
+	switch {
+	case unknown:
+		return Candidate{}, "Unknown"
+	case allowed == 0:
+		return Candidate{}, "Denied"
+	case allowed > 1:
+		return Candidate{}, "AmbiguousVIP"
+	case chosen.PortError:
+		return chosen, "PortError"
+	case chosen.Reservation == "":
+		return chosen, "ReservationUnknown"
+	}
+	return chosen, ""
+}
+func Count(s api.NATMappingSpec, p *Policy) int64 {
+	var total int64
+	for _, g := range s.Mappings {
+		n := max(len(g.Families), len(g.IPs))
+		if n == 0 && p != nil {
+			n = len(p.Families)
+		}
+		ports := 1
+		for _, v := range []*intstr.IntOrString{g.ServicePorts, g.ExternalPorts} {
+			if v != nil {
+				x, _, _ := Ports(v.String())
+				ports = max(ports, x)
+			}
+		}
+		total += int64(max(1, n)) * int64(max(1, len(g.Protocols))) * int64(ports)
+		if total > 1<<30 {
+			return 1 << 30
+		}
+	}
+	return total
+}

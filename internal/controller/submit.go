@@ -68,7 +68,7 @@ func (e *Engine) submit(ctx context.Context, cl *gateway.Client, g *api.NATGatew
 		v.Base = f.Revision
 		req.Upsert = append(req.Upsert, gateway.Upsert{Intent: "Create", Mapping: v.Mapping})
 	} else {
-		if v.Base == "" || previous != nil && previous.Kind == "Delete" && previous.Pending && gateway.Compare(f.Revision, previous.Expected) <= 0 {
+		if v.Base == "" || gateway.Compare(f.Revision, v.Base) < 0 || v.Version != "" && gateway.Compare(f.Revision, v.Version) < 0 || previous != nil && previous.Kind == "Delete" && previous.Pending && gateway.Compare(f.Revision, previous.Expected) <= 0 {
 			return nil
 		}
 		for _, d := range f.Observation.Mappings {

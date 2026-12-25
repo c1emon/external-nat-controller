@@ -66,7 +66,7 @@ func (h Hook) allow(ctx context.Context, r a.Request) bool {
 	}
 	same := reflect.DeepEqual(cur.Object["spec"], old.Object["spec"])
 	trusted := h.Controller != "" && r.UserInfo.Username == h.Controller
-	for _, key := range []string{api.GroupVersion.Group + "/term", api.GroupVersion.Group + "/release"} {
+	for _, key := range []string{api.GroupVersion.Group + "/term", api.GroupVersion.Group + "/release", api.GroupVersion.Group + "/released", api.GroupVersion.Group + "/mapping"} {
 		x, xc := cur.GetAnnotations()[key]
 		y, yc := old.GetAnnotations()[key]
 		if x != y || xc != yc {

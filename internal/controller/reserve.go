@@ -134,6 +134,12 @@ func (e *Engine) bind(ctx context.Context, r *record, v *responsibility, x *api.
 			return err
 		}
 	}
+	if x.DeletionTimestamp != nil && v.ReservationGeneration+1 == x.Generation && v.ReservationUID == string(x.UID) && v.spec() == x.Spec {
+		v.ReservationGeneration = x.Generation
+		if err := e.persist(ctx, r); err != nil {
+			return err
+		}
+	}
 	if !v.matches(x) {
 		return nil
 	}

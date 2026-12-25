@@ -6,6 +6,7 @@ import (
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/mapping"
 	core "k8s.io/api/core/v1"
+	errors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"slices"
 )
@@ -34,7 +35,11 @@ func (e *Engine) mark(ctx context.Context, a client.Object, add bool) error {
 		o.SetFinalizers(f)
 		_ = e.Writer.Update(ctx, o)
 	}
-	if e.Reader.Get(ctx, client.ObjectKeyFromObject(a), a) != nil || a.GetUID() != uid || a.GetGeneration() != gen || protectedObject(a) != add || add && a.GetDeletionTimestamp() != nil {
+	err := e.Reader.Get(ctx, client.ObjectKeyFromObject(a), a)
+	if !add && errors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil || a.GetUID() != uid || a.GetGeneration() != gen || protectedObject(a) != add || add && a.GetDeletionTimestamp() != nil {
 		return errSync
 	}
 	return nil
@@ -96,7 +101,8 @@ func (e *Engine) start(ctx context.Context, a *api.NATMapping, g *api.NATGateway
 		o.Status.RecordUID = r.UID
 		_ = e.Client.Status().Update(ctx, o)
 		gen := a.Generation
-		if e.Reader.Get(ctx, client.ObjectKeyFromObject(a), a) != nil || a.Generation != gen {
+		err := e.Reader.Get(ctx, client.ObjectKeyFromObject(a), a)
+		if err != nil || a.Generation != gen {
 			return errSync
 		}
 	}

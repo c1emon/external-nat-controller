@@ -226,6 +226,7 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (time.Duration
 		status.StartedUID = r.App.Status.StartedUID
 		status.RecordUID = r.App.Status.RecordUID
 		status.CompletedUID = r.App.Status.CompletedUID
+		status.CompletedDeletion = r.App.Status.CompletedDeletion
 		if !reflect.DeepEqual(status, r.App.Status) {
 			r.App.Status = status
 			if err := e.Client.Status().Update(ctx, r.App); err != nil {

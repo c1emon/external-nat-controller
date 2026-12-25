@@ -41,6 +41,7 @@ type responsibility struct {
 	Risks                             []gateway.Risk
 }
 type journal struct {
+	Deletion                                     string
 	Format                                       int
 	UID, AppUID, Gateway, GatewayUID, Connection string
 	App                                          client.ObjectKey
@@ -144,7 +145,7 @@ func (e *Engine) recover(ctx context.Context) (inventory, error) {
 		uid := string(a.UID)
 		r := db[uid]
 		if s.CompletedUID != "" {
-			if s.CompletedUID != uid || a.DeletionTimestamp == nil || r != nil && (len(r.Entries) > 0 || s.RecordUID != r.UID) {
+			if s.CompletedUID != uid || s.StartedUID != uid || s.RecordUID == "" || a.DeletionTimestamp == nil || s.CompletedDeletion != stamp(a.DeletionTimestamp.Time) || r != nil && (r.Deletion != s.CompletedDeletion || len(r.Entries) > 0 || s.RecordUID != r.UID) {
 				return nil, errSync
 			}
 			continue
@@ -212,5 +213,5 @@ func (e *Engine) revoke(ctx context.Context, db inventory, s Snapshot) bool {
 }
 func newRecord(ns string, a *api.NATMapping, g *api.NATGateway) *record {
 	uid := string(a.UID)
-	return &record{journal{1, "", uid, g.Name, string(g.UID), connection(g.Spec), client.ObjectKeyFromObject(a), map[string]*responsibility{}}, &core.Secret{ObjectMeta: meta.ObjectMeta{Name: prefix + uid, Namespace: ns, Annotations: map[string]string{purpose: g.Name}, Labels: map[string]string{purpose: uid}}, Type: purpose}}
+	return &record{journal{"", 1, "", uid, g.Name, string(g.UID), connection(g.Spec), client.ObjectKeyFromObject(a), map[string]*responsibility{}}, &core.Secret{ObjectMeta: meta.ObjectMeta{Name: prefix + uid, Namespace: ns, Annotations: map[string]string{purpose: g.Name}, Labels: map[string]string{purpose: uid}}, Type: purpose}}
 }

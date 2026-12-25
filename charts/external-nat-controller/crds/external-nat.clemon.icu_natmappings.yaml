@@ -129,6 +129,8 @@ spec:
               rule: self.serviceRef == oldSelf.serviceRef && self.gateway == oldSelf.gateway
           status:
             properties:
+              completedDeletion:
+                type: string
               completedUID:
                 type: string
               decisions:

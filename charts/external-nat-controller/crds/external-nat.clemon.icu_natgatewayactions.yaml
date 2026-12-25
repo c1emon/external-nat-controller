@@ -142,9 +142,53 @@ spec:
                 && !(has(self.group) && has(self.firewall)))
           status:
             properties:
+              entries:
+                items:
+                  properties:
+                    entryID:
+                      maxLength: 128
+                      minLength: 1
+                      pattern: ^[^*]+$
+                      type: string
+                      x-kubernetes-validations:
+                      - message: ID exceeds 128 bytes
+                        rule: size(bytes(self)) <= 128
+                    incidentID:
+                      maxLength: 128
+                      minLength: 1
+                      pattern: ^[^*]+$
+                      type: string
+                      x-kubernetes-validations:
+                      - message: ID exceeds 128 bytes
+                        rule: size(bytes(self)) <= 128
+                    reason:
+                      type: string
+                    result:
+                      type: string
+                  required:
+                  - entryID
+                  - incidentID
+                  - reason
+                  - result
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                maxItems: 256
+                type: array
+              finishedAt:
+                format: date-time
+                type: string
               observedGeneration:
                 format: int64
                 type: integer
+              phase:
+                type: string
+              reason:
+                type: string
+              result:
+                type: string
+              startedAt:
+                format: date-time
+                type: string
             type: object
         required:
         - spec

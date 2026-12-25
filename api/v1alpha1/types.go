@@ -46,7 +46,21 @@ type NATGateway struct {
 }
 
 type NATGatewayStatus struct {
-	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+	GatewayUID         string            `json:"gatewayUID,omitempty"`
+	Connection         string            `json:"connection,omitempty"`
+	ExternalIPGroups   []GroupIdentity   `json:"externalIPGroups,omitempty"`
+	ConfirmationID     string            `json:"confirmationID,omitempty"`
+	ConfirmedBy        string            `json:"confirmedBy,omitempty"`
+	PendingAction      string            `json:"pendingAction,omitempty"`
+	Paused             bool              `json:"paused,omitempty"`
+	Retiring           bool              `json:"retiring,omitempty"`
+	Retired            bool              `json:"retired,omitempty"`
+	Frozen             []string          `json:"frozen,omitempty"`
+	PendingRound       string            `json:"pendingRound,omitempty"`
+	AllUntil           *metav1.MicroTime `json:"allUntil,omitempty"`
+	WriteUntil         *metav1.MicroTime `json:"writeUntil,omitempty"`
+	Reason             string            `json:"reason,omitempty"`
+	ObservedGeneration int64             `json:"observedGeneration,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -67,7 +81,14 @@ type NATGatewayAction struct {
 }
 
 type NATGatewayActionStatus struct {
-	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+	Phase      string       `json:"phase,omitempty"`
+	Result     string       `json:"result,omitempty"`
+	Reason     string       `json:"reason,omitempty"`
+	StartedAt  *metav1.Time `json:"startedAt,omitempty"`
+	FinishedAt *metav1.Time `json:"finishedAt,omitempty"`
+	// +kubebuilder:validation:MaxItems=256
+	Entries            []ActionEntry `json:"entries,omitempty"`
+	ObservedGeneration int64         `json:"observedGeneration,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -96,4 +117,14 @@ type VIPReservationList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []VIPReservation `json:"items"`
+}
+
+type GroupIdentity struct {
+	Name    GroupName `json:"name"`
+	GroupID string    `json:"groupID"`
+}
+type ActionEntry struct {
+	CleanupEntry `json:",inline"`
+	Result       string `json:"result"`
+	Reason       string `json:"reason"`
 }

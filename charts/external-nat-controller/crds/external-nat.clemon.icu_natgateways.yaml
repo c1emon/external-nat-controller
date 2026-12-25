@@ -204,9 +204,53 @@ spec:
             x-kubernetes-preserve-unknown-fields: true
           status:
             properties:
+              allUntil:
+                format: date-time
+                type: string
+              confirmationID:
+                type: string
+              confirmedBy:
+                type: string
+              connection:
+                type: string
+              externalIPGroups:
+                items:
+                  properties:
+                    groupID:
+                      type: string
+                    name:
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                  required:
+                  - groupID
+                  - name
+                  type: object
+                type: array
+              frozen:
+                items:
+                  type: string
+                type: array
+              gatewayUID:
+                type: string
               observedGeneration:
                 format: int64
                 type: integer
+              paused:
+                type: boolean
+              pendingAction:
+                type: string
+              pendingRound:
+                type: string
+              reason:
+                type: string
+              retired:
+                type: boolean
+              retiring:
+                type: boolean
+              writeUntil:
+                format: date-time
+                type: string
             type: object
         required:
         - spec

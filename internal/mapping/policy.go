@@ -176,3 +176,30 @@ func nonNull(x any) bool {
 	}
 	return true
 }
+
+func Group(s api.NATGatewaySpec, g api.MappingGroup, f api.Family) api.ExternalIPGroup {
+	var explicit *api.GroupName
+	if r := g.ExternalIPGroupRefs; r != nil {
+		explicit = r.IPv4
+		if f == "IPv6" {
+			explicit = r.IPv6
+		}
+	}
+	var out api.ExternalIPGroup
+	for _, v := range s.ExternalIPGroups {
+		if v.Family != f {
+			continue
+		}
+		if explicit != nil {
+			if v.Name == *explicit {
+				return v
+			}
+			continue
+		}
+		if v.Default {
+			return v
+		}
+		out = v
+	}
+	return out
+}

@@ -86,7 +86,7 @@ func (h Hook) allow(ctx context.Context, r a.Request) bool {
 			return false
 		}
 		var g api.NATGateway
-		if e := h.Reader.Get(ctx, client.ObjectKey{Name: string(n.Spec.Gateway)}, &g); client.IgnoreNotFound(e) != nil || r.Operation == v1.Create && g.DeletionTimestamp != nil {
+		if e := h.Reader.Get(ctx, client.ObjectKey{Name: string(n.Spec.Gateway)}, &g); client.IgnoreNotFound(e) != nil || r.Operation == v1.Create && (g.DeletionTimestamp != nil || g.Status.Retiring || g.Status.Retired) {
 			return false
 		}
 		p := h.Policy(ctx)

@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -181,6 +182,12 @@ func Setup(m ctrl.Manager, ns string, ready healthz.Checker, run Process) error 
 	})
 	changed := builder.WithPredicates(predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
 		a, b := e.ObjectOld, e.ObjectNew
+		if g, ok := a.(*api.NATGateway); ok {
+			u, v := g.Status, b.(*api.NATGateway).Status
+			if u.ConfirmedBy != v.ConfirmedBy || u.Paused != v.Paused || u.Retired != v.Retired || u.Retiring != v.Retiring || !reflect.DeepEqual(u.ExternalIPGroups, v.ExternalIPGroups) || !reflect.DeepEqual(u.Frozen, v.Frozen) {
+				return true
+			}
+		}
 		return a.GetGeneration() != b.GetGeneration() || a.GetUID() != b.GetUID() || !a.GetDeletionTimestamp().Equal(b.GetDeletionTimestamp())
 	}})
 	skip := true

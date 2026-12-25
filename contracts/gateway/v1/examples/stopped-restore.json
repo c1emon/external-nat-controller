@@ -1,0 +1,250 @@
+{
+  "scenario": "stopped-restore",
+  "description": "错误目标撤净后仍可追溯，显式 Restore",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "apply",
+        "body": {
+          "expectedRevision": "10",
+          "upsert": [
+            {
+              "intent": "Create",
+              "mapping": {
+                "mappingId": "m-a",
+                "family": "IPv4",
+                "interface": "wan",
+                "mode": "DNAT",
+                "protocol": "TCP",
+                "addressType": "Static",
+                "externalAddress": "10.40.0.2",
+                "externalPort": 8443,
+                "targetAddress": "10.50.0.10",
+                "targetPort": 443
+              }
+            }
+          ],
+          "delete": []
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "13",
+          "results": [
+            {
+              "mappingId": "m-a",
+              "operation": "Create",
+              "outcome": "Accepted",
+              "reason": null,
+              "mappingVersion": "11",
+              "effects": [
+                "MappingSaved",
+                "OpeningStarted",
+                "CommitSaved",
+                "RevisionAdvanced"
+              ]
+            }
+          ],
+          "risks": []
+        }
+      }
+    },
+    {
+      "event": "drift",
+      "detail": "运行目标被改写，停整条并撤净"
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "observe"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "15",
+          "changeToken": "s15",
+          "coverage": {
+            "declarations": true,
+            "runtime": true,
+            "risks": true,
+            "reasons": []
+          },
+          "mappings": [
+            {
+              "mapping": {
+                "mappingId": "m-a",
+                "family": "IPv4",
+                "interface": "wan",
+                "mode": "DNAT",
+                "protocol": "TCP",
+                "addressType": "Static",
+                "externalAddress": "10.40.0.2",
+                "externalPort": 8443,
+                "targetAddress": "10.50.0.10",
+                "targetPort": 443
+              },
+              "mappingVersion": "11",
+              "baseRevision": "10",
+              "phase": "Stopped",
+              "reasons": [
+                "TargetMismatch"
+              ],
+              "endpoints": [
+                {
+                  "address": "10.40.0.2",
+                  "category": "Private",
+                  "endpointVersion": "12",
+                  "commit": {
+                    "result": "Succeeded",
+                    "appliedAt": "2026-12-25T10:01:00Z"
+                  },
+                  "runtime": {
+                    "result": "Missing",
+                    "checkedAt": "2026-12-25T10:02:00Z"
+                  },
+                  "reasons": []
+                }
+              ],
+              "deviations": [
+                {
+                  "address": "10.40.0.2",
+                  "endpointVersion": "12",
+                  "protocol": "TCP",
+                  "externalPort": 8443,
+                  "targetAddress": "10.50.0.99",
+                  "targetPort": 443,
+                  "withdrawal": "Verified"
+                }
+              ]
+            }
+          ],
+          "risks": [],
+          "protection": {
+            "complete": true,
+            "emergencyDisabled": false,
+            "retiring": false,
+            "incidents": []
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "apply",
+        "body": {
+          "expectedRevision": "15",
+          "upsert": [
+            {
+              "intent": "Restore",
+              "mapping": {
+                "mappingId": "m-a",
+                "family": "IPv4",
+                "interface": "wan",
+                "mode": "DNAT",
+                "protocol": "TCP",
+                "addressType": "Static",
+                "externalAddress": "10.40.0.2",
+                "externalPort": 8443,
+                "targetAddress": "10.50.0.10",
+                "targetPort": 443
+              }
+            }
+          ],
+          "delete": []
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "18",
+          "results": [
+            {
+              "mappingId": "m-a",
+              "operation": "Restore",
+              "outcome": "Accepted",
+              "reason": null,
+              "mappingVersion": "16",
+              "effects": [
+                "MappingSaved",
+                "OpeningStarted",
+                "CommitSaved",
+                "RevisionAdvanced"
+              ]
+            }
+          ],
+          "risks": []
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "observe"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "18",
+          "changeToken": "s18",
+          "coverage": {
+            "declarations": true,
+            "runtime": true,
+            "risks": true,
+            "reasons": []
+          },
+          "mappings": [
+            {
+              "mapping": {
+                "mappingId": "m-a",
+                "family": "IPv4",
+                "interface": "wan",
+                "mode": "DNAT",
+                "protocol": "TCP",
+                "addressType": "Static",
+                "externalAddress": "10.40.0.2",
+                "externalPort": 8443,
+                "targetAddress": "10.50.0.10",
+                "targetPort": 443
+              },
+              "mappingVersion": "16",
+              "baseRevision": "15",
+              "phase": "Active",
+              "reasons": [],
+              "endpoints": [
+                {
+                  "address": "10.40.0.2",
+                  "category": "Private",
+                  "endpointVersion": "17",
+                  "commit": {
+                    "result": "Succeeded",
+                    "appliedAt": "2026-12-25T10:04:00Z"
+                  },
+                  "runtime": {
+                    "result": "Match",
+                    "checkedAt": "2026-12-25T10:04:00Z"
+                  },
+                  "reasons": []
+                }
+              ],
+              "deviations": []
+            }
+          ],
+          "risks": [],
+          "protection": {
+            "complete": true,
+            "emergencyDisabled": false,
+            "retiring": false,
+            "incidents": []
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,214 @@
+{
+  "scenario": "cleanup-backoff",
+  "description": "只清理兼容和标准退避",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "capabilities"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "13",
+          "pluginVersion": "example",
+          "compatibility": "CleanupOnly",
+          "permissions": [
+            "Read",
+            "Write"
+          ],
+          "profiles": [
+            {
+              "family": "IPv4",
+              "mode": "DNAT",
+              "protocol": "TCP",
+              "addressType": "Static",
+              "multipleExternalEntries": [
+                "Addresses",
+                "Ports",
+                "Combined"
+              ]
+            },
+            {
+              "family": "IPv6",
+              "mode": "DNAT",
+              "protocol": "TCP",
+              "addressType": "Dynamic",
+              "multipleExternalEntries": [
+                "Addresses",
+                "Ports",
+                "Combined"
+              ]
+            }
+          ],
+          "limits": {
+            "maxMappings": 64,
+            "maxEndpoints": 100,
+            "maxBatch": 8,
+            "maxRequestBytes": 16384
+          },
+          "platformVersion": "example"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "apply",
+        "body": {
+          "expectedRevision": "13",
+          "upsert": [],
+          "delete": [
+            "m-a"
+          ]
+        }
+      },
+      "response": {
+        "status": 503,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "13",
+          "error": {
+            "code": "Unavailable"
+          }
+        }
+      },
+      "responseHeaders": {
+        "Retry-After": "60"
+      }
+    },
+    {
+      "event": "backoff",
+      "detail": "等待最晚允许时间后重新读取"
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "observe"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "13",
+          "changeToken": "s13",
+          "coverage": {
+            "declarations": true,
+            "runtime": true,
+            "risks": true,
+            "reasons": []
+          },
+          "mappings": [
+            {
+              "mapping": {
+                "mappingId": "m-a",
+                "family": "IPv4",
+                "interface": "wan",
+                "mode": "DNAT",
+                "protocol": "TCP",
+                "addressType": "Static",
+                "externalAddress": "10.40.0.2",
+                "externalPort": 8443,
+                "targetAddress": "10.50.0.10",
+                "targetPort": 443
+              },
+              "mappingVersion": "11",
+              "baseRevision": "10",
+              "phase": "Active",
+              "reasons": [],
+              "endpoints": [
+                {
+                  "address": "10.40.0.2",
+                  "category": "Private",
+                  "endpointVersion": "12",
+                  "commit": {
+                    "result": "Succeeded",
+                    "appliedAt": "2026-12-25T10:01:00Z"
+                  },
+                  "runtime": {
+                    "result": "Match",
+                    "checkedAt": "2026-12-25T10:01:00Z"
+                  },
+                  "reasons": []
+                }
+              ],
+              "deviations": []
+            }
+          ],
+          "risks": [],
+          "protection": {
+            "complete": true,
+            "emergencyDisabled": false,
+            "retiring": false,
+            "incidents": []
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "apply",
+        "body": {
+          "expectedRevision": "13",
+          "upsert": [],
+          "delete": [
+            "m-a"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "15",
+          "results": [
+            {
+              "mappingId": "m-a",
+              "operation": "Delete",
+              "outcome": "Deleted",
+              "reason": null,
+              "mappingVersion": "11",
+              "effects": [
+                "RecoveryBlocked",
+                "WithdrawalVerified",
+                "DeclarationRemoved",
+                "RevisionAdvanced"
+              ]
+            }
+          ],
+          "risks": []
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "observe"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "15",
+          "changeToken": "s15",
+          "coverage": {
+            "declarations": true,
+            "runtime": true,
+            "risks": true,
+            "reasons": []
+          },
+          "mappings": [],
+          "risks": [],
+          "protection": {
+            "complete": true,
+            "emergencyDisabled": false,
+            "retiring": false,
+            "incidents": []
+          }
+        }
+      }
+    }
+  ]
+}

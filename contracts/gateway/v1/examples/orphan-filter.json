@@ -1,0 +1,85 @@
+{
+  "scenario": "orphan-filter",
+  "description": "无 ID 异常限制相关范围，撤净后可回收",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "observe"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "10",
+          "changeToken": "s10",
+          "coverage": {
+            "declarations": true,
+            "runtime": false,
+            "risks": true,
+            "reasons": [
+              "EvidenceIncomplete"
+            ]
+          },
+          "mappings": [],
+          "risks": [
+            {
+              "scope": "Gateway",
+              "mappingIds": [],
+              "reason": "EvidenceIncomplete",
+              "deviations": [
+                {
+                  "address": "10.40.0.2",
+                  "endpointVersion": null,
+                  "protocol": "TCP",
+                  "externalPort": 8443,
+                  "targetAddress": "10.50.0.99",
+                  "targetPort": 443,
+                  "withdrawal": "Unknown"
+                }
+              ]
+            }
+          ],
+          "protection": {
+            "complete": true,
+            "emergencyDisabled": false,
+            "retiring": false,
+            "incidents": []
+          }
+        }
+      }
+    },
+    {
+      "event": "cleanup",
+      "detail": "核实无主规则已撤净"
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "observe"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "11",
+          "changeToken": "s11",
+          "coverage": {
+            "declarations": true,
+            "runtime": true,
+            "risks": true,
+            "reasons": []
+          },
+          "mappings": [],
+          "risks": [],
+          "protection": {
+            "complete": true,
+            "emergencyDisabled": false,
+            "retiring": false,
+            "incidents": []
+          }
+        }
+      }
+    }
+  ]
+}

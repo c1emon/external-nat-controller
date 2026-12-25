@@ -1,0 +1,187 @@
+{
+  "scenario": "autonomous-retry",
+  "description": "普通失败核清后插件独立重试，同一逻辑版本",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "apply",
+        "body": {
+          "expectedRevision": "10",
+          "upsert": [
+            {
+              "intent": "Create",
+              "mapping": {
+                "mappingId": "m-a",
+                "family": "IPv4",
+                "interface": "wan",
+                "mode": "DNAT",
+                "protocol": "TCP",
+                "addressType": "Static",
+                "externalAddress": "10.40.0.2",
+                "externalPort": 8443,
+                "targetAddress": "10.50.0.10",
+                "targetPort": 443
+              }
+            }
+          ],
+          "delete": []
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "13",
+          "results": [
+            {
+              "mappingId": "m-a",
+              "operation": "Create",
+              "outcome": "Accepted",
+              "reason": "VerifyFailed",
+              "mappingVersion": "11",
+              "effects": [
+                "MappingSaved",
+                "OpeningStarted",
+                "RevisionAdvanced"
+              ]
+            }
+          ],
+          "risks": []
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "observe"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "13",
+          "changeToken": "s13",
+          "coverage": {
+            "declarations": true,
+            "runtime": true,
+            "risks": true,
+            "reasons": []
+          },
+          "mappings": [
+            {
+              "mapping": {
+                "mappingId": "m-a",
+                "family": "IPv4",
+                "interface": "wan",
+                "mode": "DNAT",
+                "protocol": "TCP",
+                "addressType": "Static",
+                "externalAddress": "10.40.0.2",
+                "externalPort": 8443,
+                "targetAddress": "10.50.0.10",
+                "targetPort": 443
+              },
+              "mappingVersion": "11",
+              "baseRevision": "10",
+              "phase": "Active",
+              "reasons": [],
+              "endpoints": [
+                {
+                  "address": "10.40.0.2",
+                  "category": "Private",
+                  "endpointVersion": "12",
+                  "commit": {
+                    "result": "Failed",
+                    "appliedAt": null
+                  },
+                  "runtime": {
+                    "result": "Missing",
+                    "checkedAt": "2026-12-25T10:01:00Z"
+                  },
+                  "reasons": []
+                }
+              ],
+              "deviations": []
+            }
+          ],
+          "risks": [],
+          "protection": {
+            "complete": true,
+            "emergencyDisabled": false,
+            "retiring": false,
+            "incidents": []
+          }
+        }
+      }
+    },
+    {
+      "event": "backoff",
+      "detail": "退避并复核最新版本和授权"
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "observe"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "15",
+          "changeToken": "s15",
+          "coverage": {
+            "declarations": true,
+            "runtime": true,
+            "risks": true,
+            "reasons": []
+          },
+          "mappings": [
+            {
+              "mapping": {
+                "mappingId": "m-a",
+                "family": "IPv4",
+                "interface": "wan",
+                "mode": "DNAT",
+                "protocol": "TCP",
+                "addressType": "Static",
+                "externalAddress": "10.40.0.2",
+                "externalPort": 8443,
+                "targetAddress": "10.50.0.10",
+                "targetPort": 443
+              },
+              "mappingVersion": "11",
+              "baseRevision": "10",
+              "phase": "Active",
+              "reasons": [],
+              "endpoints": [
+                {
+                  "address": "10.40.0.2",
+                  "category": "Private",
+                  "endpointVersion": "14",
+                  "commit": {
+                    "result": "Succeeded",
+                    "appliedAt": "2026-12-25T10:03:00Z"
+                  },
+                  "runtime": {
+                    "result": "Match",
+                    "checkedAt": "2026-12-25T10:03:00Z"
+                  },
+                  "reasons": []
+                }
+              ],
+              "deviations": []
+            }
+          ],
+          "risks": [],
+          "protection": {
+            "complete": true,
+            "emergencyDisabled": false,
+            "retiring": false,
+            "incidents": []
+          }
+        }
+      }
+    }
+  ]
+}

@@ -2,7 +2,7 @@
 
 让 Kubernetes 应用通过 `NATMapping` 自定义资源引用已有的 `LoadBalancer` Service，申请公网入口。多个服务可以共用一个公网 IPv4 地址，各自申请需要的 TCP 或 UDP 端口。平台管理员在 `NATGateway` 上按目标 VIP 网段配置 IPv6 防火墙放行或 DNAT。目标 IPv6 地址未匹配任何规则时，控制器报错并拒绝该项申请。
 
-**首版通过内置适配器管理持久化入口，持续核对设备状态。** OPNsense 必须安装网关侧插件，OpenWrt 使用原有 UCI / firewall4 路径。VyOS 仅作对照。尚无可部署的控制器或配套插件。见[正式需求基线](docs/requirements.md)和 [OPNsense 接入契约](docs/opnsense.md)。
+**首版的 OPNsense 和 OpenWrt 均须安装网关插件。** Controller 使用[统一 Gateway API](docs/gateway-api.md)提交逻辑映射，插件在持续授权下自主跟随接口地址，核对实际转发。当前处于设备实验和协议对齐阶段，尚无可部署的完整版本。见[首版需求](docs/requirements.md)。
 
 ## 阅读入口
 
@@ -10,10 +10,10 @@
 | --- | --- |
 | 当前进度、下一步开发任务和各阶段验收条件 | [首版开发路线图](ROADMAP.md) |
 | 如何申请映射、配置授权和限制规模 | [资源与策略契约](docs/api.md) |
-| 如何选择公网地址、配置多地址与动态组的 Native 或 Exact 匹配 | [公网地址组](docs/external-addresses.md) |
+| 如何选择公网地址、配置静态成员与动态跟随 | [公网地址组](docs/external-addresses.md) |
 | 创建、冲突、恢复与清理 | [映射生命周期](docs/lifecycle.md) |
 | 如何确认设备提交、读取状态和处理共享网关 | [网关适配与入口状态](docs/gateway-adapter-design.md) |
-| OPNsense 的安装条件、双层授权、独立提交和恢复 | [Controller 接入契约](docs/opnsense.md) · [插件侧需求草案](docs/opnsense-plugin-draft.md) |
+| OPNsense 的安装条件、双层授权、独立提交和恢复 | [Controller 接入契约](docs/opnsense.md) · [共用样例](contracts/gateway/v1/examples/README.md) |
 | 共享 VIP 时如何防止端口被提前接管 | [VIP 保留协议](docs/vip-reservation.md) |
 | PCP 的限制及已有实验结果 | [协议约束](docs/pcp.md) · [Debian 实验](docs/pcp-lab.md) · [OPNsense 实验](docs/pcp-opnsense-validation.md) · [复现步骤](experiments/pcp/README.md) |
 | 安装、主备、准入、CLI 与监控 | [部署与运维](docs/operations.md) |
@@ -22,14 +22,14 @@
 
 ## 一个例子
 
-集群中有两个已分配内网虚拟 IP（VIP）的 Service。平台管理员用集群级 `NATGateway` 自定义资源配置边界网关。每个 `NATMapping` 引用一个网关和一个目标 Service，声明要公开的端口。DNAT 可按地址族指定管理员配置的地址组，省略时使用默认组。组内所有合规地址逐项申请，下例使用仅含一个 IPv4 地址的默认组。同一 Service 需要通过多个网关发布时，应用为每个网关各创建一份 `NATMapping`。控制器分别在 `NATGateway.status` 和 `NATMapping.status` 中报告网关状态和映射结果。
+集群中有两个已分配内网虚拟 IP（VIP）的 Service。平台管理员用集群级 `NATGateway` 自定义资源配置边界网关。每个 `NATMapping` 引用一个网关和一个目标 Service，声明要公开的端口。DNAT 可按地址族指定管理员配置的地址组，省略时使用默认组。静态成员逐项申请，动态组提交一次持续授权，下例使用仅含一个 IPv4 地址的默认组。同一 Service 需要通过多个网关发布时，应用为每个网关各创建一份 `NATMapping`。控制器分别在 `NATGateway.status` 和 `NATMapping.status` 中报告网关状态和映射结果。
 
 | 公网入口 | 边界网关的 DNAT 目标 | 用途 |
 | --- | --- | --- |
 | `203.0.113.10:8443/TCP` | `192.0.2.10:443/TCP` | Web 服务 |
 | `203.0.113.10:51820/UDP` | `192.0.2.11:51820/UDP` | VPN 服务 |
 
-以上均为文档示例地址。DNAT 默认要求公网地址，管理员可按网关[显式允许私网及共享地址](docs/api.md#dnat-公网地址)。删除 Web 服务的映射声明时，应只撤销第一条映射。内网访问和第二条映射应保持可用。
+以上均为文档示例地址。DNAT 默认要求公网地址，设备管理员可在插件中[显式允许私网及共享地址](docs/api.md#dnat-公网地址)。删除 Web 服务的映射声明时，应只撤销第一条映射。内网访问和第二条映射应保持可用。
 
 ## 与其他控制器的分工
 
@@ -37,12 +37,12 @@
 | --- | --- |
 | 内网负载均衡控制器，例如 incus-lb-controller | 分配或绑定 VIP，维护监听器和后端，向 Service 发布地址 |
 | external-nat-controller | 选择目标、仲裁与授权，提交入口差异，核实设备结果并协调端点保护 |
-| OPNsense 网关侧插件 | 校验本地授权，持久化声明，管理专用 PF Anchor，执行本地保护并提供运行证据 |
+| 网关插件 | 持久化声明，检查本地授权、容量及共享能力，管理实际入口，执行本地保护并提供规范化结果 |
 | 下游消费者，例如 Portolan | 选择所需证据与时效，按自身策略使用或撤回结果。DNS 为可选集成 |
 
 不同 Service 可以共享内网 VIP。协作模式下，负载均衡控制器按 **VIP、协议和 Service 端口** 确认保留与释放。独立模式由管理员提供同等保护。两种模式都允许 Service 先删除。详见[保留单位](docs/vip-reservation.md#保留单位)。
 
-网关自行管理连接状态。管理员在 `NATGateway` 声明功能和匹配方式，负责接入验证、维护隔离和环境变化后的复验。CLI 负责查询及许可、冻结、恢复等运维操作。控制器只处理受管范围内的映射，单条故障默认只影响该条及其依赖的端点。详见[故障处理](docs/requirements.md#故障处理)。
+网关自行管理连接状态。管理员在 `NATGateway` 配置业务授权，在插件配置地址策略和设备能力，负责接入验证、维护隔离和环境变化后的复验。CLI 负责查询及许可、冻结、恢复等运维操作。控制器只处理受管范围内的映射，单条故障默认只影响该条及其依赖的端点。详见[故障处理](docs/requirements.md#故障处理)。
 
 ## 首版交付计划
 

@@ -1,0 +1,441 @@
+{
+  "scenario": "dynamic-follow",
+  "description": "零地址接纳、离线首次开放、多址、旧址退出与同址重现",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "check",
+        "body": {
+          "expectedRevision": "10",
+          "candidates": [
+            {
+              "mappingId": "m-v6",
+              "family": "IPv6",
+              "interface": "wan",
+              "mode": "DNAT",
+              "protocol": "TCP",
+              "addressType": "Dynamic",
+              "externalPort": 8443,
+              "targetAddress": "2001:db8:1::10",
+              "targetPort": 443
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "10",
+          "results": [
+            {
+              "mappingId": "m-v6",
+              "decision": "Allow",
+              "reason": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "apply",
+        "body": {
+          "expectedRevision": "10",
+          "upsert": [
+            {
+              "intent": "Create",
+              "mapping": {
+                "mappingId": "m-v6",
+                "family": "IPv6",
+                "interface": "wan",
+                "mode": "DNAT",
+                "protocol": "TCP",
+                "addressType": "Dynamic",
+                "externalPort": 8443,
+                "targetAddress": "2001:db8:1::10",
+                "targetPort": 443
+              }
+            }
+          ],
+          "delete": []
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "11",
+          "results": [
+            {
+              "mappingId": "m-v6",
+              "operation": "Create",
+              "outcome": "Accepted",
+              "reason": "WaitingForAddress",
+              "mappingVersion": "11",
+              "effects": [
+                "MappingSaved",
+                "RevisionAdvanced"
+              ]
+            }
+          ],
+          "risks": []
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "observe"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "11",
+          "changeToken": "s11",
+          "coverage": {
+            "declarations": true,
+            "runtime": true,
+            "risks": true,
+            "reasons": []
+          },
+          "mappings": [
+            {
+              "mapping": {
+                "mappingId": "m-v6",
+                "family": "IPv6",
+                "interface": "wan",
+                "mode": "DNAT",
+                "protocol": "TCP",
+                "addressType": "Dynamic",
+                "externalPort": 8443,
+                "targetAddress": "2001:db8:1::10",
+                "targetPort": 443
+              },
+              "mappingVersion": "11",
+              "baseRevision": "10",
+              "phase": "Active",
+              "reasons": [
+                "WaitingForAddress"
+              ],
+              "endpoints": [],
+              "deviations": []
+            }
+          ],
+          "risks": [],
+          "protection": {
+            "complete": true,
+            "emergencyDisabled": false,
+            "retiring": false,
+            "incidents": []
+          }
+        }
+      }
+    },
+    {
+      "event": "offline",
+      "detail": "Controller 离线。两址已稳定，实际额度仅余一个。以下快照由只读实验账户核对。"
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "observe"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "13",
+          "changeToken": "s13",
+          "coverage": {
+            "declarations": true,
+            "runtime": true,
+            "risks": true,
+            "reasons": []
+          },
+          "mappings": [
+            {
+              "mapping": {
+                "mappingId": "m-v6",
+                "family": "IPv6",
+                "interface": "wan",
+                "mode": "DNAT",
+                "protocol": "TCP",
+                "addressType": "Dynamic",
+                "externalPort": 8443,
+                "targetAddress": "2001:db8:1::10",
+                "targetPort": 443
+              },
+              "mappingVersion": "11",
+              "baseRevision": "10",
+              "phase": "Active",
+              "reasons": [],
+              "endpoints": [
+                {
+                  "address": "2001:db8:2::1",
+                  "category": "GlobalUnicast",
+                  "endpointVersion": "12",
+                  "commit": {
+                    "result": "Succeeded",
+                    "appliedAt": "2026-12-25T10:02:00Z"
+                  },
+                  "runtime": {
+                    "result": "Match",
+                    "checkedAt": "2026-12-25T10:02:00Z"
+                  },
+                  "reasons": []
+                }
+              ],
+              "deviations": [],
+              "waiting": [
+                {
+                  "address": "2001:db8:2::2",
+                  "reason": "CapacityExceeded"
+                }
+              ]
+            }
+          ],
+          "risks": [],
+          "protection": {
+            "complete": true,
+            "emergencyDisabled": false,
+            "retiring": false,
+            "incidents": []
+          }
+        }
+      }
+    },
+    {
+      "event": "capacity",
+      "detail": "设备释放可用实际额度，重新核实并开放等待中的地址"
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "observe"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "15",
+          "changeToken": "s15",
+          "coverage": {
+            "declarations": true,
+            "runtime": true,
+            "risks": true,
+            "reasons": []
+          },
+          "mappings": [
+            {
+              "mapping": {
+                "mappingId": "m-v6",
+                "family": "IPv6",
+                "interface": "wan",
+                "mode": "DNAT",
+                "protocol": "TCP",
+                "addressType": "Dynamic",
+                "externalPort": 8443,
+                "targetAddress": "2001:db8:1::10",
+                "targetPort": 443
+              },
+              "mappingVersion": "11",
+              "baseRevision": "10",
+              "phase": "Active",
+              "reasons": [],
+              "endpoints": [
+                {
+                  "address": "2001:db8:2::1",
+                  "category": "GlobalUnicast",
+                  "endpointVersion": "12",
+                  "commit": {
+                    "result": "Succeeded",
+                    "appliedAt": "2026-12-25T10:02:00Z"
+                  },
+                  "runtime": {
+                    "result": "Match",
+                    "checkedAt": "2026-12-25T10:02:00Z"
+                  },
+                  "reasons": []
+                },
+                {
+                  "address": "2001:db8:2::2",
+                  "category": "GlobalUnicast",
+                  "endpointVersion": "14",
+                  "commit": {
+                    "result": "Succeeded",
+                    "appliedAt": "2026-12-25T10:03:00Z"
+                  },
+                  "runtime": {
+                    "result": "Match",
+                    "checkedAt": "2026-12-25T10:03:00Z"
+                  },
+                  "reasons": []
+                }
+              ],
+              "deviations": []
+            }
+          ],
+          "risks": [],
+          "protection": {
+            "complete": true,
+            "emergencyDisabled": false,
+            "retiring": false,
+            "incidents": []
+          }
+        }
+      }
+    },
+    {
+      "event": "lost",
+      "detail": "确认第一地址消失并核清撤销"
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "observe"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "17",
+          "changeToken": "s17",
+          "coverage": {
+            "declarations": true,
+            "runtime": true,
+            "risks": true,
+            "reasons": []
+          },
+          "mappings": [
+            {
+              "mapping": {
+                "mappingId": "m-v6",
+                "family": "IPv6",
+                "interface": "wan",
+                "mode": "DNAT",
+                "protocol": "TCP",
+                "addressType": "Dynamic",
+                "externalPort": 8443,
+                "targetAddress": "2001:db8:1::10",
+                "targetPort": 443
+              },
+              "mappingVersion": "11",
+              "baseRevision": "10",
+              "phase": "Active",
+              "reasons": [],
+              "endpoints": [
+                {
+                  "address": "2001:db8:2::2",
+                  "category": "GlobalUnicast",
+                  "endpointVersion": "14",
+                  "commit": {
+                    "result": "Succeeded",
+                    "appliedAt": "2026-12-25T10:03:00Z"
+                  },
+                  "runtime": {
+                    "result": "Match",
+                    "checkedAt": "2026-12-25T10:03:00Z"
+                  },
+                  "reasons": []
+                }
+              ],
+              "deviations": []
+            }
+          ],
+          "risks": [],
+          "protection": {
+            "complete": true,
+            "emergencyDisabled": false,
+            "retiring": false,
+            "incidents": []
+          }
+        }
+      }
+    },
+    {
+      "event": "return",
+      "detail": "第一地址重新稳定，Controller 恢复后观察"
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "observe"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "19",
+          "changeToken": "s19",
+          "coverage": {
+            "declarations": true,
+            "runtime": true,
+            "risks": true,
+            "reasons": []
+          },
+          "mappings": [
+            {
+              "mapping": {
+                "mappingId": "m-v6",
+                "family": "IPv6",
+                "interface": "wan",
+                "mode": "DNAT",
+                "protocol": "TCP",
+                "addressType": "Dynamic",
+                "externalPort": 8443,
+                "targetAddress": "2001:db8:1::10",
+                "targetPort": 443
+              },
+              "mappingVersion": "11",
+              "baseRevision": "10",
+              "phase": "Active",
+              "reasons": [],
+              "endpoints": [
+                {
+                  "address": "2001:db8:2::1",
+                  "category": "GlobalUnicast",
+                  "endpointVersion": "18",
+                  "commit": {
+                    "result": "Succeeded",
+                    "appliedAt": "2026-12-25T10:06:00Z"
+                  },
+                  "runtime": {
+                    "result": "Match",
+                    "checkedAt": "2026-12-25T10:06:00Z"
+                  },
+                  "reasons": []
+                },
+                {
+                  "address": "2001:db8:2::2",
+                  "category": "GlobalUnicast",
+                  "endpointVersion": "14",
+                  "commit": {
+                    "result": "Succeeded",
+                    "appliedAt": "2026-12-25T10:03:00Z"
+                  },
+                  "runtime": {
+                    "result": "Match",
+                    "checkedAt": "2026-12-25T10:03:00Z"
+                  },
+                  "reasons": []
+                }
+              ],
+              "deviations": []
+            }
+          ],
+          "risks": [],
+          "protection": {
+            "complete": true,
+            "emergencyDisabled": false,
+            "retiring": false,
+            "incidents": []
+          }
+        }
+      }
+    }
+  ]
+}

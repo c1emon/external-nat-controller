@@ -1,0 +1,87 @@
+{
+  "scenario": "partial-batch",
+  "description": "保留已知结果，批内未执行项明确标记",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "apply",
+        "body": {
+          "expectedRevision": "10",
+          "upsert": [
+            {
+              "intent": "Create",
+              "mapping": {
+                "mappingId": "m-a",
+                "family": "IPv4",
+                "interface": "wan",
+                "mode": "DNAT",
+                "protocol": "TCP",
+                "addressType": "Static",
+                "externalAddress": "10.40.0.2",
+                "externalPort": 8443,
+                "targetAddress": "10.50.0.10",
+                "targetPort": 443
+              }
+            },
+            {
+              "intent": "Create",
+              "mapping": {
+                "mappingId": "m-b",
+                "family": "IPv4",
+                "interface": "wan",
+                "mode": "DNAT",
+                "protocol": "TCP",
+                "addressType": "Static",
+                "externalAddress": "10.40.0.2",
+                "externalPort": 8444,
+                "targetAddress": "10.50.0.10",
+                "targetPort": 444
+              }
+            }
+          ],
+          "delete": []
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "12",
+          "results": [
+            {
+              "mappingId": "m-a",
+              "operation": "Create",
+              "outcome": "Accepted",
+              "reason": "PendingOperation",
+              "mappingVersion": "11",
+              "effects": [
+                "MappingSaved",
+                "OpeningStarted",
+                "RevisionAdvanced"
+              ]
+            },
+            {
+              "mappingId": "m-b",
+              "operation": "Create",
+              "outcome": "Rejected",
+              "reason": "ExecutionBlocked",
+              "mappingVersion": null,
+              "effects": []
+            }
+          ],
+          "risks": [
+            {
+              "scope": "Mappings",
+              "mappingIds": [
+                "m-a"
+              ],
+              "reason": "PendingOperation",
+              "deviations": []
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

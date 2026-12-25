@@ -1,0 +1,168 @@
+{
+  "scenario": "incident-save-failure",
+  "description": "本地保护登记失败不得报完整",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "observe"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "13",
+          "changeToken": "s13",
+          "coverage": {
+            "declarations": true,
+            "runtime": true,
+            "risks": true,
+            "reasons": []
+          },
+          "mappings": [
+            {
+              "mapping": {
+                "mappingId": "m-a",
+                "family": "IPv4",
+                "interface": "wan",
+                "mode": "DNAT",
+                "protocol": "TCP",
+                "addressType": "Static",
+                "externalAddress": "10.40.0.2",
+                "externalPort": 8443,
+                "targetAddress": "10.50.0.10",
+                "targetPort": 443
+              },
+              "mappingVersion": "11",
+              "baseRevision": "10",
+              "phase": "Active",
+              "reasons": [],
+              "endpoints": [
+                {
+                  "address": "10.40.0.2",
+                  "category": "Private",
+                  "endpointVersion": "12",
+                  "commit": {
+                    "result": "Succeeded",
+                    "appliedAt": "2026-12-25T10:01:00Z"
+                  },
+                  "runtime": {
+                    "result": "Match",
+                    "checkedAt": "2026-12-25T10:01:00Z"
+                  },
+                  "reasons": []
+                }
+              ],
+              "deviations": []
+            }
+          ],
+          "risks": [],
+          "protection": {
+            "complete": true,
+            "emergencyDisabled": false,
+            "retiring": false,
+            "incidents": []
+          }
+        }
+      }
+    },
+    {
+      "event": "incident",
+      "detail": "发现非申请端口 9443，停止和事件未能持久登记。保留原声明视图，保护不完整，禁止开放并立即执行撤销。"
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "observe"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "13",
+          "changeToken": null,
+          "coverage": {
+            "declarations": true,
+            "runtime": false,
+            "risks": true,
+            "reasons": [
+              "EvidenceIncomplete"
+            ]
+          },
+          "mappings": [
+            {
+              "mapping": {
+                "mappingId": "m-a",
+                "family": "IPv4",
+                "interface": "wan",
+                "mode": "DNAT",
+                "protocol": "TCP",
+                "addressType": "Static",
+                "externalAddress": "10.40.0.2",
+                "externalPort": 8443,
+                "targetAddress": "10.50.0.10",
+                "targetPort": 443
+              },
+              "mappingVersion": "11",
+              "baseRevision": "10",
+              "phase": "Active",
+              "reasons": [
+                "PortViolation",
+                "RecoveryBlocked"
+              ],
+              "endpoints": [
+                {
+                  "address": "10.40.0.2",
+                  "category": "Private",
+                  "endpointVersion": "12",
+                  "commit": {
+                    "result": "Succeeded",
+                    "appliedAt": "2026-12-25T10:01:00Z"
+                  },
+                  "runtime": {
+                    "result": "Mismatch",
+                    "checkedAt": "2026-12-25T10:02:00Z"
+                  },
+                  "reasons": []
+                }
+              ],
+              "deviations": [
+                {
+                  "address": "10.40.0.2",
+                  "endpointVersion": "12",
+                  "protocol": "TCP",
+                  "externalPort": 9443,
+                  "targetAddress": "10.50.0.10",
+                  "targetPort": 443,
+                  "withdrawal": "Unknown"
+                }
+              ]
+            }
+          ],
+          "risks": [
+            {
+              "scope": "Gateway",
+              "mappingIds": [],
+              "reason": "SaveFailed",
+              "deviations": []
+            }
+          ],
+          "protection": {
+            "complete": false,
+            "emergencyDisabled": false,
+            "retiring": false,
+            "incidents": [
+              {
+                "eventId": "pause-2",
+                "reason": "PortViolation",
+                "mappingIds": [
+                  "m-a"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

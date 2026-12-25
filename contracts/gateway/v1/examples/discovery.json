@@ -1,0 +1,166 @@
+{
+  "scenario": "discovery",
+  "description": "授权接口枚举和按族过滤，不暴露排除项",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "capabilities"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "10",
+          "pluginVersion": "example",
+          "compatibility": "Full",
+          "permissions": [
+            "Read",
+            "Write"
+          ],
+          "profiles": [
+            {
+              "family": "IPv4",
+              "mode": "DNAT",
+              "protocol": "TCP",
+              "addressType": "Static",
+              "multipleExternalEntries": [
+                "Addresses",
+                "Ports",
+                "Combined"
+              ]
+            },
+            {
+              "family": "IPv6",
+              "mode": "DNAT",
+              "protocol": "TCP",
+              "addressType": "Dynamic",
+              "multipleExternalEntries": [
+                "Addresses",
+                "Ports",
+                "Combined"
+              ]
+            }
+          ],
+          "limits": {
+            "maxMappings": 64,
+            "maxEndpoints": 100,
+            "maxBatch": 8,
+            "maxRequestBytes": 16384
+          },
+          "platformVersion": "example"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "status"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "10",
+          "changeToken": "s10",
+          "health": "Ready",
+          "limits": {
+            "maxMappings": 64,
+            "maxEndpoints": 100,
+            "maxBatch": 8,
+            "maxRequestBytes": 16384
+          },
+          "usage": {
+            "mappings": 0,
+            "endpoints": 0
+          },
+          "protection": {
+            "complete": true,
+            "emergencyDisabled": false,
+            "retiring": false,
+            "incidents": []
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "interfaces",
+        "body": {}
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "10",
+          "interfaces": [
+            {
+              "interface": "wan",
+              "family": "IPv4",
+              "state": "Ready",
+              "addresses": [
+                {
+                  "address": "10.40.0.2",
+                  "category": "Private",
+                  "state": "Available"
+                }
+              ],
+              "reasons": [],
+              "observedAt": "2026-12-25T10:01:00Z"
+            },
+            {
+              "interface": "wan",
+              "family": "IPv6",
+              "state": "NotReady",
+              "addresses": [
+                {
+                  "address": "2001:db8:2::1",
+                  "category": "GlobalUnicast",
+                  "state": "Stabilizing"
+                }
+              ],
+              "reasons": [
+                "AddressStabilizing"
+              ],
+              "observedAt": "2026-12-25T10:01:00Z"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "interfaces",
+        "body": {
+          "queries": [
+            {
+              "interface": "wan",
+              "family": "IPv6"
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "10",
+          "interfaces": [
+            {
+              "interface": "wan",
+              "family": "IPv6",
+              "state": "Unknown",
+              "addresses": [],
+              "reasons": [
+                "ObservationFailed"
+              ],
+              "observedAt": "2026-12-25T10:02:00Z"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

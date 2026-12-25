@@ -1,0 +1,155 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: natgatewayactions.external-nat.clemon.icu
+spec:
+  group: external-nat.clemon.icu
+  names:
+    kind: NATGatewayAction
+    listKind: NATGatewayActionList
+    plural: natgatewayactions
+    singular: natgatewayaction
+  scope: Cluster
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              action:
+                enum:
+                - ConfirmCapabilities
+                - Freeze
+                - Unfreeze
+                - Resume
+                - Retire
+                - ConfirmIsolation
+                - ConfirmMappingCleanup
+                type: string
+              confirmationID:
+                maxLength: 128
+                minLength: 1
+                pattern: ^[^*]+$
+                type: string
+                x-kubernetes-validations:
+                - message: ID exceeds 128 bytes
+                  rule: size(bytes(self)) <= 128
+              entries:
+                items:
+                  properties:
+                    entryID:
+                      maxLength: 128
+                      minLength: 1
+                      pattern: ^[^*]+$
+                      type: string
+                      x-kubernetes-validations:
+                      - message: ID exceeds 128 bytes
+                        rule: size(bytes(self)) <= 128
+                    incidentID:
+                      maxLength: 128
+                      minLength: 1
+                      pattern: ^[^*]+$
+                      type: string
+                      x-kubernetes-validations:
+                      - message: ID exceeds 128 bytes
+                        rule: size(bytes(self)) <= 128
+                  required:
+                  - entryID
+                  - incidentID
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                maxItems: 256
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - entryID
+                x-kubernetes-list-type: map
+              firewall:
+                enum:
+                - true
+                nullable: true
+                type: boolean
+              gateway:
+                minLength: 1
+                type: string
+              group:
+                maxLength: 63
+                nullable: true
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                type: string
+              incidentID:
+                maxLength: 128
+                minLength: 1
+                pattern: ^[^*]+$
+                type: string
+                x-kubernetes-validations:
+                - message: ID exceeds 128 bytes
+                  rule: size(bytes(self)) <= 128
+              mappingRef:
+                properties:
+                  name:
+                    minLength: 1
+                    type: string
+                  namespace:
+                    minLength: 1
+                    type: string
+                  uid:
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                - namespace
+                - uid
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+            required:
+            - action
+            - gateway
+            type: object
+            x-kubernetes-preserve-unknown-fields: true
+            x-kubernetes-validations:
+            - message: action is immutable
+              rule: self == oldSelf
+            - message: wrong confirmation or incident
+              rule: has(self.confirmationID) == (self.action in ['ConfirmCapabilities','Freeze','Unfreeze'])
+                && has(self.incidentID) == (self.action in ['Retire','Resume','ConfirmIsolation'])
+            - message: cleanup requires entries and mappingRef
+              rule: has(self.entries) == (self.action == 'ConfirmMappingCleanup')
+                && has(self.mappingRef) == has(self.entries)
+            - message: invalid freeze scope
+              rule: (!has(self.group) && !has(self.firewall)) || (self.action in ['Freeze','Unfreeze']
+                && !(has(self.group) && has(self.firewall)))
+          status:
+            properties:
+              observedGeneration:
+                format: int64
+                type: integer
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

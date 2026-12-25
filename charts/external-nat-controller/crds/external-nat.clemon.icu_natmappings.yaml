@@ -1,0 +1,142 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: natmappings.external-nat.clemon.icu
+spec:
+  group: external-nat.clemon.icu
+  names:
+    kind: NATMapping
+    listKind: NATMappingList
+    plural: natmappings
+    singular: natmapping
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              gateway:
+                minLength: 1
+                type: string
+              mappings:
+                items:
+                  properties:
+                    externalIPGroupRefs:
+                      nullable: true
+                      properties:
+                        ipv4:
+                          maxLength: 63
+                          nullable: true
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                          type: string
+                        ipv6:
+                          maxLength: 63
+                          nullable: true
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                          type: string
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+                    externalPorts:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      nullable: true
+                      x-kubernetes-int-or-string: true
+                    families:
+                      items:
+                        enum:
+                        - IPv4
+                        - IPv6
+                        type: string
+                      minItems: 1
+                      nullable: true
+                      type: array
+                    ips:
+                      items:
+                        minLength: 1
+                        type: string
+                      minItems: 1
+                      nullable: true
+                      type: array
+                    name:
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    protocols:
+                      items:
+                        enum:
+                        - TCP
+                        - UDP
+                        type: string
+                      minItems: 1
+                      nullable: true
+                      type: array
+                    servicePorts:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      nullable: true
+                      x-kubernetes-int-or-string: true
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                  x-kubernetes-validations:
+                  - message: choose families or ips
+                    rule: '!(has(self.families) && has(self.ips))'
+                minItems: 1
+                type: array
+              serviceRef:
+                properties:
+                  name:
+                    minLength: 1
+                    type: string
+                  namespace:
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+            required:
+            - gateway
+            - mappings
+            - serviceRef
+            type: object
+            x-kubernetes-preserve-unknown-fields: true
+            x-kubernetes-validations:
+            - message: references are immutable
+              rule: self.serviceRef == oldSelf.serviceRef && self.gateway == oldSelf.gateway
+          status:
+            properties:
+              observedGeneration:
+                format: int64
+                type: integer
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

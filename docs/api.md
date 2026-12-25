@@ -2,7 +2,7 @@
 
 [需求总览](requirements.md) · [验收场景](acceptance.md)
 
-四种自定义资源共用 `apiVersion: external-nat.clemon.icu/v1alpha1`。CRD 自身使用 `apiextensions.k8s.io/v1`，名称为下表的资源复数加 `.external-nat.clemon.icu`。Kubernetes API 与网关插件的 [Gateway API v1](gateway-api.md) 独立版本化。以下是首版对外契约，尚未生成可安装的 CRD。
+四种自定义资源共用 `apiVersion: external-nat.clemon.icu/v1alpha1`。CRD 自身使用 `apiextensions.k8s.io/v1`，名称为下表的资源复数加 `.external-nat.clemon.icu`。Kubernetes API 与网关插件的 [Gateway API v1](gateway-api.md) 独立版本化。以下是首版对外契约，当前 [CRD](../charts/external-nat-controller/crds) 仅供本地开发验证。
 
 | 资源 | 资源复数 | 作用域 | 声明与结果 |
 | --- | --- | --- | --- |

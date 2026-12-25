@@ -362,6 +362,64 @@ func TestAssociationExamples(t *testing.T) {
 	}
 }
 
+func TestApplyVersions(t *testing.T) {
+	for _, tc := range []struct {
+		name, id, version string
+	}{
+		{"valid", "", ""},
+		{"failed-new", "m-b", "11"},
+		{"unknown-new", "m-c", "12"},
+		{"accepted-old", "m-a", "10"},
+		{"accepted-future", "m-a", "13"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := load(t, "apply-versions")[0]
+			in := decode[g.ApplyRequest](t, s.Request.Body, true)
+			want := decode[g.Receipt](t, s.Response.Body, false)
+			rows := make(map[string]g.Result)
+			for i, row := range want.Results {
+				rows[row.MappingID] = row
+				if row.MappingID == tc.id {
+					want.Results[i].MappingVersion = &tc.version
+				}
+			}
+			if rows["m-a"].Outcome != "Accepted" || rows["m-b"].Outcome != "Failed" ||
+				rows["m-b"].MappingVersion == nil || rows["m-c"].Outcome != "Unknown" ||
+				rows["m-c"].MappingVersion != nil || len(want.Risks) == 0 {
+				t.Fatal("missing version or risk case in shared example")
+			}
+			var err error
+			s.Response.Body, err = json.Marshal(want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := script(t, load(t, "discovery")[0], s)
+			discover(t, c)
+			got, err := c.Apply(t.Context(), in)
+			if (tc.id == "" && err != nil) || (tc.id != "" && !errors.Is(err, g.ErrProtocol)) {
+				t.Fatalf("unexpected apply error: %v", err)
+			}
+			if !reflect.DeepEqual(got.Risks, want.Risks) || len(got.Results) != len(rows) {
+				t.Fatal("lost risk or result")
+			}
+			for _, row := range got.Results {
+				expected, ok := rows[row.MappingID]
+				if !ok {
+					t.Fatal("unknown or repeated ID", row.MappingID)
+				}
+				delete(rows, row.MappingID)
+				if row.MappingID == tc.id {
+					if row.Outcome != "Unknown" || row.MappingVersion != nil {
+						t.Fatal(row)
+					}
+				} else if !reflect.DeepEqual(row, expected) {
+					t.Fatal("unrelated result changed", row)
+				}
+			}
+		})
+	}
+}
+
 func TestDiscovery(t *testing.T) {
 	s := load(t, "discovery")
 	c := script(t, s...)
@@ -583,7 +641,7 @@ func TestWireExamples(t *testing.T) {
 			}
 		})
 	}
-	if len(files) != 16 || total != 82 {
+	if len(files) != 17 || total != 83 {
 		t.Fatalf("v1-d2 baseline changed: %d scenarios, %d steps", len(files), total)
 	}
 	t.Logf("%d scenarios, %d steps including events", len(files), total)

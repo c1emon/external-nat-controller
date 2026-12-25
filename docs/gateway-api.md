@@ -109,6 +109,20 @@ apply 请求 `{expectedRevision,upsert:[{intent,mapping}],delete:[mappingId]}`�
 - 响应丢失先 observe。对照原请求版本、逻辑身份、不可变字段及持久版本，允许插件期间已换址，不能用当前地址或 PF 反推原接纳。旧版请求不会再次执行。查无 ID 仍有迟到风险时以新版本显式删除，核清后再释放。普通查询和缺失修复不改写历史。非本批修复在批次结束后立即独立调度。
 - resume 请求 `{expectedRevision,eventId}`，响应 `{eventId,outcome,protection}`，outcome 为 Resolved / Rejected / Unknown。管理员协调、原因及风险核清后仅移除指定事件，不清除停止、紧急禁用或其他事件。回执丢失按事件 ID 重读完整保护。网关管理操作不走 apply。
 
+### apply 回执的逻辑版本
+
+**只有 Accepted 可以关联本次新产生的逻辑版本。** 每项按原请求的 `expectedRevision` 与响应的 `revision` 核对，按整数比较。已有版本不大于 `expectedRevision`，新版本大于 `expectedRevision` 且不大于 `revision`。同批其他操作推进网关版本，不能证明本项已接纳。
+
+| outcome | mappingVersion |
+| --- | --- |
+| Accepted | 必须为新版本，仅限持久接纳 Create 或 Restore |
+| Unchanged、Updated | 必须为已有版本 |
+| Deleted、Rejected、Failed、Unknown | 可确认关联时返回已有版本，否则为 null |
+
+已持久接纳后，实际开放失败或结果未定仍返回 Accepted，结合 `reason`、`risks` 和 observe 核实实际入口。确认本次操作失败时返回 Failed。若无法确认是否接纳，返回 Unknown，不得将预分配或推测的新版本写入回执。保留已知副作用和未决风险，先重读核实，不盲目重发。
+
+版本与结论矛盾时，Controller 报告协议异常，将受影响项判为 Unknown，保留其他可独立核实的结果和已知风险。见[混合回执样例](../contracts/gateway/v1/examples/apply-versions.json)。
+
 ## 错误与退避
 
 可可靠表达时 HTTP 200 返回逐项结论和风险。其他插件 JSON 错误在共同字段外含 `error` 对象，必填 `code`，可选 `field` 只给字段名，可选 `retryScope` 指定下述退避范围。原生拒绝、非 JSON、响应残缺、超时和失联均须保留未决责任，不据此断言没有副作用。

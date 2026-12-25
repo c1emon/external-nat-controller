@@ -1,0 +1,111 @@
+{
+  "scenario": "apply-versions",
+  "description": "m-b 原逻辑版本 8 已停止且具备恢复条件。m-a 持久接纳，m-b 恢复失败并保留原版，m-c 创建结果未定，须重读核实。",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "apply",
+        "body": {
+          "expectedRevision": "10",
+          "upsert": [
+            {
+              "intent": "Create",
+              "mapping": {
+                "mappingId": "m-a",
+                "family": "IPv4",
+                "interface": "wan",
+                "mode": "DNAT",
+                "protocol": "TCP",
+                "addressType": "Static",
+                "externalAddress": "10.40.0.2",
+                "externalPort": 8443,
+                "targetAddress": "10.50.0.10",
+                "targetPort": 443
+              }
+            },
+            {
+              "intent": "Restore",
+              "mapping": {
+                "mappingId": "m-b",
+                "family": "IPv4",
+                "interface": "wan",
+                "mode": "DNAT",
+                "protocol": "TCP",
+                "addressType": "Static",
+                "externalAddress": "10.40.0.2",
+                "externalPort": 8444,
+                "targetAddress": "10.50.0.10",
+                "targetPort": 444
+              }
+            },
+            {
+              "intent": "Create",
+              "mapping": {
+                "mappingId": "m-c",
+                "family": "IPv4",
+                "interface": "wan",
+                "mode": "DNAT",
+                "protocol": "TCP",
+                "addressType": "Static",
+                "externalAddress": "10.40.0.2",
+                "externalPort": 8445,
+                "targetAddress": "10.50.0.10",
+                "targetPort": 445
+              }
+            }
+          ],
+          "delete": []
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "12",
+          "results": [
+            {
+              "mappingId": "m-c",
+              "operation": "Create",
+              "outcome": "Unknown",
+              "reason": "EvidenceIncomplete",
+              "mappingVersion": null,
+              "effects": []
+            },
+            {
+              "mappingId": "m-a",
+              "operation": "Create",
+              "outcome": "Accepted",
+              "reason": null,
+              "mappingVersion": "11",
+              "effects": [
+                "MappingSaved",
+                "OpeningStarted",
+                "CommitSaved",
+                "RevisionAdvanced"
+              ]
+            },
+            {
+              "mappingId": "m-b",
+              "operation": "Restore",
+              "outcome": "Failed",
+              "reason": "SaveFailed",
+              "mappingVersion": "8",
+              "effects": []
+            }
+          ],
+          "risks": [
+            {
+              "scope": "Mappings",
+              "mappingIds": [
+                "m-c"
+              ],
+              "reason": "EvidenceIncomplete",
+              "deviations": []
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

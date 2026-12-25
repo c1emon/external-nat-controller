@@ -55,9 +55,9 @@
 
 ### C1 本地结果与 P1 对照
 
-Controller 按 `4e349b9` 的 v1-d2 运行 `make generate build test integration`。四份 CRD 重生成无差异，隔离 envtest 1.37.0 验证静态约束和状态隔离。JSON Patch 替换映射组保留显式 null，移除字段后保持省略。非严格请求中的受检未知字段保留给后续准入。Webhook 拒绝、业务默认值、RBAC 分权及实际状态回写未验证。
+Controller 按 v1-d2（`4e349b9` 及后续 [apply 版本澄清](gateway-api.md#apply-回执的逻辑版本)）运行 `make generate build test integration`。四份 CRD 重生成无差异，隔离 envtest 1.37.0 验证静态约束和状态隔离。JSON Patch 替换映射组保留显式 null，移除字段后保持省略。非严格请求中的受检未知字段保留给后续准入。Webhook 拒绝、业务默认值、RBAC 分权及实际状态回写未验证。
 
-[契约测试](../internal/gateway/examples_test.go)读取 16 组共 82 步（含事件），检查请求和响应结构。前三组用内存网关和 HTTPS 客户端分别核对正常行为与设备探针。另用脚本响应核对预检关联、部分提交、接口发现、仅清理和不兼容退避。其余样例仅检查线上结构和观察数据，不证明设备事件或自主恢复可用。
+[契约测试](../internal/gateway/examples_test.go)读取 17 组共 83 步（含事件），检查请求和响应结构。前三组用内存网关和 HTTPS 客户端分别核对正常行为与设备探针。另用脚本响应核对预检关联、部分提交、回执逻辑版本、接口发现、仅清理和不兼容退避。其余样例仅检查线上结构和观察数据，不证明设备事件或自主恢复可用。
 
 | 场景 | 本地 C1 | [P1 历史记录](../../opnsense-external-nat/docs/m14-validation.md) |
 | --- | --- | --- |

@@ -24,6 +24,7 @@
 - [emergency-restore](emergency-restore.json)　紧急停用开关解除后仍停止
 - [cleanup-backoff](cleanup-backoff.json)　CleanupOnly 下按 ID 纯删除，Write 退避期间仍能读，期满重查后再决策
 - [partial-batch](partial-batch.json)　保留已知结果，批内未执行项明确标记
+- [apply-versions](apply-versions.json)　同批只有 Accepted 关联新逻辑版本，Failed 保留已核实的旧版本，Unknown 无可确认版本时返回 null
 - [check-association](check-association.json)　按 ID 识别乱序预检结果，m-a 和 m-c 允许，m-b 拒绝
 - [unsupported](unsupported.json)　只复查 capabilities，缺少退避范围时按 All 等待，升级后重新识别为 CleanupOnly
 
@@ -35,6 +36,7 @@
 | --- | --- | --- |
 | check-association | 将结果中 m-c 的 ID 改为 m-b，保留 Allow | m-b 结论冲突、m-c 缺失，两者均为 Unknown，m-a 仍为 Allow |
 | check-association | 删除一项的 mappingId 字段，无法定位异常 | 整批 Unknown，不按位置推断 |
+| apply-versions | 分别让 Failed 或 Unknown 携带大于 expectedRevision 的版本 | 报告协议异常，该项按 Unknown 处理，不采信新版本。保留其他结果和已知风险 |
 | cleanup-backoff | 将 capabilities 中的 permissions 改为 `["Read"]` | 允许读取，不发出第一次纯删除，保留清理责任。后续写入退避步骤不执行 |
 | cleanup-backoff | 将 error.retryScope 改为 All、未知值或移除该字段 | 有效 Retry-After 内连 status 也不能查询。期满先重读，不能直接重发删除 |
 

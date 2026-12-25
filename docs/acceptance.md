@@ -65,7 +65,19 @@ Controller 按 v1-d2（`4e349b9` 及后续 [apply 版本澄清](gateway-api.md#a
 | 本地拒绝 | Deny 后正常路径不提交。单独直接提交为 Rejected，版本不变、无声明 | 0.3.1 记录 check 与 apply 均 LocalDenied |
 | 丢响应 | 仅重读恢复原提交证据。旧版本探针 409。第二次删除版本推进、mappingVersion 为 null，effects 仅含 RevisionAdvanced 和 WithdrawalVerified | 0.3.1 记录旧请求 409、前后版本和时间不变、删除不存在 ID 后迟到创建被拒。缺少勘误后第二次删除完整回执的同版对照 |
 
-P1 采用 `42d4ef6`，0.3.4 的停撤复验不能代替 v1-d2 对照。没有连接插件、真实网关或现有集群。M1 尚未完成，实际 Unsupported 仍只允许复查 capabilities。
+P1 采用 `42d4ef6`，0.3.4 的停撤复验不能代替 v1-d2 对照。C1 本地验证没有连接插件、真实网关或现有集群。
+
+## M1 静态契约一致性
+
+**2026-12-25 通过。** 见[插件仓库 M1 验收记录](../../opnsense-external-nat/docs/m1-validation.md)（记录提交 `6eb89e5`）。固定 Controller `6e0a745`、插件 0.4.5 业务代码 `6ad02eb` 和 Gateway API v1-d2 契约 `57be50b`。从契约基线到该 Controller 提交，`docs/gateway-api.md` 与 `contracts/gateway/v1` 无差异。
+
+Controller 正式客户端使用本地 TLS 替身，插件在隔离 OPNsense 来宾中由 HTTPS 探针独立验证。双方按[共用样例](../contracts/gateway/v1/examples/README.md)对照请求身份、版本与副作用，三组结果一致。
+
+- `create-delete` 分别核实逻辑接纳、提交和运行，重复观察无额外写入，删除后分别核实撤净。
+- `local-denial` 预检拒绝后客户端不创建，独立直提探针被拒且无副作用。
+- `lost-response` 丢回执后重读核实，不重放旧创建。独立探针确认过期请求被拒，空删推进版本，回执满足上文的空版本和副作用要求。
+
+本次未进行 Controller 对插件的直接写入，未验证 Kubernetes 调谐、状态回写、VIP 交接或端到端转发。插件仍报告 `Unsupported`，正式客户端只允许复查 capabilities，纯删除也禁止。M2 须另行核实 `Full`、权限与静态组合后再联验。
 
 ## C2 本地验证结果
 

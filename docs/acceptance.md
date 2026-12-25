@@ -86,11 +86,16 @@ Controller 正式客户端使用本地 TLS 替身，插件在隔离 OPNsense 来
 - `make integration` 使用本地 envtest、单实例 Manager、实际 Validating Webhook、合成认证材料、模拟 Service 状态和 TLS 网关替身。[主线](../internal/controller/flow_test.go)从等待 Service、接入确认到 8443 → 443 待保护，加入竞争者后双方冲突，删除一方后自动恢复。另注入可信旧责任和不完整观察，检查撤权、保留占用和退出后重算。全程不调用 apply 或 resume，不写业务 Finalizer、映射 Secret 或 VIPReservation。
 - [退避故障注入](../internal/controller/round_test.go)在登记、收尾和丢回执处注入错误。在同一隔离 API Server 上以新 Manager 恢复未决轮次，检查零调用、删除及改接保护、本地清理计划和另一网关的进展。已核清依据由测试注入，未提供运维恢复入口。
 - [准入与快照](../internal/controller/hook_test.go)、[接入与操作](../internal/controller/access_test.go)、[事件路由](../internal/controller/runtime_test.go)分别运行。策略源与快照使用控制器命名空间的 `external-nat-policy`、`external-nat-policy-snapshot`。C2 的历史归属仅由测试提供，未开启真实持久登记。
-- 容量使用 1 MiB 本地保守上限，预留 32 KiB 基础余量和每个申请结果 256 字节或每个批量操作结果 2048 字节。单份申请最多暂存 4096 个已获平台授权的备选目标，超出时整份暂停扩大，不截取前若干项。该计算上限与策略的逻辑映射数限制分别检查。普通请求失败采用 1 秒最小退避，并遵守更晚的有效期限。C3 需按实际保护记录复验。
+- 容量使用 1 MiB 本地保守上限，预留 32 KiB 基础余量和每个申请结果 256 字节或每个批量操作结果 2048 字节。单份申请最多暂存 4096 个已获平台授权的备选目标，超出时整份暂停扩大，不截取前若干项。该计算上限与策略的逻辑映射数限制分别检查。普通请求失败采用 1 秒最小退避，并遵守更晚的有效期限。C3 补充实际对象序列化和保护记录余量检查。
 
-## C3 本地验证计划
+## C3 本地验证结果
 
-见 [C3 分步验收](c3-design.md#c37-集成与分步验收)。下方编号用于定位完整业务场景。C3 仅规划单实例隔离验证，重点检查写前登记、设备撤净和释放交接的中断恢复。尚无 C3 实测结果。
+见 [C3 分步验收](c3-design.md#c37-集成与分步验收)。下方编号用于定位完整业务场景。C3 仅验证单实例、单一受控网关的静态 IPv4 TCP DNAT。
+
+- [主线测试](../internal/controller/loop_test.go)使用实际 Manager、Webhook、隔离 API Server、合成凭据、本地 TLS 替身及测试代码模拟的 LB 状态。独立模式覆盖等待 Service、8443 → 443、创建回执丢失后重读、竞争者不得抢占、Service 和申请删除。协作模式覆盖错版确认、Reserved、Invalidated、Release 后重启、旧保留未删除时阻止复用，以及新请求重新确认。
+- [提交测试](../internal/controller/submit_test.go)在替身接收 apply 时检查管理轮次和逐项登记。[恢复测试](../internal/controller/journal_test.go)核对历史反证、同名替换、清单损坏和 Lease 丢失。[释放测试](../internal/controller/exit_test.go)核对未确认 Reserve 的交接和资源回收。删除会改变 CRD 对象代次，先记录匹配的 Released，再请求删除。
+- 仅隔离测试选择可写网关。普通命令入口没有启用设备写入的参数。Lease 采用独占创建，正常退出先停发并等待在途任务，再按 UID 和版本交还。异常退出留下的 Lease 不自动抢占，未核清的管理轮次继续阻塞全部管理请求。
+- 没有接入已有集群、实际网关或真实 LB，未证明真实转发、地址池互斥或多主隔离。M2 需插件满足 Full、读写权限和静态能力后独立联验。
 
 ## 目标网关接入
 

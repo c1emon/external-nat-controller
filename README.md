@@ -2,7 +2,7 @@
 
 让 Kubernetes 应用通过 `NATMapping` 自定义资源引用已有的 `LoadBalancer` Service，申请公网入口。多个服务可以共用一个公网 IPv4 地址，各自申请需要的 TCP 或 UDP 端口。平台管理员在 `NATGateway` 上按目标 VIP 网段配置 IPv6 防火墙放行或 DNAT。目标 IPv6 地址未匹配任何规则时，控制器报错并拒绝该项申请。
 
-**首版的 OPNsense 和 OpenWrt 均须安装网关插件。** Controller 使用[统一 Gateway API](docs/gateway-api.md)提交逻辑映射，插件在持续授权下自主跟随接口地址，核对实际转发。四种 Kubernetes 资源使用 `external-nat.clemon.icu/v1alpha1`。已完成 [C1 本地验证](docs/acceptance.md#c1-本地结果与-p1-对照)，以及 [C2 隔离业务决策验证](docs/acceptance.md#c2-本地验证结果)。当前仅生成计划，尚无可部署版本。见[首版需求](docs/requirements.md)。
+**首版的 OPNsense 和 OpenWrt 均须安装网关插件。** Controller 使用[统一 Gateway API](docs/gateway-api.md)提交逻辑映射，插件在持续授权下自主跟随接口地址，核对实际转发。四种 Kubernetes 资源使用 `external-nat.clemon.icu/v1alpha1`。已完成 [C1 本地验证](docs/acceptance.md#c1-本地结果与-p1-对照)，以及 [C2 隔离业务决策验证](docs/acceptance.md#c2-本地验证结果)。已用[隔离环境验证 C3 静态闭环](docs/acceptance.md#c3-本地验证结果)，尚无可部署版本。见[首版需求](docs/requirements.md)。
 
 ## 阅读入口
 
@@ -10,7 +10,7 @@
 | --- | --- |
 | 当前进度、下一步开发任务和各阶段验收条件 | [首版开发路线图](ROADMAP.md) |
 | C2 如何计算静态映射、处理竞争并交给 C3 | [业务调谐工程设计](docs/c2-design.md) |
-| C3 如何保护端点、核实写入和移交释放责任 | [端点保护与静态映射闭环设计](docs/c3-design.md)（尚未编码） |
+| C3 如何保护端点、核实写入和移交释放责任 | [端点保护与静态映射闭环设计](docs/c3-design.md) |
 | 如何申请映射、配置授权和限制规模 | [资源与策略契约](docs/api.md) |
 | 如何选择公网地址、配置静态成员与动态跟随 | [公网地址组](docs/external-addresses.md) |
 | 创建、冲突、恢复与清理 | [映射生命周期](docs/lifecycle.md) |
@@ -63,4 +63,4 @@ OPNsense 首版面向经验证的 26.7 Community Edition 补丁版本。网关�
 
 使用 Go 1.27.5。运行 `make build` 构建单实例 Manager 入口，`make generate` 生成 API 代码和 CRD，`make test` 运行单元测试，`make integration` 用 setup-envtest 获取 Kubernetes 1.37.0 并启动隔离测试。首次运行需要下载依赖。测试不使用现有集群。
 
-C2 本地验证请用 `make integration`。该目标在隔离 API Server 注册 `/validate` Webhook，并使用合成凭据和本地 TLS 替身。不要直接在已有集群运行二进制。入口要求 `--cert-dir` 中存在服务端证书及私钥，默认命名空间为 `external-nat-system`，就绪检查会用 dry-run 验证准入路径。部署、RBAC、证书及多副本配置留待后续阶段。
+C2 和 C3 本地验证请用 `make integration`。该目标在隔离 API Server 注册 `/validate` Webhook，并使用合成凭据和本地 TLS 替身。不要直接在已有集群运行二进制。入口要求 `--cert-dir` 中存在服务端证书及私钥，默认命名空间为 `external-nat-system`，就绪检查会用 dry-run 验证准入路径。部署、RBAC、证书及多副本配置留待后续阶段。

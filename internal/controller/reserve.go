@@ -126,6 +126,16 @@ func (e *Engine) prepare(ctx context.Context, db inventory, a *api.NATMapping, p
 	return e.bind(ctx, r, v, x)
 }
 func (e *Engine) bind(ctx context.Context, r *record, v *responsibility, x *api.VIPReservation) error {
+	if v.RenewID != "" && v.Withdrawn && v.Invalidated && protectedObject(x) && string(x.UID) == v.ReservationUID && x.Generation == v.ReservationGeneration+1 {
+		spec := v.spec()
+		spec.RequestID = api.Name(v.RenewID)
+		if x.Spec == spec {
+			v.renewed(x)
+			if err := e.persist(ctx, r); err != nil {
+				return err
+			}
+		}
+	}
 	if v.Creating && x.Spec == v.spec() && protectedObject(x) && x.UID != "" && x.Generation == 1 && x.Annotations[purpose] == r.Gateway {
 		v.ReservationUID = string(x.UID)
 		v.ReservationGeneration = x.Generation
@@ -232,6 +242,9 @@ func (e *Engine) renew(ctx context.Context, r *record, v *responsibility, curren
 	if err != nil || x == nil || v.RenewID == "" || x.Spec != spec || string(x.UID) != v.ReservationUID || x.Generation != v.ReservationGeneration+1 {
 		return errSync
 	}
-	*v = responsibility{Candidate: v.Candidate, Generation: v.Generation, Policy: v.Policy, Service: v.Service, RequestID: v.RenewID, ReservationUID: v.ReservationUID, ReservationGeneration: x.Generation, Intent: "Reserve"}
+	v.renewed(x)
 	return e.persist(ctx, r)
+}
+func (v *responsibility) renewed(x *api.VIPReservation) {
+	*v = responsibility{Candidate: v.Candidate, Generation: v.Generation, Policy: v.Policy, Service: v.Service, RequestID: v.RenewID, ReservationUID: v.ReservationUID, ReservationGeneration: x.Generation, Intent: "Reserve"}
 }

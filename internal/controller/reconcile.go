@@ -5,6 +5,7 @@ import (
 	"errors"
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	check "external-nat.clemon.icu/controller/internal/admission"
+	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/mapping"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -25,6 +26,8 @@ type History interface {
 	CanReplace(Snapshot) bool
 }
 type Options struct {
+	// Only isolated integration harnesses select a writable gateway.
+	writeGateway          string
 	Namespace, Controller string
 	History               History
 	OnPlans               func(string, []mapping.Plan)
@@ -161,6 +164,18 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (time.Duration
 		r := e.resolve(ctx, &b.Mappings[i], in.Gateway, snap.Policy)
 		in.Requests = append(in.Requests, r)
 	}
+	var active *cycle
+	if e.writer != nil && b.Name == o.writeGateway {
+		active = &cycle{Engine: e, batch: b, db: db, input: in, snap: snap, refs: &refs}
+		if !e.current(ctx, b, in, snap, usable) {
+			return 0, errSync
+		}
+		if err := active.local(ctx); err != nil {
+			return 0, err
+		}
+		in.Old = db.Prior(b.Name)
+		active.input = in
+	}
 	// A failed management write blocks expansion but not independently
 	// provable local revocations. Discard the failed writer's local copy.
 	fallback := func() bool {
@@ -176,10 +191,23 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (time.Duration
 	}
 	if usable {
 		var err error
-		in.Facts, err = e.readRound(ctx, g, in.Requests, &refs)
+		if active == nil {
+			in.Facts, err = e.readRound(ctx, g, in.Requests, &refs)
+		} else {
+			in.Facts, err = e.managed(ctx, g, in.Requests, &refs, func(cl *gateway.Client, f mapping.Facts) error { return active.run(ctx, cl, f) })
+		}
 		if (err != nil || !refs.current(ctx, e, g)) && !fallback() {
 			return 0, errSync
 		}
+	}
+	if active != nil && active.submitted {
+		if retry {
+			return 0, errSync
+		}
+		return time.Second, nil
+	}
+	if e.writer != nil && active == nil && g != nil && g.DeletionTimestamp != nil {
+		return time.Second, e.finishGateway(ctx, g, db)
 	}
 	if !retry && g != nil && g.DeletionTimestamp == nil {
 		prev := g.DeepCopy().Status
@@ -196,6 +224,18 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (time.Duration
 	if !snap.Current && snap.Source != "" && (after == 0 || after > 30*time.Second) {
 		after = 30 * time.Second
 	}
+	if active != nil {
+		if retry {
+			return 0, errSync
+		}
+		if err := active.exit(ctx, in.Facts); err != nil {
+			return 0, err
+		}
+		in.Old = db.Prior(b.Name)
+		if after <= 0 || after > 30*time.Second {
+			after = 30 * time.Second
+		}
+	}
 	in.Now = time.Now()
 	plans := in.Plans()
 	if !e.current(ctx, b, in, snap, usable) || !refs.current(ctx, e, g) {
@@ -208,7 +248,7 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (time.Duration
 			}
 			continue
 		}
-		if e.writer != nil && g != nil && snap.Current {
+		if active != nil && g != nil && snap.Current {
 			for _, p := range plans {
 				if p.Action == mapping.Add && p.Owner.MappingUID == string(r.App.UID) {
 					if !e.capacity(ctx, r.App, check.Size(r)) {
@@ -218,11 +258,25 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (time.Duration
 					if err := e.start(ctx, r.App, g, db, check.Size(r)); err != nil {
 						return 0, err
 					}
-					break
+					if err := active.preparePlan(ctx, r.App, p); err != nil {
+						return 0, err
+					}
 				}
 			}
 		}
 		status := mapping.Public(r, plans)
+		if active != nil {
+			if r.App.DeletionTimestamp != nil && r.App.Status.StartedUID != "" {
+				rec := db[string(r.App.UID)]
+				if rec == nil || len(rec.Entries) == 0 {
+					if err := e.complete(ctx, r.App, db); err != nil {
+						return 0, err
+					}
+					continue
+				}
+			}
+			status = e.results(ctx, r, plans, db, in.Facts, snap.Current)
+		}
 		status.StartedUID = r.App.Status.StartedUID
 		status.RecordUID = r.App.Status.RecordUID
 		status.CompletedUID = r.App.Status.CompletedUID

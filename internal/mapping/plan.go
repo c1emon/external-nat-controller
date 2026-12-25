@@ -501,3 +501,6 @@ func (in Input) uncertainConflict(v Candidate) bool {
 	}
 	return false
 }
+
+// Invalid also applies to protected candidates without device priority.
+func (in Input) Invalid(r Request, v Prior) bool { return in.invalid(r, v) != "" }

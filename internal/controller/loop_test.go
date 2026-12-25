@@ -1,0 +1,173 @@
+//go:build integration
+
+package controller
+
+import (
+	"context"
+	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	"external-nat.clemon.icu/controller/internal/gateway/gatewaytest"
+	core "k8s.io/api/core/v1"
+	errors "k8s.io/apimachinery/pkg/api/errors"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
+	"testing"
+	"time"
+)
+
+func TestClosedLoop(t *testing.T) {
+	for _, mode := range []string{"Independent", "Cooperative"} {
+		t.Run(mode, func(t *testing.T) {
+			cfg, c := localAPI(t)
+			ctx := t.Context()
+			cfg.QPS = 500
+			cfg.Burst = 500
+			d := gatewaytest.New()
+			config, auth := gatewaytest.TLS(t, d)
+			g := setupDevice(t, c, config, auth)
+			var stop func()
+			start := func() {
+				var opts envtest.WebhookInstallOptions
+				w := install(t, &opts)
+				m, err := NewManager(cfg, "default", "0", w)
+				must(t, err)
+				must(t, Wire(m, Options{Namespace: "default", Controller: "admin", writeGateway: "edge"}))
+				run, cancel := context.WithCancel(ctx)
+				done := make(chan error, 1)
+				go func() { done <- m.Start(run) }()
+				stop = func() { cancel(); must(t, <-done) }
+				must(t, opts.Install(cfg))
+				eventually(t, "webhook", func() bool { return w.StartedChecker()(nil) == nil })
+			}
+			defer func() {
+				if stop != nil {
+					stop()
+				}
+			}()
+			start()
+			must(t, c.Create(ctx, &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: PolicyName, Namespace: "default"}, Data: map[string]string{"policy.yaml": "defaultFamilies: [IPv4]\nvipReservation: {default: " + mode + "}"}}))
+			ext := intstr.FromInt(8443)
+			app := func(n string) *api.NATMapping {
+				return &api.NATMapping{ObjectMeta: meta.ObjectMeta{Name: n, Namespace: "default"}, Spec: api.NATMappingSpec{Gateway: "edge", ServiceRef: api.ServiceReference{Name: "web"}, Mappings: []api.MappingGroup{{ExternalPorts: &ext}}}}
+			}
+			a := app("demo")
+			must(t, c.Create(ctx, a))
+			get := func(x *api.NATMapping) bool { return c.Get(ctx, client.ObjectKeyFromObject(x), x) == nil }
+			count := func() int {
+				n := 0
+				for _, s := range d.Calls() {
+					if s == "apply" {
+						n++
+					}
+					if s == "resume" {
+						t.Fatal("resume")
+					}
+				}
+				return n
+			}
+			defer func() {
+				if t.Failed() {
+					get(a)
+					t.Log(a.Status.Reason, a.Status.Eligible, a.Status.Decisions, len(a.Status.Mappings), protectedObject(a), a.Status.StartedUID != "", count(), len(d.Calls()))
+				}
+			}()
+			eventually(t, "waiting", func() bool { return get(a) && a.Status.Reason == "WaitingService" })
+			svc := &core.Service{ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "default"}, Spec: core.ServiceSpec{Type: "LoadBalancer", Ports: []core.ServicePort{{Port: 443}}}}
+			must(t, c.Create(ctx, svc))
+			svc.Status.LoadBalancer.Ingress = []core.LoadBalancerIngress{{IP: "192.0.2.1"}}
+			must(t, c.Status().Update(ctx, svc))
+			must(t, c.Create(ctx, g))
+			eventually(t, "gateway", func() bool {
+				return c.Get(ctx, client.ObjectKey{Name: g.Name}, g) == nil && protectedObject(g) && g.Status.ConfirmationID != ""
+			})
+			if mode == "Independent" {
+				d.DropNextApply()
+			}
+			must(t, c.Create(ctx, &api.NATGatewayAction{ObjectMeta: meta.ObjectMeta{Name: "confirm"}, Spec: api.NATGatewayActionSpec{Gateway: "edge", Action: "ConfirmCapabilities", ConfirmationID: api.ActionID(g.Status.ConfirmationID)}}))
+			var x api.VIPReservation
+			reserve := func(intent string) bool {
+				var l api.VIPReservationList
+				if c.List(ctx, &l) != nil || len(l.Items) != 1 {
+					return false
+				}
+				x = l.Items[0]
+				return x.Spec.Intent == intent
+			}
+			signal := func(result string, offset int64) {
+				x.Status = api.VIPReservationStatus{RequestID: string(x.Spec.RequestID), ObservedGeneration: x.Generation + offset, Result: result}
+				must(t, c.Status().Update(ctx, &x))
+			}
+			if mode == "Cooperative" {
+				eventually(t, "reserve", func() bool { return reserve("Reserve") })
+				signal("Reserved", 1)
+				time.Sleep(400 * time.Millisecond)
+				if count() != 0 {
+					t.Fatal("wrong version")
+				}
+				signal("Reserved", 0)
+			}
+			eventually(t, "verified", func() bool {
+				if !get(a) || len(a.Status.Mappings) != 1 || len(a.Status.Mappings[0].Endpoints) != 1 {
+					return false
+				}
+				m := a.Status.Mappings[0]
+				ep := m.Endpoints[0]
+				return m.TargetPort == 443 && m.ExternalPort == 8443 && ep.Eligible == "True" && ep.ConfigSynced == "True" && ep.Applied == "True" && ep.RuntimeVerified == "True" && ep.LastAppliedAt != "" && ep.LastCheckedAt != ""
+			})
+			if mode == "Independent" {
+				b := app("rival")
+				must(t, c.Create(ctx, b))
+				eventually(t, "conflict", func() bool {
+					return get(b) && len(b.Status.Decisions) == 1 && b.Status.Decisions[0].Reason == "Conflict"
+				})
+				must(t, c.Delete(ctx, b))
+				if reserve("Reserve") {
+					t.Fatal("independent reservation")
+				}
+			} else {
+				signal("Invalidated", 0)
+			}
+			if count() != 1 {
+				t.Fatal("replayed")
+			}
+			must(t, c.Delete(ctx, svc))
+			must(t, c.Delete(ctx, a))
+			eventually(t, "application cleanup", func() bool { return errors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(a), a)) })
+			if count() != 2 {
+				t.Fatal("delete", count())
+			}
+			if mode == "Cooperative" {
+				eventually(t, "release", func() bool { return reserve("Release") })
+				stop()
+				stop = nil
+				start()
+				eventually(t, "release after restart", func() bool { return reserve("Release") })
+				oldUID := x.UID
+				oldRequest := x.Spec.RequestID
+				replacement := app("replacement")
+				must(t, c.Create(ctx, replacement))
+				svc = &core.Service{ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "default"}, Spec: core.ServiceSpec{Type: "LoadBalancer", Ports: []core.ServicePort{{Port: 443}}}}
+				must(t, c.Create(ctx, svc))
+				svc.Status.LoadBalancer.Ingress = []core.LoadBalancerIngress{{IP: "192.0.2.1"}}
+				must(t, c.Status().Update(ctx, svc))
+				eventually(t, "blocked replacement", func() bool { return get(replacement) && replacement.Status.StartedUID != "" })
+				if !reserve("Release") || x.UID != oldUID || count() != 2 {
+					t.Fatal("premature reuse")
+				}
+				signal("Released", 0)
+				eventually(t, "new reserve", func() bool { return reserve("Reserve") && x.UID != oldUID && x.Spec.RequestID != oldRequest })
+				if count() != 2 {
+					t.Fatal("inherited reserve")
+				}
+				signal("Reserved", 0)
+				eventually(t, "replacement verified", func() bool {
+					return get(replacement) && len(replacement.Status.Mappings) == 1 && len(replacement.Status.Mappings[0].Endpoints) == 1 && replacement.Status.Mappings[0].Endpoints[0].RuntimeVerified == "True"
+				})
+				if count() != 3 {
+					t.Fatal("replacement count")
+				}
+			}
+		})
+	}
+}

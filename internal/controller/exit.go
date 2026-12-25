@@ -161,7 +161,7 @@ next:
 		}
 		for _, r := range db {
 			for _, v := range r.Entries {
-				if endpointName(v.Candidate) == x.Name || len(v.Deviations) > 0 || len(v.Risks) > 0 {
+				if r.Gateway != name || v.Op != nil && v.Op.Pending || v.CreateOp != nil && v.CreateOp.Pending || endpointName(v.Candidate) == x.Name || len(v.Deviations) > 0 || len(v.Risks) > 0 {
 					continue next
 				}
 			}

@@ -1,6 +1,6 @@
 # External NAT Controller 开发路线图
 
-**2026-12-25 · C1、C2 本地验证完成，M1 静态契约一致性通过，下一步为 C3.1。** [M0 需求与可行性研究](README.md#验证与历史资料)已完成。[OPNsense P1](../opnsense-external-nat/docs/m14-validation.md) 的 0.3.1 至 0.3.4 静态实验沿用 v1-d1 初版 `42d4ef6`，记录提交为 `6ce77d6`。本次 [M1 验收](docs/acceptance.md#m1-静态契约一致性)采用 [v1-d2](docs/gateway-api.md) 和[同版样例](contracts/gateway/v1/examples/README.md)。
+**2026-12-25 · C1–C3 本地验证完成，M1 静态契约一致性通过，M2 待联验。** [M0 需求与可行性研究](README.md#验证与历史资料)已完成。[OPNsense P1](../opnsense-external-nat/docs/m14-validation.md) 的 0.3.1 至 0.3.4 静态实验沿用 v1-d1 初版 `42d4ef6`，记录提交为 `6ce77d6`。本次 [M1 验收](docs/acceptance.md#m1-静态契约一致性)采用 [v1-d2](docs/gateway-api.md) 和[同版样例](contracts/gateway/v1/examples/README.md)。
 
 **首个可演示结果**　在隔离环境中，应用通过一份 `NATMapping` 将公网 TCP 8443 转发到 Service VIP 的 TCP 443。重复调谐不改规则，删除申请能确认转发已撤销，再交还端点。先用这条路径验证写入和退出，再扩展协议与平台。
 
@@ -12,7 +12,7 @@
 
 ## Controller 开发阶段
 
-按以下顺序组织工作。各阶段用本仓测试或替身验证交付结果，联合验收另记。C1 已完成[本地验证](docs/acceptance.md#c1-本地结果与-p1-对照)，C2 已完成[隔离决策验证](docs/acceptance.md#c2-本地验证结果)，C3 已完成工程设计与验收拆分，C3–C7 均未开始编码。
+按以下顺序组织工作。各阶段用本仓测试或替身验证交付结果，联合验收另记。C1 已完成[本地验证](docs/acceptance.md#c1-本地结果与-p1-对照)，C2 已完成[隔离决策验证](docs/acceptance.md#c2-本地验证结果)，C3 已完成[隔离静态闭环验证](docs/acceptance.md#c3-本地验证结果)，C4–C7 未开始编码。
 
 | 阶段 | 开发内容 | 本仓完成判据 |
 | --- | --- | --- |
@@ -55,7 +55,7 @@ C1 限本地单元测试、隔离 envtest 和测试替身。业务调谐、实�
 
 ## C3 端点保护与静态映射闭环
 
-[工程设计](docs/c3-design.md)和[分步验收](docs/c3-design.md#c37-集成与分步验收)已拆分，尚未编码。C3.1–C3.3 先建立权威记录、启动保护和 VIP 保留。C3.4–C3.6 在隔离测试中验证提交、证据核实和退出交接。C3.7 串联独立与协作模式，不代替设备联验。
+[工程设计](docs/c3-design.md)和[分步验收](docs/c3-design.md#c37-集成与分步验收)已按阶段实现。C3.1–C3.3 先建立权威记录、启动保护和 VIP 保留。C3.4–C3.6 在隔离测试中验证提交、证据核实和退出交接。C3.7 串联独立与协作模式，不代替设备联验。
 
 ## 联合验收节点
 

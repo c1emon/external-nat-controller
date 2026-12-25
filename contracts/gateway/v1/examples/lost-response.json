@@ -316,10 +316,8 @@
               "reason": null,
               "mappingVersion": null,
               "effects": [
-                "RecoveryBlocked",
-                "WithdrawalVerified",
-                "DeclarationRemoved",
-                "RevisionAdvanced"
+                "RevisionAdvanced",
+                "WithdrawalVerified"
               ]
             }
           ],

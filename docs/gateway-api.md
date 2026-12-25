@@ -1,6 +1,6 @@
 # Gateway API v1
 
-**契约修订 v1-d1 · 2026-12-25**　[共用 JSON 样例](../contracts/gateway/v1/examples/README.md)与本文是两个项目唯一的协议基线。插件按修订对齐，发布前固定同一 Controller 提交。此前 0.x 实验包从未声明完整 v1，不兼容旧草案。设备接入细节见 [OPNsense](opnsense.md)，业务条件见[调谐设计](gateway-adapter-design.md)。本文描述目标，未声明已验收。
+**契约修订 v1-d1 · 2026-12-25 · 含删除回执勘误**　本文和[共用 JSON 样例](../contracts/gateway/v1/examples/README.md)是双方唯一协议基线。用 Markdown 规定语义，用样例记录交互，C1 契约测试直接读取同目录样例。涉及双方的改动先协调，再同步更新文档、样例及相关测试，联验和发布均记录共同采用的 Controller 提交。无需另维护 OpenAPI 定义。此前 0.x 实验包从未声明完整 v1，不兼容旧草案。设备接入细节见 [OPNsense](opnsense.md)，业务条件见[调谐设计](gateway-adapter-design.md)。本文描述目标，未声明已验收。
 
 ## 传输和共同字段
 
@@ -79,6 +79,8 @@ apply 请求 `{expectedRevision,upsert:[{intent,mapping}],delete:[mappingId]}`�
 | Delete | 仅在 delete 数组指定原 ID。先阻止所有开放和恢复，核清迟到写入、声明、运行入口及可恢复残留后才报 Deleted。不能补开其他缺失项 |
 
 返回 `{results,risks}`，每个输入恰好一项 `{mappingId,operation,outcome,reason,mappingVersion,effects}`。operation 同上。outcome 取 Accepted（已持久接纳 Create 或 Restore，实际开放另查）、Unchanged、Updated、Deleted、Rejected（未接纳或明确未执行）、Failed（已确认操作失败）、Unknown（结果未定）。reason 成功无异常为 null，否则给稳定原因码。无可确认关联版本时 mappingVersion 为 null。effects 为已知副作用数组，取 MappingSaved、MetadataSaved、OpeningStarted、CommitSaved、RecoveryBlocked、WithdrawalVerified、DeclarationRemoved、RevisionAdvanced。空数组不证明未执行。统一按 ID 关联，不依赖返回顺序。
+
+**删除回执勘误。** `effects` 仅列本次操作实际发生且已核实的副作用。删除不存在的 ID 仍须持久推进版本，核清后可返回 `Deleted`、`mappingVersion: null`。如[丢响应样例](../contracts/gateway/v1/examples/lost-response.json)中第二次删除，仅报告 `RevisionAdvanced` 和 `WithdrawalVerified`。未登记禁开不报 `RecoveryBlocked`，未移除声明不报 `DeclarationRemoved`。判断清理完成仍须核对完整观察、原身份、迟到请求和相关风险，不能仅看副作用列表。
 
 - 逻辑接纳和实际开放分别核实。只修改展示信息不换逻辑版本。Deleting 禁止改动或恢复。明确禁止恢复、跨版本、身份不明或清理中不得重开。执行者必须在网关内串行协调，排队动作执行前重新核实当前版本、授权和保护。
 - 普通拒绝不影响独立操作。排除明确无效申请后仲裁，已有占用独立保留。共享执行异常停止本批后续新增并标 Rejected / ExecutionBlocked，保留已知结果。若声明已持久接纳，实际加载失败仍报 Accepted 并提供原因，结合 observe 判断。已确认无副作用的普通失败由插件独立退避重试，禁止 Controller 发送 Retry。未核清前只核实或撤销。

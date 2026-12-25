@@ -4,6 +4,10 @@
 
 各场景独立，默认已通过接入验证，具有读写权限，示例私网 IPv4 已由本地管理员授权，拒绝场景排除第二端口。IPv6 文档地址仅占位，实测换成合规地址。首次 observe 可从已有声明开始。request.path 相对于接入根路径，response.body 为线上 JSON。event 是测试条件，discardResponse 表示客户端丢弃回执，responseHeaders 为响应头。409 探针仅作设备侧对照，正常客户端先重查。版本整体映射到现场值，校验跨步骤相等关系与变化顺序。
 
+**v1-d1 删除回执勘误。** 相对初版 `42d4ef6`，仅修正 lost-response 中第二次删除的 `effects`。该 ID 已不存在，插件推进版本并核实撤净，未再次登记禁开或移除声明。线上 `apiVersion` 仍为 `v1`。P1 的历史记录保留原基线，双方对照时注明所用提交。
+
+测试分开验证正常客户端和设备探针。预检拒绝后客户端不发 Create，直接提交只用于验证设备拒绝。丢弃回执后客户端仅凭原意图和后续 observe 核实接纳及原提交时间，旧请求探针由测试单独发送。样例中的 `m-a` 等是占位身份，实际版本可以跳号，同一事务分配的逻辑版本和实际版本可以相等。
+
 - [create-delete](create-delete.json)　静态创建、读回与按 ID 撤销
 - [local-denial](local-denial.json)　合法但本地未授权的目标不占位
 - [lost-response](lost-response.json)　丢回执后重读，旧请求探针被拒，成功版本和提交时间不变

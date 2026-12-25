@@ -28,7 +28,7 @@ type NATMappingStatus struct {
 	Mappings           []MappingResult `json:"mappings,omitempty"`
 	Eligible           string          `json:"eligible,omitempty"`
 	StartedUID         string          `json:"startedUID,omitempty"`
-	RecordUID          string          `json:"recordUID,omitempty"`
+	StartBinding       string          `json:"startBinding,omitempty"`
 	CompletedUID       string          `json:"completedUID,omitempty"`
 	CompletedDeletion  string          `json:"completedDeletion,omitempty"`
 	Reason             string          `json:"reason,omitempty"`

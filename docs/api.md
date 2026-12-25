@@ -264,6 +264,8 @@ CRD 用 `additionalPrinterColumns` 展示网关、Service、可见计数和汇�
 | 恢复必需的最小标记 | `NATMapping.status` 可保留绑定本申请 UID 的启动标记及绑定本次删除的完成标记。不得包含目标、条数、内部记录 UID 或交接明细。清除业务结果不能清除这些标记 |
 | 清理依据 | 原目标、内部记录身份、事件和交接明细仅留在控制器命名空间的[映射 Secret](lifecycle.md#设备状态持久化)中，按权限核实。按[删除流程](lifecycle.md#natmapping-删除与-finalizer)回收 |
 
+启动标记由 `startedUID` 和 `startBinding` 组成。前者记录申请自身 UID，后者是申请 UID 与映射 Secret UID 的联合摘要。控制器以实际读取的 Secret 核验绑定，不能凭公开摘要恢复或认领记录。
+
 **每个 `NATGateway` 通过 `spec.policies` 配置多条独立的授权规则。** 每条规则的 `allowedNamespaces` 只检查 `NATMapping.metadata.namespace`。示例中，只要 ConfigMap 授权 `network-system` 引用 `production` 中的 Service，网关的允许列表就无需再列出 `production`。
 
 **网关使用权限默认拒绝。** 每条映射独立判断，完整匹配至少一条规则才获授权。单条规则内，申请方命名空间（`allowedNamespaces`）、目标 VIP 网段（`allowedVIPCIDRs`）、传输协议（`allowedProtocols`）、公网端口（`allowedExternalPorts`）、Service 端口（`allowedServicePorts`）和入口模式（`allowedModes`，DNAT 或 Firewall）必须同时匹配。禁止从不同规则拼接权限。

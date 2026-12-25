@@ -58,14 +58,49 @@ func (c *cycle) local(ctx context.Context) error {
 	}
 	return nil
 }
+func observedRisk(o gateway.Observation) bool {
+	if len(o.Risks) != 0 {
+		return true
+	}
+	for _, d := range o.Mappings {
+		if len(d.Deviations) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (v *responsibility) checkRisk(f mapping.Facts, current bool) {
+	o := f.Observation
+	if f.InvalidatedRead || observedRisk(o) || f.Additional != nil && observedRisk(*f.Additional) {
+		v.RiskUnknown = true
+		return
+	}
+	if !current || !v.risky() || o.Revision == nil || *o.Revision != f.Revision || !gateway.ValidVersion(f.Revision) ||
+		!clearView(o) || !protected(o.Protection) {
+		return
+	}
+	for _, op := range []*operation{v.CreateOp, v.Op} {
+		if op != nil && (gateway.Compare(f.Revision, op.Expected) < 0 || op.Revision != "" && gateway.Compare(f.Revision, op.Revision) < 0) {
+			return
+		}
+	}
+	if v.Version != "" && gateway.Compare(f.Revision, v.Version) < 0 {
+		return
+	}
+	v.RiskUnknown = false
+	v.Risks = nil
+}
+
 func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) error {
 	g := c.batch.Gateway
-	if !c.current(ctx) || !c.sameRecords(ctx, c.db) {
+	if f.InvalidatedRead || !c.current(ctx) || !c.sameRecords(ctx, c.db) {
 		for _, r := range c.db {
 			if r.Gateway != g.Name {
 				continue
 			}
 			for _, v := range r.Entries {
+				v.checkRisk(f, false)
 				if f.Additional != nil {
 					v.negative(*f.Additional)
 				}
@@ -74,6 +109,11 @@ func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) er
 			if err := c.changedRecord(ctx, r); err != nil {
 				return err
 			}
+		}
+		if f.InvalidatedRead {
+			// Publish the retained negatives even if every read changes
+			// revision. The caller discards all positive facts and skips exit.
+			return nil
 		}
 		return errSync
 	}
@@ -86,6 +126,7 @@ func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) er
 		}
 		q := c.request(r.AppUID)
 		for _, v := range r.Entries {
+			v.checkRisk(f, true)
 			if v.Base == "" || v.Withdrawn {
 				continue
 			}
@@ -94,7 +135,7 @@ func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) er
 			}
 			v.inspect(f.Observation, eligible(q, v, f, plans, c.snap.Current) && c.protected(ctx, v))
 			v.withdraw(f.Observation, c.writer.check(ctx))
-			if !v.Withdrawn && (v.Cleaning || v.Op != nil && v.Op.Pending && v.Version == "" && v.Op.Kind == "Create") {
+			if !v.Withdrawn && (v.Cleaning || v.needsFence()) && !v.deleteDelayed() {
 				remove = v
 			}
 		}
@@ -125,11 +166,16 @@ func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) er
 		if q.App == nil || !eligible(q, v, f, plans, c.snap.Current) {
 			continue
 		}
-		return c.send(ctx, cl, g, q.App, v, f, check)
+		if err := c.send(ctx, cl, g, q.App, v, f, check); err != nil || c.submitted || v.Rejection != "RequestTooLarge" {
+			return err
+		}
 	}
 	return nil
 }
 func (c *cycle) exit(ctx context.Context, f mapping.Facts) error {
+	if f.InvalidatedRead {
+		return nil
+	}
 	for _, r := range c.db {
 		if r.Gateway != c.batch.Name {
 			continue

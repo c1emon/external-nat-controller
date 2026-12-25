@@ -271,6 +271,12 @@ func (in Input) Plans() []Plan {
 				}
 			}
 			c, why := choice.Select(decisions)
+			// An unavailable gateway cannot select a new target. Retain the
+			// identity of a unique, locally authorized existing result for
+			// publication only. Leave c empty and the action at Wait.
+			if why == "Unknown" && len(choice.Options) == 1 && old[choice.Options[0].Mapping.MappingID] {
+				p.Candidate = choice.Options[0]
+			}
 			if why == "Denied" && len(p.Depends) > 0 {
 				why = "Conflict"
 			}

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json/v2"
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/mapping"
@@ -41,8 +42,17 @@ func roundPlans(in mapping.Input) []mapping.Plan {
 	in.Now = time.Now()
 	return in.Plans()
 }
+func (v *responsibility) needsFence() bool {
+	return v.Version == "" && v.Op != nil && v.Op.Pending &&
+		(v.Op.Kind == "Create" || v.Op.Kind == "Delete" && v.CreateOp != nil && v.CreateOp.Pending)
+}
+
+func (v *responsibility) deleteDelayed() bool {
+	return v.Op != nil && v.Op.Kind == "Delete" && v.Op.RetryAfter.After(time.Now())
+}
+
 func (e *Engine) submit(ctx context.Context, cl *gateway.Client, g *api.NATGateway, db inventory, a *api.NATMapping, v *responsibility, f mapping.Facts, current func() bool) error {
-	fence := v.Op != nil && v.Op.Pending && v.Op.Kind == "Create" && v.Version == ""
+	fence := v.needsFence()
 	create := !v.Cleaning && !fence
 	id := v.Mapping.MappingID
 	r := db[v.Owner.MappingUID]
@@ -59,16 +69,17 @@ func (e *Engine) submit(ctx context.Context, cl *gateway.Client, g *api.NATGatew
 		}
 		for _, rec := range db {
 			for _, old := range rec.Entries {
-				if old.Op != nil && old.Op.Pending || len(old.Risks) > 0 {
+				if old.Op != nil && old.Op.Pending || old.risky() {
 					return nil
 				}
 			}
 		}
 		op.Kind = "Create"
-		v.Base = f.Revision
 		req.Upsert = append(req.Upsert, gateway.Upsert{Intent: "Create", Mapping: v.Mapping})
 	} else {
-		if v.Base == "" || gateway.Compare(f.Revision, v.Base) < 0 || v.Version != "" && gateway.Compare(f.Revision, v.Version) < 0 || previous != nil && previous.Kind == "Delete" && previous.Pending && gateway.Compare(f.Revision, previous.Expected) <= 0 {
+		// A fresh complete read can authorize a new pure Delete at the
+		// same revision. Both attempts are fenced by the same revision.
+		if v.deleteDelayed() || f.Observation.Revision == nil || *f.Observation.Revision != f.Revision || v.Base == "" || gateway.Compare(f.Revision, v.Base) < 0 || v.Version != "" && gateway.Compare(f.Revision, v.Version) < 0 || previous != nil && previous.Kind == "Delete" && gateway.Compare(f.Revision, previous.Expected) < 0 {
 			return nil
 		}
 		for _, d := range f.Observation.Mappings {
@@ -77,12 +88,26 @@ func (e *Engine) submit(ctx context.Context, cl *gateway.Client, g *api.NATGatew
 			}
 		}
 		op.Kind = "Delete"
-		if previous != nil && previous.Kind == "Create" {
-			v.CreateOp = previous
-		}
 		req.Delete = append(req.Delete, id)
 	}
+	data, err := json.Marshal(req)
+	if err != nil || !req.Valid() || uint64(len(data)) > f.Capabilities.Limits.MaxRequestBytes {
+		if create && v.Rejection != "RequestTooLarge" {
+			v.Rejection = "RequestTooLarge"
+			return e.persist(ctx, r)
+		}
+		return nil
+	}
+	if create {
+		v.Base = f.Revision
+	} else if previous != nil && previous.Kind == "Create" {
+		v.CreateOp = previous
+	}
 	v.Op = op
+	if !recordFits(r, resultReserve) {
+		v.Op, v.CreateOp, v.Base = previous, original, base
+		return errSync
+	}
 	if err := e.persist(ctx, r); err != nil {
 		return err
 	}
@@ -112,15 +137,25 @@ func (e *Engine) submit(ctx context.Context, cl *gateway.Client, g *api.NATGatew
 		v.Base = base
 		return e.persist(ctx, r)
 	}
-	op.Risks = out.Risks
-	v.Risks = append(v.Risks, out.Risks...)
+	if !create {
+		op.RetryAfter = time.Now().UTC().Add(time.Second)
+	}
+	v.mergeRisks(out.Risks)
 	if out.Revision != nil {
+		if len(*out.Revision) > maxSavedVersion {
+			v.RiskUnknown = true
+			return e.persist(ctx, r)
+		}
 		op.Revision = *out.Revision
 	}
 	if len(out.Results) != 1 || out.Results[0].MappingID != id {
 		return e.persist(ctx, r)
 	}
 	result := out.Results[0]
+	if result.MappingVersion != nil && len(*result.MappingVersion) > maxSavedVersion {
+		v.RiskUnknown = true
+		return e.persist(ctx, r)
+	}
 	op.Outcome = result.Outcome
 	op.Effects = result.Effects
 	resolved := false
@@ -137,6 +172,7 @@ func (e *Engine) submit(ctx context.Context, cl *gateway.Client, g *api.NATGatew
 				v.Base = ""
 			}
 		case "Deleted":
+			op.RetryAfter = time.Time{}
 			resolved = true
 		}
 	}

@@ -359,3 +359,24 @@ func TestContradictoryReceipts(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestBeforeSendHasIndependentDeadline(t *testing.T) {
+	cfg, auth := serve(t, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, caps) })
+	cfg.ReadTimeout = 100 * time.Millisecond
+	c := connect(t, cfg, auth)
+	// Simulate a slow Lease read, bounded by the caller instead of gateway I/O.
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	c.BeforeSend = func(check context.Context) bool {
+		got, _ := check.Deadline()
+		want, _ := ctx.Deadline()
+		if !got.Equal(want) {
+			t.Fatal("gateway deadline leaked to lease")
+		}
+		time.Sleep(120 * time.Millisecond)
+		return check.Err() == nil
+	}
+	if _, err := c.Capabilities(ctx); err != nil {
+		t.Fatal(err)
+	}
+}

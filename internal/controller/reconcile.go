@@ -70,7 +70,7 @@ func Wire(m ctrl.Manager, o Options) error {
 		return after, nil
 	})
 }
-func (e *Engine) process(ctx context.Context, b Batch, o Options) (time.Duration, error) {
+func (e *Engine) process(ctx context.Context, b Batch, o Options) (after time.Duration, failure error) {
 	var db inventory
 	if e.writer != nil {
 		c, done, err := e.writer.enter(ctx)
@@ -81,6 +81,11 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (time.Duration
 		ctx = c
 		e.serial.Lock()
 		defer e.serial.Unlock()
+		defer func() {
+			if failure != nil && e.writer.check(ctx) {
+				e.redactDenied(ctx, b)
+			}
+		}()
 		if !e.writer.check(ctx) {
 			return 0, errSync
 		}
@@ -89,13 +94,15 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (time.Duration
 			return 0, err
 		}
 	}
+	accounted := true
 	snap := e.sync(ctx, func(s Snapshot) bool {
 		if o.History != nil {
 			return o.History.CanReplace(s)
 		}
-		return e.revoke(ctx, db, s)
+		accounted = e.revoke(ctx, db, s)
+		return accounted
 	})
-	if !e.revoke(ctx, db, snap) {
+	if !accounted || !e.revoke(ctx, db, snap) {
 		return 0, errSync
 	}
 	for _, r := range db {
@@ -118,7 +125,6 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (time.Duration
 	usable := false
 	retry := false
 	var refs authVersions
-	after := time.Duration(0)
 	switch {
 	case g == nil:
 		var live api.NATGateway
@@ -201,6 +207,10 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (time.Duration
 			return 0, errSync
 		}
 	}
+	if in.Facts.InvalidatedRead {
+		in.Facts = mapping.Facts{InvalidatedRead: true, Reason: "GatewayUnknown", Capabilities: in.Facts.Capabilities}
+		after = time.Second
+	}
 	if active != nil && active.submitted {
 		if retry {
 			return 0, errSync
@@ -279,7 +289,7 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (time.Duration
 			status = e.results(ctx, r, plans, db, in.Facts, snap.Current)
 		}
 		status.StartedUID = r.App.Status.StartedUID
-		status.RecordUID = r.App.Status.RecordUID
+		status.StartBinding = r.App.Status.StartBinding
 		status.CompletedUID = r.App.Status.CompletedUID
 		status.CompletedDeletion = r.App.Status.CompletedDeletion
 		if !reflect.DeepEqual(status, r.App.Status) {
@@ -344,4 +354,38 @@ func (e *Engine) current(ctx context.Context, b Batch, in mapping.Input, s Snaps
 		}
 	}
 	return true
+}
+
+// A broken journal must block effects, but cannot justify publishing a
+// previously authorized target. Read only the committed policy, never the
+// candidate, and update status with the live object's UID and RV.
+func (e *Engine) redactDenied(ctx context.Context, b Batch) {
+	p := e.Read(ctx).Policy
+	var apps api.NATMappingList
+	if e.Reader.List(ctx, &apps) != nil {
+		return
+	}
+	for i := range apps.Items {
+		a := &apps.Items[i]
+		if b.Name != "" && string(a.Spec.Gateway) != b.Name {
+			continue
+		}
+		if p.Reference(a.Namespace, target(a).Namespace) {
+			continue
+		}
+		s := a.Status
+		s.Mappings = nil
+		s.Decisions = nil
+		s.ObservedGeneration = a.Generation
+		s.Reason = "ReferenceDenied"
+		s.Eligible = "False"
+		if p == nil {
+			s.Reason = "PolicyUnknown"
+			s.Eligible = "Unknown"
+		}
+		if !reflect.DeepEqual(a.Status, s) {
+			a.Status = s
+			_ = e.Client.Status().Update(ctx, a)
+		}
+	}
 }

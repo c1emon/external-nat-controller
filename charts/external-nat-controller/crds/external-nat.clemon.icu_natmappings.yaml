@@ -232,7 +232,7 @@ spec:
                 type: integer
               reason:
                 type: string
-              recordUID:
+              startBinding:
                 type: string
               startedUID:
                 type: string

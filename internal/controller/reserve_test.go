@@ -15,6 +15,9 @@ import (
 )
 
 func fixture(t *testing.T, mode string) (*Engine, *api.NATGateway, *api.NATMapping, inventory, mapping.Plan, *gatewaytest.Device) {
+	return interceptedFixture(t, mode, nil)
+}
+func interceptedFixture(t *testing.T, mode string, intercept func(http.ResponseWriter, *http.Request, http.Handler) bool) (*Engine, *api.NATGateway, *api.NATMapping, inventory, mapping.Plan, *gatewaytest.Device) {
 	_, c := localAPI(t)
 	ctx := t.Context()
 	e := &Engine{Store: &Store{Reader: c, Writer: c, Namespace: "default"}, Client: c}
@@ -47,6 +50,9 @@ func fixture(t *testing.T, mode string) (*Engine, *api.NATGateway, *api.NATMappi
 			if err != nil || !found {
 				t.Error("missing write registration")
 			}
+		}
+		if intercept != nil && intercept(w, req, d) {
+			return
 		}
 		d.ServeHTTP(w, req)
 	}))

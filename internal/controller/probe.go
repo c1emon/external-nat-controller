@@ -61,7 +61,14 @@ func probe(ctx context.Context, r reads, requests []mapping.Request) mapping.Fac
 	}
 	f.Status = status
 	obs, err := r.Observe(ctx)
-	if failed(err) || !same(obs.Header) {
+	if failed(err) {
+		return f
+	}
+	if !same(obs.Header) {
+		// A valid observation may advance independently of status. Only
+		// correlated negative evidence is usable across revisions.
+		f.Additional = &obs
+		f.InvalidatedRead = true
 		return f
 	}
 	f.Observation = obs
@@ -149,7 +156,10 @@ func probe(ctx context.Context, r reads, requests []mapping.Request) mapping.Fac
 		if err == nil {
 			f.Additional = &o
 		}
-		if failed(err) || !same(o.Header) || !mapping.CompleteCoverage(o.Coverage) || !protected(o.Protection) || len(o.Risks) != 0 {
+		if failed(err) || !same(o.Header) || !clearView(o) || !protected(o.Protection) {
+			// Both reads may contain negative evidence. Neither can authorize
+			// a withdrawal, handoff or positive status in this round.
+			f.InvalidatedRead = true
 			f.Revision = ""
 			return f
 		}

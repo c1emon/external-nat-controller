@@ -55,8 +55,13 @@ func fits(a *api.NATMapping, r *record, n int64) bool {
 	if err != nil || int64(len(app))+32768+n*1024 > 1<<20 {
 		return false
 	}
+	reserve := 32768 + len(r.Entries)*1536 + max(0, int(n)-len(r.Entries))*3584
+	return recordFits(r, reserve)
+}
+func recordFits(r *record, reserve int) bool {
 	s := r.secret.DeepCopy()
-	s.Data, err = encode(r.journal)
+	data, err := encode(r.journal)
+	s.Data = data
 	if err != nil {
 		return false
 	}
@@ -65,7 +70,6 @@ func fits(a *api.NATMapping, r *record, n int64) bool {
 		size += len(v)
 	}
 	raw, err := json.Marshal(s)
-	reserve := 32768 + len(r.Entries)*1536 + max(0, int(n)-len(r.Entries))*3584
 	return err == nil && size+reserve <= 1<<20 && len(raw)+(reserve*4+2)/3 < 1500<<10
 }
 func (e *Engine) start(ctx context.Context, a *api.NATMapping, g *api.NATGateway, db inventory, n int64) error {
@@ -98,7 +102,7 @@ func (e *Engine) start(ctx context.Context, a *api.NATMapping, g *api.NATGateway
 	if a.Status.StartedUID == "" {
 		o := a.DeepCopy()
 		o.Status.StartedUID = uid
-		o.Status.RecordUID = r.UID
+		o.Status.StartBinding = r.binding()
 		_ = e.Client.Status().Update(ctx, o)
 		gen := a.Generation
 		err := e.Reader.Get(ctx, client.ObjectKeyFromObject(a), a)
@@ -112,7 +116,7 @@ func (e *Engine) start(ctx context.Context, a *api.NATMapping, g *api.NATGateway
 	return nil
 }
 func started(a *api.NATMapping, r *record) bool {
-	return r != nil && a.DeletionTimestamp == nil && protectedObject(a) && a.Status.CompletedUID == "" && a.Status.StartedUID == string(a.UID) && r.AppUID == string(a.UID) && r.UID != "" && a.Status.RecordUID == r.UID && string(r.secret.UID) == r.UID
+	return r != nil && a.DeletionTimestamp == nil && protectedObject(a) && a.Status.CompletedUID == "" && a.Status.StartedUID == string(a.UID) && r.AppUID == string(a.UID) && r.UID != "" && a.Status.StartBinding == r.binding() && string(r.secret.UID) == r.UID
 }
 func (e *Engine) capacity(ctx context.Context, a *api.NATMapping, n int64) bool {
 	if a.Status.StartedUID == "" {
@@ -123,11 +127,11 @@ func (e *Engine) capacity(ctx context.Context, a *api.NATMapping, n int64) bool 
 		return false
 	}
 	r, err := decode(&s)
-	return err == nil && r.UID == a.Status.RecordUID && fits(a, r, n)
+	return err == nil && r.binding() == a.Status.StartBinding && fits(a, r, n)
 }
 func (e *Engine) abort(ctx context.Context, a *api.NATMapping, db inventory) error {
 	var live api.NATMapping
-	if e.Reader.Get(ctx, client.ObjectKeyFromObject(a), &live) != nil || live.UID != a.UID || live.DeletionTimestamp == nil || live.Status.StartedUID != "" || live.Status.RecordUID != "" {
+	if e.Reader.Get(ctx, client.ObjectKeyFromObject(a), &live) != nil || live.UID != a.UID || live.DeletionTimestamp == nil || live.Status.StartedUID != "" || live.Status.StartBinding != "" {
 		return errSync
 	}
 	if r := db[string(a.UID)]; r != nil {

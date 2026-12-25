@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json/v2"
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/gateway"
@@ -22,9 +23,10 @@ type operation struct {
 	ID, Term, Round, Kind, Expected, Outcome, Revision string
 	Pending                                            bool
 	Effects                                            []string
-	Risks                                              []gateway.Risk
+	RetryAfter                                         time.Time
 }
 type responsibility struct {
+	RiskUnknown            bool
 	RetryAfter             time.Time
 	Rejection              string
 	Phase, EndpointVersion string
@@ -148,13 +150,13 @@ func (e *Engine) recover(ctx context.Context) (inventory, error) {
 		uid := string(a.UID)
 		r := db[uid]
 		if s.CompletedUID != "" {
-			if s.CompletedUID != uid || s.StartedUID != uid || s.RecordUID == "" || a.DeletionTimestamp == nil || s.CompletedDeletion != stamp(a.DeletionTimestamp.Time) || r != nil && (r.Deletion != s.CompletedDeletion || len(r.Entries) > 0 || s.RecordUID != r.UID) {
+			if s.CompletedUID != uid || s.StartedUID != uid || s.StartBinding == "" || a.DeletionTimestamp == nil || s.CompletedDeletion != stamp(a.DeletionTimestamp.Time) || r != nil && (r.Deletion != s.CompletedDeletion || len(r.Entries) > 0 || s.StartBinding != r.binding()) {
 				return nil, errSync
 			}
 			continue
 		}
-		if s.StartedUID != "" || s.RecordUID != "" {
-			if s.StartedUID != uid || r == nil || r.UID == "" || r.UID != s.RecordUID || r.App != client.ObjectKeyFromObject(a) {
+		if s.StartedUID != "" || s.StartBinding != "" {
+			if s.StartedUID != uid || r == nil || r.UID == "" || r.binding() != s.StartBinding || r.App != client.ObjectKeyFromObject(a) {
 				return nil, errSync
 			}
 		} else if r != nil && len(r.Entries) > 0 {
@@ -217,4 +219,44 @@ func (e *Engine) revoke(ctx context.Context, db inventory, s Snapshot) bool {
 func newRecord(ns string, a *api.NATMapping, g *api.NATGateway) *record {
 	uid := string(a.UID)
 	return &record{journal{"", 1, "", uid, g.Name, string(g.UID), connection(g.Spec), client.ObjectKeyFromObject(a), map[string]*responsibility{}}, &core.Secret{ObjectMeta: meta.ObjectMeta{Name: prefix + uid, Namespace: ns, Annotations: map[string]string{purpose: g.Name}, Labels: map[string]string{purpose: uid}}, Type: purpose}}
+}
+
+// Keep the internal Secret identity out of the application API. A copy
+// at the same name with a different UID cannot satisfy this commitment.
+func (r *record) binding() string {
+	if r.UID == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(r.AppUID + "\x00" + r.UID))
+	return hex.EncodeToString(sum[:])
+}
+
+func (v *responsibility) risky() bool {
+	return v.RiskUnknown || len(v.Risks) > 0 || len(v.Deviations) > 0
+}
+
+// Bound growth after write-ahead registration: two version strings, one
+// risk set, protocol-enumerated effects, timestamps and journal overhead.
+const (
+	maxSavedVersion = 256
+	maxDetailBytes  = 1024
+	resultReserve   = 4096
+)
+
+func boundedDetail(detail any) bool {
+	data, err := json.Marshal(detail)
+	return err == nil && len(data) <= maxDetailBytes
+}
+
+func (v *responsibility) mergeRisks(in []gateway.Risk) {
+	if len(in) == 0 {
+		return
+	}
+	if len(in) > maxDetailBytes || !boundedDetail(append(v.Risks, in...)) {
+		// Never truncate a list and treat the remainder as safe. Require a
+		// fresh gateway-wide check before reuse, release or expansion.
+		v.RiskUnknown = true
+		return
+	}
+	v.Risks = append(v.Risks, in...)
 }

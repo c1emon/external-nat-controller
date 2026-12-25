@@ -30,9 +30,21 @@ func (v *responsibility) inspect(o gateway.Observation, eligible bool) mapping.E
 		if v.Op != nil && v.Op.Kind == "Create" {
 			v.Op.Pending = false
 		}
+		// The original create won the race against a fencing delete.
+		// A newer revision excludes the delayed delete. Keep a still
+		// authorized declaration, but never undo a local withdrawal.
+		if !v.Cleaning && v.Op != nil && v.Op.Kind == "Delete" && v.CreateOp != nil &&
+			v.CreateOp.Pending && clearView(o) && gateway.Compare(*o.Revision, v.Op.Expected) > 0 {
+			v.Op, v.CreateOp = v.CreateOp, nil
+			v.Op.Pending = false
+		}
 		for _, d := range o.Mappings {
 			if d.Mapping.MappingID == v.Mapping.MappingID {
-				v.Deviations = d.Deviations
+				if boundedDetail(d.Deviations) {
+					v.Deviations = d.Deviations
+				} else {
+					v.RiskUnknown = true
+				}
 			}
 		}
 		positive := eligible && !v.Cleaning && !result.Uncertain && mapping.CompleteCoverage(o.Coverage)
@@ -140,6 +152,9 @@ func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping
 				continue
 			}
 			applied, runtime := h.Commit, mapping.Unknown
+			if applied == mapping.Yes && (v.risky() || v.Op != nil && v.Op.Pending || evidence.Uncertain && f.Observation.Revision != nil) {
+				applied = mapping.Unknown
+			}
 			if !h.InvalidatedAt.IsZero() {
 				applied = mapping.No
 				runtime = mapping.No
@@ -151,7 +166,7 @@ func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping
 				if entry.Commit == mapping.No {
 					applied = mapping.No
 				}
-				if ready && !evidence.Uncertain && h.Runtime == mapping.Yes && h.InvalidatedAt.IsZero() && entry.Runtime == mapping.Yes && entry.CheckedAt.Equal(h.CheckedAt) {
+				if ready && !v.risky() && !evidence.Uncertain && h.Runtime == mapping.Yes && h.InvalidatedAt.IsZero() && entry.Runtime == mapping.Yes && entry.CheckedAt.Equal(h.CheckedAt) {
 					runtime = mapping.Yes
 				}
 			}

@@ -12,22 +12,14 @@ import (
 )
 
 func clearView(o gateway.Observation) bool {
-	if !mapping.CompleteCoverage(o.Coverage) || !o.Protection.Complete || len(o.Risks) > 0 {
-		return false
-	}
-	for _, d := range o.Mappings {
-		if len(d.Deviations) > 0 {
-			return false
-		}
-	}
-	return true
+	return mapping.CompleteCoverage(o.Coverage) && o.Protection.Complete && !observedRisk(o)
 }
 func (v *responsibility) withdraw(o gateway.Observation, exclusive bool) {
 	if v.Withdrawn {
 		return
 	}
 	if v.Op == nil && v.Base == "" && v.Version == "" {
-		if v.Cleaning && len(v.Risks) == 0 && !v.Creating {
+		if v.Cleaning && !v.risky() && !v.Creating {
 			v.Withdrawn = true
 		}
 		return
@@ -41,7 +33,6 @@ func (v *responsibility) withdraw(o gateway.Observation, exclusive bool) {
 	}
 	v.Cleaning = true
 	v.Withdrawn = true
-	v.Risks = nil
 	v.Deviations = nil
 }
 func (db inventory) handoff(v *responsibility) (shared, safe bool) {
@@ -50,7 +41,7 @@ func (db inventory) handoff(v *responsibility) (shared, safe bool) {
 			if other == v {
 				continue
 			}
-			if other.Op != nil && other.Op.Pending || other.CreateOp != nil && other.CreateOp.Pending || other.Owner.GatewayUID != v.Owner.GatewayUID || len(other.Risks) > 0 || len(other.Deviations) > 0 {
+			if other.Op != nil && other.Op.Pending || other.CreateOp != nil && other.CreateOp.Pending || other.Owner.GatewayUID != v.Owner.GatewayUID || other.risky() {
 				return false, false
 			}
 			if endpointName(other.Candidate) != endpointName(v.Candidate) {
@@ -75,7 +66,7 @@ func releaseID(x *api.VIPReservation) string {
 	return parts[2]
 }
 func (e *Engine) handoff(ctx context.Context, db inventory, r *record, v *responsibility, o gateway.Observation, renew func() bool) error {
-	if !v.Withdrawn || v.Creating || len(v.Risks) > 0 || len(v.Deviations) > 0 || v.Op != nil && !clearView(o) {
+	if !v.Withdrawn || v.Creating || v.risky() || v.Op != nil && !clearView(o) {
 		return nil
 	}
 	if len(o.Risks) > 0 {
@@ -132,7 +123,7 @@ func (e *Engine) handoff(ctx context.Context, db inventory, r *record, v *respon
 		spec := v.spec()
 		spec.Intent = "Release"
 		spec.RequestID = api.Name(releaseID(x))
-		if spec.RequestID == "" || spec != x.Spec || string(x.UID) != v.ReservationUID || x.Generation != v.ReservationGeneration+1 || !protectedObject(x) || !strings.HasPrefix(x.Annotations[releaseKey], v.ReservationUID+"/"+v.RequestID+"/") {
+		if spec.RequestID == "" || spec != x.Spec || string(x.UID) != v.ReservationUID || !v.nextGeneration(x) || !protectedObject(x) || !strings.HasPrefix(x.Annotations[releaseKey], v.ReservationUID+"/"+v.RequestID+"/") {
 			return nil
 		}
 	}
@@ -161,7 +152,7 @@ next:
 		}
 		for _, r := range db {
 			for _, v := range r.Entries {
-				if r.Gateway != name || v.Op != nil && v.Op.Pending || v.CreateOp != nil && v.CreateOp.Pending || endpointName(v.Candidate) == x.Name || len(v.Deviations) > 0 || len(v.Risks) > 0 {
+				if r.Gateway != name || v.Op != nil && v.Op.Pending || v.CreateOp != nil && v.CreateOp.Pending || endpointName(v.Candidate) == x.Name || v.risky() {
 					continue next
 				}
 			}
@@ -192,7 +183,7 @@ func (e *Engine) complete(ctx context.Context, a *api.NATMapping, db inventory) 
 	r := db[uid]
 	at := stamp(a.DeletionTimestamp.Time)
 	if r != nil {
-		if len(r.Entries) > 0 || r.UID != a.Status.RecordUID {
+		if len(r.Entries) > 0 || r.binding() != a.Status.StartBinding {
 			return nil
 		}
 		if r.Deletion == "" {
@@ -209,13 +200,13 @@ func (e *Engine) complete(ctx context.Context, a *api.NATMapping, db inventory) 
 			a.Status.CompletedDeletion = at
 			_ = e.Client.Status().Update(ctx, a)
 			var got api.NATMapping
-			if e.Reader.Get(ctx, client.ObjectKeyFromObject(a), &got) != nil || string(got.UID) != uid || got.Status.CompletedUID != uid || got.Status.CompletedDeletion != at || got.Status.RecordUID != r.UID {
+			if e.Reader.Get(ctx, client.ObjectKeyFromObject(a), &got) != nil || string(got.UID) != uid || got.Status.CompletedUID != uid || got.Status.CompletedDeletion != at || got.Status.StartBinding != r.binding() {
 				return errSync
 			}
 		}
 		return e.removeRecord(ctx, r)
 	}
-	if a.Status.CompletedUID != uid || a.Status.CompletedDeletion != at || a.Status.RecordUID == "" || !e.sameRecords(ctx, db) {
+	if a.Status.CompletedUID != uid || a.Status.CompletedDeletion != at || a.Status.StartBinding == "" || !e.sameRecords(ctx, db) {
 		return errSync
 	}
 	return e.mark(ctx, a, false)

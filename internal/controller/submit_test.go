@@ -53,6 +53,10 @@ func TestSubmit(t *testing.T) {
 }
 
 func TestFenceUnknownCreate(t *testing.T) {
+	t.Run("first", func(t *testing.T) { testFence(t, false) })
+	t.Run("lost delete", func(t *testing.T) { testFence(t, true) })
+}
+func testFence(t *testing.T, lost bool) {
 	e, g, a, db, p, _ := fixture(t, "Independent")
 	ctx := t.Context()
 	r := db[string(a.UID)]
@@ -65,10 +69,18 @@ func TestFenceUnknownCreate(t *testing.T) {
 		if v.Withdrawn {
 			t.Fatal("empty observe")
 		}
+		if lost {
+			v.CreateOp = v.Op
+			v.Op = &operation{Kind: "Delete", Pending: true, ID: "lost", Round: "old", Expected: f.Revision, Term: "old"}
+			must(t, e.persist(ctx, r))
+			if !v.needsFence() {
+				t.Fatal("lost delete must still fence the original create")
+			}
+		}
 		return e.submit(ctx, cl, g, db, a, v, f, func() bool { return true })
 	})
 	must(t, err)
-	if v.Withdrawn || v.Op.Kind != "Delete" || v.CreateOp == nil || !v.CreateOp.Pending {
+	if v.Withdrawn || v.Op.Kind != "Delete" || v.Op.ID == "lost" || v.CreateOp == nil || !v.CreateOp.Pending {
 		t.Fatal("lost fence")
 	}
 	f, err := e.poll(ctx, g, nil)

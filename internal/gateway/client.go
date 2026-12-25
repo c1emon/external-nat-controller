@@ -241,8 +241,6 @@ func (c *Client) call(ctx context.Context, path string, in any, count int, pureD
 	if write {
 		timeout = c.write
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 	method := http.MethodGet
 	var body io.Reader
 	if in != nil {
@@ -267,7 +265,11 @@ func (c *Client) call(ctx context.Context, path string, in any, count int, pureD
 	if c.BeforeSend != nil && !c.BeforeSend(ctx) {
 		return ErrBlocked
 	}
-	resp, err := c.http.Do(req)
+	// Lease verification has its own deadline. Only charge gateway I/O
+	// against the device-specific timeout.
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	resp, err := c.http.Do(req.WithContext(ctx))
 	if err != nil {
 		return errors.Join(ErrTransport, ctx.Err())
 	}

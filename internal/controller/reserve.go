@@ -9,6 +9,7 @@ import (
 	errors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"time"
 )
 
 func endpointName(c mapping.Candidate) string {
@@ -105,7 +106,7 @@ func (e *Engine) prepare(ctx context.Context, db inventory, a *api.NATMapping, p
 		return nil
 	}
 	if x == nil {
-		if v.Creating || v.ReservationUID != "" || !current() {
+		if v.Creating || v.ReservationUID != "" || v.RetryAfter.After(time.Now()) || !current() {
 			return nil
 		}
 		v.Creating = true
@@ -117,7 +118,13 @@ func (e *Engine) prepare(ctx context.Context, db inventory, a *api.NATMapping, p
 			return e.persist(ctx, r)
 		}
 		obj := &api.VIPReservation{ObjectMeta: meta.ObjectMeta{Name: endpointName(p.Candidate), Finalizers: []string{finalizer}, Annotations: map[string]string{termKey: e.writer.term, purpose: r.Gateway}}, Spec: v.spec()}
-		_ = e.Writer.Create(ctx, obj)
+		createErr := e.Writer.Create(ctx, obj)
+		if errors.IsForbidden(createErr) || errors.IsInvalid(createErr) {
+			// A definitive admission rejection rules out a delayed create.
+			v.Creating = false
+			v.RetryAfter = time.Now().UTC().Add(30 * time.Second)
+			return e.persist(ctx, r)
+		}
 		x, err = e.reservation(ctx, p.Candidate)
 		if err != nil || x == nil {
 			return errSync
@@ -125,8 +132,15 @@ func (e *Engine) prepare(ctx context.Context, db inventory, a *api.NATMapping, p
 	}
 	return e.bind(ctx, r, v, x)
 }
+
+// Only for correlating our exact spec update. A concurrent deletion can
+// advance generation once more. LB status still requires the exact generation.
+func (v *responsibility) nextGeneration(x *api.VIPReservation) bool {
+	return x.Generation == v.ReservationGeneration+1 ||
+		x.DeletionTimestamp != nil && x.Generation == v.ReservationGeneration+2
+}
 func (e *Engine) bind(ctx context.Context, r *record, v *responsibility, x *api.VIPReservation) error {
-	if v.RenewID != "" && v.Withdrawn && v.Invalidated && protectedObject(x) && string(x.UID) == v.ReservationUID && x.Generation == v.ReservationGeneration+1 {
+	if v.RenewID != "" && v.Withdrawn && v.Invalidated && protectedObject(x) && string(x.UID) == v.ReservationUID && v.nextGeneration(x) {
 		spec := v.spec()
 		spec.RequestID = api.Name(v.RenewID)
 		if x.Spec == spec {
@@ -239,7 +253,7 @@ func (e *Engine) renew(ctx context.Context, r *record, v *responsibility, curren
 	}
 	spec := v.spec()
 	spec.RequestID = api.Name(v.RenewID)
-	if err != nil || x == nil || v.RenewID == "" || x.Spec != spec || string(x.UID) != v.ReservationUID || x.Generation != v.ReservationGeneration+1 {
+	if err != nil || x == nil || v.RenewID == "" || x.Spec != spec || string(x.UID) != v.ReservationUID || !protectedObject(x) || !v.nextGeneration(x) {
 		return errSync
 	}
 	v.renewed(x)

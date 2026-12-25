@@ -25,6 +25,9 @@ func localAPI(t *testing.T) (*rest.Config, client.Client) {
 	local := false
 	env := &envtest.Environment{UseExistingCluster: &local, CRDDirectoryPaths: []string{"../../charts/external-nat-controller/crds"}, ErrorIfCRDPathMissing: true}
 	cfg, e := env.Start()
+	if e != nil && env.Config != nil {
+		_ = env.Stop()
+	}
 	must(t, e)
 	t.Cleanup(func() { must(t, env.Stop()) })
 	m, e := NewManager(cfg, "default", "0", nil)

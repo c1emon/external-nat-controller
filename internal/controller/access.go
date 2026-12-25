@@ -37,16 +37,20 @@ func connection(s api.NATGatewaySpec) string {
 	return string(data)
 }
 func unique(ctx context.Context, r client.Reader, g *api.NATGateway) bool {
+	ok, err := endpointAvailable(ctx, r, g)
+	return err == nil && ok
+}
+func endpointAvailable(ctx context.Context, r client.Reader, g *api.NATGateway) (bool, error) {
 	var list api.NATGatewayList
-	if r.List(ctx, &list) != nil {
-		return false
+	if err := r.List(ctx, &list); err != nil {
+		return false, err
 	}
 	for _, other := range list.Items {
 		if other.Name != g.Name && Endpoint(g.Spec) == Endpoint(other.Spec) {
-			return false
+			return false, nil
 		}
 	}
-	return true
+	return true, nil
 }
 func locked(s api.NATGatewayStatus) bool {
 	now := time.Now()
@@ -340,11 +344,12 @@ func (e *Engine) actions(ctx context.Context, g *api.NATGateway, actions []api.N
 	}
 	return nil
 }
-func (e *Engine) connect(ctx context.Context, s api.NATGatewaySpec) (*gateway.Client, error) {
+func (e *Engine) connect(ctx context.Context, s api.NATGatewaySpec, refs *authVersions) (*gateway.Client, error) {
 	var sec core.Secret
 	if err := e.Reader.Get(ctx, client.ObjectKey{Namespace: e.Namespace, Name: string(s.CredentialsRef)}, &sec); err != nil {
 		return nil, gateway.ErrConfig
 	}
+	refs.secret = string(sec.UID) + "/" + sec.ResourceVersion
 	annotation := func(n string) string { return sec.Annotations[api.GroupVersion.Group+"/"+n] }
 	port, err := strconv.ParseUint(annotation("port"), 10, 16)
 	if err != nil || port == 0 {
@@ -367,7 +372,22 @@ func (e *Engine) connect(ctx context.Context, s api.NATGatewaySpec) (*gateway.Cl
 		if e.Reader.Get(ctx, client.ObjectKey{Namespace: e.Namespace, Name: string(s.CARef)}, &ca) != nil || ca.DeletionTimestamp != nil {
 			return nil, gateway.ErrConfig
 		}
+		refs.ca = string(ca.UID) + "/" + ca.ResourceVersion
 		cfg.CAPEM = []byte(ca.Data["ca.crt"])
 	}
 	return gateway.New(cfg, auth)
+}
+
+type authVersions struct{ secret, ca string }
+
+func (v authVersions) current(ctx context.Context, e *Engine, g *api.NATGateway) bool {
+	if v.secret == "" {
+		return true
+	}
+	check := func(kind string, name api.Name, version string) bool {
+		obj := new(meta.PartialObjectMetadata)
+		obj.SetGroupVersionKind(core.SchemeGroupVersion.WithKind(kind))
+		return e.Reader.Get(ctx, client.ObjectKey{Namespace: e.Namespace, Name: string(name)}, obj) == nil && obj.DeletionTimestamp == nil && version == string(obj.UID)+"/"+obj.ResourceVersion
+	}
+	return check("Secret", g.Spec.CredentialsRef, v.secret) && (v.ca == "" || check("ConfigMap", g.Spec.CARef, v.ca))
 }

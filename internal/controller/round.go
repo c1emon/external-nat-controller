@@ -86,6 +86,9 @@ func (e *Engine) finish(ctx context.Context, g *api.NATGateway, c closure) error
 	return errSync
 }
 func (e *Engine) poll(ctx context.Context, g *api.NATGateway, requests []mapping.Request) (mapping.Facts, error) {
+	return e.readRound(ctx, g, requests, &authVersions{})
+}
+func (e *Engine) readRound(ctx context.Context, g *api.NATGateway, requests []mapping.Request, refs *authVersions) (mapping.Facts, error) {
 	s := g.Status
 	if s.PendingRound != "" {
 		if v, ok := e.closing.Load(s.PendingRound); ok {
@@ -100,7 +103,7 @@ func (e *Engine) poll(ctx context.Context, g *api.NATGateway, requests []mapping
 	if until(s.AllUntil).After(time.Now()) {
 		return mapping.Facts{Reason: "Backoff"}, nil
 	}
-	cl, err := e.connect(ctx, g.Spec)
+	cl, err := e.connect(ctx, g.Spec, refs)
 	if err != nil {
 		return mapping.Facts{Reason: "ConnectionInvalid"}, nil
 	}

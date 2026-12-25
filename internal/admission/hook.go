@@ -87,7 +87,19 @@ func (h Hook) allow(ctx context.Context, r a.Request) bool {
 			return false
 		}
 		var g api.NATGateway
-		if e := h.Reader.Get(ctx, client.ObjectKey{Name: string(n.Spec.Gateway)}, &g); client.IgnoreNotFound(e) != nil || r.Operation == v1.Create && (g.DeletionTimestamp != nil || g.Status.Retiring || g.Status.Retired) {
+		var live unstructured.Unstructured
+		live.SetGroupVersionKind(api.GroupVersion.WithKind("NATGateway"))
+		valid := false
+		if e := h.Reader.Get(ctx, client.ObjectKey{Name: string(n.Spec.Gateway)}, &live); e == nil {
+			raw, err := live.MarshalJSON()
+			if err != nil || json.Unmarshal(raw, &g) != nil {
+				return false
+			}
+			valid = Valid(raw, "NATGateway")
+		} else if client.IgnoreNotFound(e) != nil {
+			return false
+		}
+		if r.Operation == v1.Create && (g.DeletionTimestamp != nil || g.Status.Retiring || g.Status.Retired) {
 			return false
 		}
 		p := h.Policy(ctx)
@@ -102,10 +114,6 @@ func (h Hook) allow(ctx context.Context, r a.Request) bool {
 			ns = n.Namespace
 		}
 		if g.UID != "" && p.Reference(n.Namespace, ns) {
-			valid, err := Historical(ctx, h.Reader, &g, "NATGateway")
-			if err != nil {
-				return false
-			}
 			if valid && count <= m.MaxChoices {
 				var svc core.Service
 				if err := h.Reader.Get(ctx, client.ObjectKey{Namespace: ns, Name: string(n.Spec.ServiceRef.Name)}, &svc); err == nil {

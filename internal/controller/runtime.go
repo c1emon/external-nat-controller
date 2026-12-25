@@ -172,6 +172,7 @@ func Setup(m ctrl.Manager, ns string, ready healthz.Checker, run Process) error 
 			if o.GetObjectKind().GroupVersionKind().Kind == "Secret" {
 				gateways(client.MatchingFields{bySecret: o.GetName()})
 			} else if o.GetName() == PolicyName || o.GetName() == SnapshotName {
+				out = append(out, reconcile.Request{NamespacedName: client.ObjectKey{Namespace: ns, Name: PolicyName}})
 				gateways()
 				mappings()
 			} else {
@@ -198,6 +199,10 @@ func Setup(m ctrl.Manager, ns string, ready healthz.Checker, run Process) error 
 		Complete(reconcile.Func(func(ctx context.Context, r ctrl.Request) (ctrl.Result, error) {
 			if check(nil) != nil {
 				return ctrl.Result{RequeueAfter: time.Second}, nil
+			}
+			if r.Namespace != "" {
+				after, err := run(ctx, Batch{})
+				return ctrl.Result{RequeueAfter: after}, err
 			}
 			b := Batch{Name: r.Name}
 			g := new(api.NATGateway)

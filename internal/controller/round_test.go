@@ -7,9 +7,11 @@ import (
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/gateway/gatewaytest"
+	"external-nat.clemon.icu/controller/internal/mapping"
 	"fmt"
 	"net/http"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -43,7 +45,7 @@ func (w faultWriter) Update(ctx context.Context, o client.Object, opts ...client
 	return nil
 }
 func TestRound(t *testing.T) {
-	_, c := localAPI(t)
+	restCfg, c := localAPI(t)
 	ctx := t.Context()
 	d := gatewaytest.New()
 	var calls, mode atomic.Int32
@@ -101,6 +103,35 @@ func TestRound(t *testing.T) {
 	if facts.Reason != "UnverifiedRound" || calls.Load() != n || !locked(g.Status) {
 		t.Fatal("restart")
 	}
+	other := gatewaytest.New()
+	cfg2, auth2 := gatewaytest.TLS(t, other)
+	cfg2.CARef = "second-ca"
+	auth2.CARef = cfg2.CARef
+	must(t, c.Create(ctx, namedDevice(t, c, cfg2, auth2, "other", "api-other")))
+	var opts envtest.WebhookInstallOptions
+	w := install(t, &opts)
+	manager, err := NewManager(restCfg, "default", "0", w)
+	must(t, err)
+	history := new(history)
+	old := candidates()[0].Choices[0].Options[0]
+	old.Owner.GatewayUID = string(g.UID)
+	history.old = []mapping.Prior{{Candidate: old, Intent: mapping.Intent{Mapping: old.Mapping}}}
+	must(t, Wire(manager, Options{Namespace: "default", History: history, OnPlans: history.record}))
+	run, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- manager.Start(run) }()
+	defer cancel()
+	must(t, opts.Install(restCfg))
+	eventually(t, "local cleanup and independent gateway", func() bool { _, ok := history.find(mapping.Cleanup); return ok && len(other.Calls()) > 0 })
+	must(t, c.Get(ctx, key, g))
+	back := g.DeepCopy()
+	back.Spec.Host = "other.invalid"
+	if c.Update(ctx, back) == nil || c.Delete(ctx, g) == nil || calls.Load() != n || g.Status.Reason != "UnverifiedRound" {
+		t.Fatal("lost round protection")
+	}
+	cancel()
+	must(t, <-done)
+	must(t, c.Get(ctx, key, g))
 	verified := closure{string(g.UID), g.Status.Connection, g.Status.PendingRound, gateway.Backoff{All: time.Now().Add(500 * time.Millisecond)}}
 	stale := verified
 	stale.id = fresh()

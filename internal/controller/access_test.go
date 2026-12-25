@@ -20,14 +20,17 @@ import (
 )
 
 func setupDevice(t *testing.T, c client.Client, cfg gateway.Config, cred gateway.Credentials) *api.NATGateway {
+	return namedDevice(t, c, cfg, cred, "edge", "api")
+}
+func namedDevice(t *testing.T, c client.Client, cfg gateway.Config, cred gateway.Credentials, name, secret string) *api.NATGateway {
 	ctx := t.Context()
 	p := api.GroupVersion.Group + "/"
-	sec := &core.Secret{ObjectMeta: meta.ObjectMeta{Name: "api", Namespace: "default", Annotations: map[string]string{p + "provider": cred.Provider, p + "host": cred.Host, p + "port": strconv.Itoa(int(cred.Port)), p + "ca-ref": cred.CARef}}, Type: core.SecretTypeBasicAuth, StringData: map[string]string{"username": cred.Username, "password": cred.Password}}
+	sec := &core.Secret{ObjectMeta: meta.ObjectMeta{Name: secret, Namespace: "default", Annotations: map[string]string{p + "provider": cred.Provider, p + "host": cred.Host, p + "port": strconv.Itoa(int(cred.Port)), p + "ca-ref": cred.CARef}}, Type: core.SecretTypeBasicAuth, StringData: map[string]string{"username": cred.Username, "password": cred.Password}}
 	must(t, c.Create(ctx, sec))
 	must(t, c.Create(ctx, &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: cfg.CARef, Namespace: "default"}, Data: map[string]string{"ca.crt": string(cfg.CAPEM)}}))
 	port := int32(cfg.Port)
 	all := []intstr.IntOrString{intstr.FromString("*")}
-	return &api.NATGateway{ObjectMeta: meta.ObjectMeta{Name: "edge"}, Spec: api.NATGatewaySpec{Provider: cfg.Provider, Host: api.Name(cfg.Host), Port: &port, CARef: api.Name(cfg.CARef), Interface: "wan", CredentialsRef: "api", ExternalIPGroups: []api.ExternalIPGroup{{Name: "public", Family: "IPv4", Addresses: []api.Name{"203.0.113.10"}}}, Policies: []api.Policy{{AllowedNamespaces: []api.Name{"*"}, AllowedVIPCIDRs: []api.Name{"*"}, AllowedExternalIPGroups: []string{"public"}, AllowedProtocols: []string{"TCP"}, AllowedModes: []string{"DNAT"}, AllowedExternalPorts: all, AllowedServicePorts: all}}}}
+	return &api.NATGateway{ObjectMeta: meta.ObjectMeta{Name: name}, Spec: api.NATGatewaySpec{Provider: cfg.Provider, Host: api.Name(cfg.Host), Port: &port, CARef: api.Name(cfg.CARef), Interface: "wan", CredentialsRef: api.Name(secret), ExternalIPGroups: []api.ExternalIPGroup{{Name: "public", Family: "IPv4", Addresses: []api.Name{"203.0.113.10"}}}, Policies: []api.Policy{{AllowedNamespaces: []api.Name{"*"}, AllowedVIPCIDRs: []api.Name{"*"}, AllowedExternalIPGroups: []string{"public"}, AllowedProtocols: []string{"TCP"}, AllowedModes: []string{"DNAT"}, AllowedExternalPorts: all, AllowedServicePorts: all}}}}
 }
 func TestAccess(t *testing.T) {
 	cfg, c := localAPI(t)
@@ -54,12 +57,23 @@ func TestAccess(t *testing.T) {
 	}
 	bad := g.Spec
 	bad.Host = "other.invalid"
-	if _, err := e.connect(ctx, bad); err == nil || len(d.Calls()) > 0 {
+	if _, err := e.connect(ctx, bad, &authVersions{}); err == nil || len(d.Calls()) > 0 {
 		t.Fatal("binding")
 	}
-	cl, err := e.connect(ctx, g.Spec)
+	var refs authVersions
+	cl, err := e.connect(ctx, g.Spec, &refs)
 	must(t, err)
 	cl.Close()
+	if !refs.current(ctx, e, g) {
+		t.Fatal("initial auth versions")
+	}
+	var trust core.ConfigMap
+	must(t, c.Get(ctx, client.ObjectKey{Name: string(g.Spec.CARef), Namespace: "default"}, &trust))
+	trust.Labels = map[string]string{"rotation": "test"}
+	must(t, c.Update(ctx, &trust))
+	if refs.current(ctx, e, g) {
+		t.Fatal("stale trust")
+	}
 	id := g.Status.ConfirmationID
 	act := func(action string) *api.NATGatewayAction {
 		x := &api.NATGatewayAction{ObjectMeta: meta.ObjectMeta{GenerateName: "action-"}, Spec: api.NATGatewayActionSpec{Gateway: "edge", Action: action, ConfirmationID: api.ActionID(id)}}

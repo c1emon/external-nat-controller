@@ -17,10 +17,12 @@ import (
 	a "sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 type Engine struct {
+	closing sync.Map
 	*Store
 	Client client.Client
 	Risk   func(string) bool

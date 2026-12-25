@@ -99,7 +99,7 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	method := "GET"
-	if path == "apply" || path == "check" {
+	if path == "apply" || path == "check" || path == "interfaces" {
 		method = "POST"
 	}
 	if r.Method != method {
@@ -122,6 +122,19 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		send(200, g.Capabilities{Header: d.header(), PluginVersion: "test", PlatformVersion: "test", Compatibility: "Full", Permissions: []string{"Read", "Write"},
 			Profiles: []g.Profile{{Family: "IPv4", Mode: "DNAT", Protocol: "TCP", AddressType: "Static"}},
 			Limits:   g.Limits{MaxMappings: maxMappings, MaxEndpoints: maxMappings, MaxBatch: 64, MaxRequestBytes: maxBytes}})
+	case "status":
+		send(200, g.Status{Header: d.header(), ChangeToken: ptr("s" + rev), Health: "Ready", Limits: g.Limits{MaxMappings: maxMappings, MaxEndpoints: maxMappings, MaxBatch: 64, MaxRequestBytes: maxBytes}, Protection: g.Protection{Complete: true, EmergencyDisabled: ptr(false), Retiring: ptr(false)}})
+	case "interfaces":
+		var in g.InterfaceRequest
+		if g.Decode(body, &in, true) != nil {
+			fail(400, "InvalidRequest")
+			return
+		}
+		out := g.Interfaces{Header: d.header()}
+		for _, q := range in.Queries {
+			out.Interfaces = append(out.Interfaces, g.Snapshot{Query: q, State: "Ready", Addresses: []g.Address{{Address: "203.0.113.10", State: "Available", Category: "GlobalUnicast"}}, ObservedAt: ptr(time.Now().UTC())})
+		}
+		send(200, out)
 	case "check":
 		var in g.CheckRequest
 		if g.Decode(body, &in, true) != nil || !in.Valid() {

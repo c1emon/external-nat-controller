@@ -46,21 +46,24 @@ type NATGateway struct {
 }
 
 type NATGatewayStatus struct {
-	GatewayUID         string            `json:"gatewayUID,omitempty"`
-	Connection         string            `json:"connection,omitempty"`
-	ExternalIPGroups   []GroupIdentity   `json:"externalIPGroups,omitempty"`
-	ConfirmationID     string            `json:"confirmationID,omitempty"`
-	ConfirmedBy        string            `json:"confirmedBy,omitempty"`
-	PendingAction      string            `json:"pendingAction,omitempty"`
-	Paused             bool              `json:"paused,omitempty"`
-	Retiring           bool              `json:"retiring,omitempty"`
-	Retired            bool              `json:"retired,omitempty"`
-	Frozen             []string          `json:"frozen,omitempty"`
-	PendingRound       string            `json:"pendingRound,omitempty"`
-	AllUntil           *metav1.MicroTime `json:"allUntil,omitempty"`
-	WriteUntil         *metav1.MicroTime `json:"writeUntil,omitempty"`
-	Reason             string            `json:"reason,omitempty"`
-	ObservedGeneration int64             `json:"observedGeneration,omitempty"`
+	Conditions         []metav1.Condition `json:"conditions,omitempty"`
+	Compatibility      string             `json:"compatibility,omitempty"`
+	Revision           string             `json:"revision,omitempty"`
+	GatewayUID         string             `json:"gatewayUID,omitempty"`
+	Connection         string             `json:"connection,omitempty"`
+	ExternalIPGroups   []GroupIdentity    `json:"externalIPGroups,omitempty"`
+	ConfirmationID     string             `json:"confirmationID,omitempty"`
+	ConfirmedBy        string             `json:"confirmedBy,omitempty"`
+	PendingAction      string             `json:"pendingAction,omitempty"`
+	Paused             bool               `json:"paused,omitempty"`
+	Retiring           bool               `json:"retiring,omitempty"`
+	Retired            bool               `json:"retired,omitempty"`
+	Frozen             []string           `json:"frozen,omitempty"`
+	PendingRound       string             `json:"pendingRound,omitempty"`
+	AllUntil           *metav1.MicroTime  `json:"allUntil,omitempty"`
+	WriteUntil         *metav1.MicroTime  `json:"writeUntil,omitempty"`
+	Reason             string             `json:"reason,omitempty"`
+	ObservedGeneration int64              `json:"observedGeneration,omitempty"`
 }
 
 // +kubebuilder:object:root=true

@@ -185,3 +185,28 @@ func Withdrawn(original gateway.Mapping, lastWriteBase string, o gateway.Observa
 	}
 	return true
 }
+
+// History is persisted separately from transient observation coverage.
+type History struct {
+	EndpointKey
+	Entry
+}
+
+func (e Evidence) History() []History {
+	var h []History
+	for k, v := range e.history {
+		h = append(h, History{k, v})
+	}
+	slices.SortFunc(h, func(a, b History) int { return a.Address.Compare(b.Address) })
+	return h
+}
+func RestoreHistory(in Intent, h []History) (Evidence, bool) {
+	e := Evidence{Uncertain: true, history: map[EndpointKey]Entry{}}
+	for _, v := range h {
+		if v.MappingID != in.Mapping.MappingID || v.MappingVersion != in.MappingVersion || !gateway.ValidVersion(v.EndpointVersion) || v.Address.String() != in.Mapping.ExternalAddress || v.Commit > No || v.Runtime > No {
+			return Evidence{}, false
+		}
+		e.history[v.EndpointKey] = v.Entry
+	}
+	return e, len(e.history) == len(h)
+}

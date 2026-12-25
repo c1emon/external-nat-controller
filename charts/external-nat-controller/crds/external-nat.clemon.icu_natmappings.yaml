@@ -129,6 +129,8 @@ spec:
               rule: self.serviceRef == oldSelf.serviceRef && self.gateway == oldSelf.gateway
           status:
             properties:
+              completedUID:
+                type: string
               decisions:
                 items:
                   properties:
@@ -146,6 +148,10 @@ spec:
                 format: int64
                 type: integer
               reason:
+                type: string
+              recordUID:
+                type: string
+              startedUID:
                 type: string
             type: object
         required:

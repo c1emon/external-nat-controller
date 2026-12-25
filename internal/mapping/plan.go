@@ -9,6 +9,7 @@ import (
 )
 
 type Prior struct {
+	Pending bool
 	Candidate
 	Intent   Intent
 	Evidence Evidence
@@ -210,6 +211,12 @@ func (in Input) Plans() []Plan {
 			p.Reason = reason
 			cleaning[id] = true
 		} else {
+			if v.Pending {
+				p.Action = Wait
+				p.Reason = "OperationUnknown"
+				out = append(out, p)
+				continue
+			}
 			p.Action = Keep
 			p.Reason = "Verify"
 			if in.Facts.Revision != "" && in.Facts.Observation.Coverage.Declarations {

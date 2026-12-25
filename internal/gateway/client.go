@@ -107,6 +107,7 @@ func roots(ref string, data []byte) (*x509.CertPool, error) {
 
 type Backoff struct{ All, Write time.Time }
 type Client struct {
+	BeforeSend               func(context.Context) bool
 	mu                       sync.Mutex
 	http                     *http.Client
 	base, username, password string
@@ -263,6 +264,9 @@ func (c *Client) call(ctx context.Context, path string, in any, count int, pureD
 		req.Header.Set("Content-Type", "application/json")
 	}
 	c.versionKnown = false
+	if c.BeforeSend != nil && !c.BeforeSend(ctx) {
+		return ErrBlocked
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return errors.Join(ErrTransport, ctx.Err())

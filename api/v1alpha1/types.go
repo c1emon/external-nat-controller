@@ -25,6 +25,9 @@ type NATMapping struct {
 }
 
 type NATMappingStatus struct {
+	StartedUID         string     `json:"startedUID,omitempty"`
+	RecordUID          string     `json:"recordUID,omitempty"`
+	CompletedUID       string     `json:"completedUID,omitempty"`
 	Reason             string     `json:"reason,omitempty"`
 	Decisions          []Decision `json:"decisions,omitempty"`
 	ObservedGeneration int64      `json:"observedGeneration,omitempty"`

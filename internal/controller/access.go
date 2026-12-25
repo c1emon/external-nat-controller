@@ -23,6 +23,8 @@ import (
 )
 
 type Engine struct {
+	writer  *writer
+	serial  sync.Mutex
 	closing sync.Map
 	*Store
 	Client client.Client
@@ -112,6 +114,17 @@ func (e *Engine) protect(ctx context.Context, r a.Request) bool {
 	}
 	if !move && len(changed) == 0 {
 		return true
+	}
+	if e.writer != nil {
+		db, err := e.recover(ctx)
+		if err != nil {
+			return false
+		}
+		for _, r := range db {
+			if r.Gateway == old.Name && len(r.Entries) > 0 {
+				return false
+			}
+		}
 	}
 	if e.Risk != nil && e.Risk(old.Name) {
 		return false

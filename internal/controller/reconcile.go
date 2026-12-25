@@ -35,6 +35,12 @@ func Wire(m ctrl.Manager, o Options) error {
 	if o.History != nil {
 		e.Risk = func(n string) bool { return len(o.History.Prior(n)) > 0 }
 	}
+	if o.History == nil {
+		e.writer = &writer{Store: e.Store}
+		if err := m.Add(e.writer); err != nil {
+			return err
+		}
+	}
 	w := m.GetWebhookServer()
 	w.Register("/validate", &admission.Webhook{Handler: check.Hook{Reader: e.Reader, Controller: o.Controller, Protect: e.protect, Policy: func(ctx context.Context) *mapping.Policy { return e.Read(ctx).Policy }}})
 	started := w.StartedChecker()
@@ -62,7 +68,38 @@ func Wire(m ctrl.Manager, o Options) error {
 	})
 }
 func (e *Engine) process(ctx context.Context, b Batch, o Options) (time.Duration, error) {
-	snap := e.sync(ctx, func(s Snapshot) bool { return o.History == nil || o.History.CanReplace(s) })
+	var db inventory
+	if e.writer != nil {
+		c, done, err := e.writer.enter(ctx)
+		if err != nil {
+			return 0, err
+		}
+		defer done()
+		ctx = c
+		e.serial.Lock()
+		defer e.serial.Unlock()
+		if !e.writer.check(ctx) {
+			return 0, errSync
+		}
+		db, err = e.recover(ctx)
+		if err != nil {
+			return 0, err
+		}
+	}
+	snap := e.sync(ctx, func(s Snapshot) bool {
+		if o.History != nil {
+			return o.History.CanReplace(s)
+		}
+		return e.revoke(ctx, db, s)
+	})
+	if !e.revoke(ctx, db, snap) {
+		return 0, errSync
+	}
+	for _, r := range db {
+		if r.Gateway == b.Name && len(r.Entries) > 0 && (b.Gateway == nil || r.GatewayUID != string(b.Gateway.UID) || r.Connection != connection(b.Gateway.Spec)) {
+			return 0, errSync
+		}
+	}
 	if b.Name == "" {
 		if !snap.Current && snap.Source != "" {
 			return 30 * time.Second, nil
@@ -70,6 +107,7 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (time.Duration
 		return 0, nil
 	}
 	in := mapping.Input{Gateway: b.Gateway, Current: snap.Current, PolicyVersion: snap.Version}
+	in.Old = db.Prior(b.Name)
 	if o.History != nil {
 		in.Old = o.History.Prior(b.Name)
 	}
@@ -160,6 +198,9 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (time.Duration
 	}
 	for _, r := range in.Requests {
 		status := mapping.Public(r, plans)
+		status.StartedUID = r.App.Status.StartedUID
+		status.RecordUID = r.App.Status.RecordUID
+		status.CompletedUID = r.App.Status.CompletedUID
 		if !reflect.DeepEqual(status, r.App.Status) {
 			r.App.Status = status
 			if err := e.Client.Status().Update(ctx, r.App); err != nil {

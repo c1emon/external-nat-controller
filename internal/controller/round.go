@@ -108,6 +108,9 @@ func (e *Engine) readRound(ctx context.Context, g *api.NATGateway, requests []ma
 		return mapping.Facts{Reason: "ConnectionInvalid"}, nil
 	}
 	defer cl.Close()
+	if e.writer != nil {
+		cl.BeforeSend = e.writer.check
+	}
 	c, err := e.begin(ctx, g)
 	if err != nil {
 		if c.id != "" && g.Status.PendingRound == "" {

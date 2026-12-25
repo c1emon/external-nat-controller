@@ -13,6 +13,7 @@ import (
 	"time"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	coord "k8s.io/api/coordination/v1"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -58,6 +59,9 @@ func Endpoint(s api.NATGatewaySpec) string {
 func NewManager(cfg *rest.Config, ns, probe string, w webhook.Server) (ctrl.Manager, error) {
 	s := runtime.NewScheme()
 	if err := api.AddToScheme(s); err != nil {
+		return nil, err
+	}
+	if err := coord.AddToScheme(s); err != nil {
 		return nil, err
 	}
 	if err := core.AddToScheme(s); err != nil {
@@ -170,6 +174,7 @@ func Setup(m ctrl.Manager, ns string, ready healthz.Checker, run Process) error 
 				return nil
 			}
 			if o.GetObjectKind().GroupVersionKind().Kind == "Secret" {
+				add(o.GetAnnotations()[purpose])
 				gateways(client.MatchingFields{bySecret: o.GetName()})
 			} else if o.GetName() == PolicyName || o.GetName() == SnapshotName {
 				out = append(out, reconcile.Request{NamespacedName: client.ObjectKey{Namespace: ns, Name: PolicyName}})

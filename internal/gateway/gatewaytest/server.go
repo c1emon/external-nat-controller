@@ -1,0 +1,278 @@
+// Package gatewaytest models the observable static IPv4 TCP subset of v1.
+package gatewaytest
+
+import (
+	"encoding/json/v2"
+	"encoding/pem"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	g "external-nat.clemon.icu/controller/internal/gateway"
+)
+
+type Device struct {
+	mu                      sync.Mutex
+	revision                int
+	declarations            map[string]g.Declaration
+	calls                   []string
+	denied                  map[uint16]bool
+	drop, partial, failRead bool
+}
+
+func New() *Device {
+	return &Device{revision: 10, declarations: map[string]g.Declaration{}, denied: map[uint16]bool{}}
+}
+func (d *Device) Calls() []string { d.mu.Lock(); defer d.mu.Unlock(); return slices.Clone(d.calls) }
+func (d *Device) Deny(port uint16) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.denied[port] = true
+	d.revision++
+}
+func (d *Device) DropNextApply()   { d.mu.Lock(); defer d.mu.Unlock(); d.drop = true }
+func (d *Device) Partial(v bool)   { d.mu.Lock(); defer d.mu.Unlock(); d.partial = v }
+func (d *Device) FailNextObserve() { d.mu.Lock(); defer d.mu.Unlock(); d.failRead = true }
+func (d *Device) Stop(id string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	m, ok := d.declarations[id]
+	if !ok {
+		return false
+	}
+	m.Phase = "Stopped"
+	m.Endpoints = nil
+	m.Reasons = []string{"RecoveryBlocked"}
+	d.declarations[id] = m
+	d.revision++
+	return true
+}
+
+// TLS starts a loopback server with synthetic credentials.
+func TLS(t testing.TB, h http.Handler) (g.Config, g.Credentials) {
+	t.Helper()
+	s := httptest.NewTLSServer(h)
+	t.Cleanup(s.Close)
+	addr := netip.MustParseAddrPort(s.Listener.Addr().String())
+	b := g.Binding{Provider: "OPNsense", Host: addr.Addr().String(), Port: addr.Port(), CARef: "test-ca"}
+	return g.Config{Binding: b, CAPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw})}, g.Credentials{Binding: b, Type: "kubernetes.io/basic-auth", Username: "test", Password: "test"}
+}
+
+func ptr[T any](v T) *T { return &v }
+func (d *Device) header() g.Header {
+	return g.Header{APIVersion: "v1", Revision: ptr(strconv.Itoa(d.revision))}
+}
+func (d *Device) next() string { d.revision++; return strconv.Itoa(d.revision) }
+func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	path, ok := strings.CutPrefix(r.URL.Path, g.Root)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	d.calls = append(d.calls, path)
+	send := func(status int, v any) {
+		data, err := json.Marshal(v)
+		if err != nil {
+			panic(err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = w.Write(data)
+	}
+	fail := func(status int, code string) {
+		send(status, g.Failure{Header: d.header(), Error: g.FailureDetail{Code: code}})
+	}
+	u, p, auth := r.BasicAuth()
+	if !auth || u != "test" || p != "test" {
+		fail(401, "Unauthorized")
+		return
+	}
+	method := "GET"
+	if path == "apply" || path == "check" {
+		method = "POST"
+	}
+	if r.Method != method {
+		fail(405, "InvalidRequest")
+		return
+	}
+	const maxBytes = 65536
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBytes+1))
+	if err != nil || method == "GET" && len(body) > 0 {
+		fail(400, "InvalidRequest")
+		return
+	}
+	if len(body) > maxBytes {
+		fail(413, "TooLarge")
+		return
+	}
+	rev := strconv.Itoa(d.revision)
+	switch path {
+	case "capabilities":
+		send(200, g.Capabilities{Header: d.header(), PluginVersion: "test", PlatformVersion: "test", Compatibility: "Full", Permissions: []string{"Read", "Write"},
+			Profiles: []g.Profile{{Family: "IPv4", Mode: "DNAT", Protocol: "TCP", AddressType: "Static"}},
+			Limits:   g.Limits{MaxMappings: 64, MaxEndpoints: 64, MaxBatch: 64, MaxRequestBytes: maxBytes}})
+	case "check":
+		var in g.CheckRequest
+		if g.Decode(body, &in, true) != nil || !in.Valid() {
+			fail(400, "InvalidRequest")
+			return
+		}
+		if len(in.Candidates) > 64 {
+			fail(413, "TooLarge")
+			return
+		}
+		if rev != in.ExpectedRevision {
+			fail(409, "RevisionConflict")
+			return
+		}
+		out := g.Checks{Header: d.header()}
+		for _, m := range in.Candidates {
+			result := g.Decision{MappingID: m.MappingID, Decision: "Allow"}
+			if reason := d.denial(m); reason != "" {
+				result.Decision = "Deny"
+				result.Reason = &reason
+			}
+			out.Results = append(out.Results, result)
+		}
+		send(200, out)
+	case "apply":
+		var in g.ApplyRequest
+		if g.Decode(body, &in, true) != nil || !in.Valid() {
+			fail(400, "InvalidRequest")
+			return
+		}
+		if len(in.Upsert)+len(in.Delete) > 64 {
+			fail(413, "TooLarge")
+			return
+		}
+		if rev != in.ExpectedRevision {
+			fail(409, "RevisionConflict")
+			return
+		}
+		out := d.apply(in)
+		if d.drop {
+			d.drop = false
+			panic(http.ErrAbortHandler)
+		}
+		send(200, out)
+	case "observe":
+		if d.failRead {
+			d.failRead = false
+			fail(503, "Unavailable")
+			return
+		}
+		out := g.Observation{Header: d.header(), ChangeToken: ptr("s" + rev),
+			Coverage:   g.Coverage{Declarations: true, Runtime: true, Risks: true},
+			Protection: g.Protection{Complete: true, EmergencyDisabled: ptr(false), Retiring: ptr(false)}}
+		if d.partial {
+			out.ChangeToken = nil
+			out.Coverage.Declarations = false
+			out.Coverage.Runtime = false
+			out.Coverage.Reasons = []string{"EvidenceIncomplete"}
+		} else {
+			for _, m := range d.declarations {
+				out.Mappings = append(out.Mappings, m)
+			}
+			slices.SortFunc(out.Mappings, func(a, b g.Declaration) int { return strings.Compare(a.Mapping.MappingID, b.Mapping.MappingID) })
+		}
+		send(200, out)
+	default:
+		fail(404, "NotFound")
+	}
+}
+func (d *Device) denial(m g.Mapping) string {
+	if m.Family != "IPv4" || m.Protocol != "TCP" || m.AddressType != "Static" {
+		return "UnsupportedProfile"
+	}
+	if d.denied[m.TargetPort] {
+		return "LocalDenied"
+	}
+	return ""
+}
+func (d *Device) apply(in g.ApplyRequest) g.Receipt {
+	out := g.Receipt{}
+	for _, id := range in.Delete {
+		r := g.Result{MappingID: id, Operation: "Delete", Outcome: "Deleted", Effects: []string{"RevisionAdvanced", "WithdrawalVerified"}}
+		if old, ok := d.declarations[id]; ok {
+			r.MappingVersion = &old.MappingVersion
+			r.Effects = []string{"RecoveryBlocked", "WithdrawalVerified", "DeclarationRemoved", "RevisionAdvanced"}
+			delete(d.declarations, id)
+			d.next()
+		}
+		d.next()
+		out.Results = append(out.Results, r)
+	}
+	for _, u := range in.Upsert {
+		out.Results = append(out.Results, d.create(in.ExpectedRevision, u))
+	}
+	out.Header = d.header()
+	return out
+}
+
+func (d *Device) create(base string, u g.Upsert) g.Result {
+	m := u.Mapping
+	r := g.Result{MappingID: m.MappingID, Operation: u.Intent, Outcome: "Rejected"}
+	if u.Intent != "Create" {
+		r.Reason = ptr("UnsupportedProfile")
+		return r
+	}
+	if old, ok := d.declarations[m.MappingID]; ok {
+		a, b := old.Mapping, m
+		a.Metadata = nil
+		b.Metadata = nil
+		if a != b {
+			r.Reason = ptr("IdMismatch")
+			return r
+		}
+		if m.Metadata != nil && (old.Mapping.Metadata == nil || *m.Metadata != *old.Mapping.Metadata) {
+			r.Reason = ptr("InvalidEntry")
+			return r
+		}
+		r.Outcome = "Unchanged"
+		r.MappingVersion = &old.MappingVersion
+		return r
+	}
+	if reason := d.denial(m); reason != "" {
+		r.Reason = &reason
+		return r
+	}
+	if len(d.declarations) >= 64 {
+		r.Reason = ptr("CapacityExceeded")
+		return r
+	}
+	for _, other := range d.declarations {
+		if m.ExternalAddress == other.Mapping.ExternalAddress && m.ExternalPort == other.Mapping.ExternalPort {
+			r.Reason = ptr("EntryConflict")
+			return r
+		}
+		if m.TargetAddress == other.Mapping.TargetAddress && m.TargetPort == other.Mapping.TargetPort {
+			r.Reason = ptr("UnsupportedProfile")
+			return r
+		}
+	}
+	v := d.next()
+	now := time.Now().UTC()
+	category := "GlobalUnicast"
+	if addr := netip.MustParseAddr(m.ExternalAddress); netip.MustParsePrefix("100.64.0.0/10").Contains(addr) {
+		category = "Shared"
+	} else if addr.IsPrivate() {
+		category = "Private"
+	}
+	ep := g.Endpoint{Address: m.ExternalAddress, Category: category, EndpointVersion: d.next(),
+		Commit: g.Commit{Result: "Succeeded", AppliedAt: &now}, Runtime: g.Runtime{Result: "Match", CheckedAt: &now}}
+	d.declarations[m.MappingID] = g.Declaration{Mapping: m, MappingVersion: v, BaseRevision: base, Phase: "Active", Endpoints: []g.Endpoint{ep}}
+	d.next()
+	r.Outcome = "Accepted"
+	r.MappingVersion = &v
+	r.Effects = []string{"MappingSaved", "OpeningStarted", "CommitSaved", "RevisionAdvanced"}
+	return r
+}

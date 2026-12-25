@@ -111,6 +111,7 @@ func probe(ctx context.Context, r reads, requests []mapping.Request) mapping.Fac
 		candidates = slices.DeleteFunc(candidates, func(m g.Mapping) bool { return !f.Available[m.ExternalAddress] || m.Interface != q.Interface })
 	}
 	slices.SortFunc(candidates, func(a, b g.Mapping) int { return strings.Compare(a.MappingID, b.MappingID) })
+	partial := false
 	for len(candidates) > 0 {
 		in := g.CheckRequest{ExpectedRevision: rev}
 		base, _ := json.Marshal(in)
@@ -132,6 +133,7 @@ func probe(ctx context.Context, r reads, requests []mapping.Request) mapping.Fac
 			return f
 		}
 		out, err := r.Check(ctx, in)
+		partial = err == g.ErrProtocol
 		if err != g.ErrProtocol && failed(err) || !same(out.Header) {
 			f.Decisions = nil
 			f.Revision = ""
@@ -141,6 +143,14 @@ func probe(ctx context.Context, r reads, requests []mapping.Request) mapping.Fac
 			f.Decisions[v.MappingID] = v.Decision
 		}
 		candidates = candidates[len(in.Candidates):]
+	}
+	if partial {
+		o, err := r.Observe(ctx)
+		if failed(err) || !same(o.Header) || !mapping.CompleteCoverage(o.Coverage) || !protected(o.Protection) || len(o.Risks) != 0 {
+			f.Revision = ""
+			return f
+		}
+		f.Observation = o
 	}
 	f.Reason = ""
 	if cap.Compatibility != "Full" {

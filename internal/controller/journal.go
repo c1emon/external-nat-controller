@@ -24,6 +24,7 @@ type operation struct {
 	Risks                                              []gateway.Risk
 }
 type responsibility struct {
+	CreateOp              *operation
 	RenewID               string
 	Creating, Invalidated bool
 	mapping.Candidate

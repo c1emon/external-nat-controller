@@ -89,6 +89,12 @@ func (e *Engine) poll(ctx context.Context, g *api.NATGateway, requests []mapping
 	return e.readRound(ctx, g, requests, &authVersions{})
 }
 func (e *Engine) readRound(ctx context.Context, g *api.NATGateway, requests []mapping.Request, refs *authVersions) (mapping.Facts, error) {
+	return e.managed(ctx, g, requests, refs, nil)
+}
+
+type onRound func(*gateway.Client, mapping.Facts) error
+
+func (e *Engine) managed(ctx context.Context, g *api.NATGateway, requests []mapping.Request, refs *authVersions, run onRound) (mapping.Facts, error) {
 	s := g.Status
 	if s.PendingRound != "" {
 		if v, ok := e.closing.Load(s.PendingRound); ok {
@@ -122,6 +128,10 @@ func (e *Engine) readRound(ctx context.Context, g *api.NATGateway, requests []ma
 	cl.Restrict(bounds(g.Status))
 	gen := g.Generation
 	facts := probe(ctx, cl, requests)
+	var runErr error
+	if run != nil {
+		runErr = run(cl, facts)
+	}
 	c.limits = cl.Backoff()
 	if facts.Failed {
 		floor := time.Now().Add(time.Second)
@@ -140,5 +150,5 @@ func (e *Engine) readRound(ctx context.Context, g *api.NATGateway, requests []ma
 	if g.Generation != gen {
 		return mapping.Facts{}, errSync
 	}
-	return facts, nil
+	return facts, runErr
 }

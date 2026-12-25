@@ -9,6 +9,8 @@ import (
 	"external-nat.clemon.icu/controller/internal/gateway/gatewaytest"
 	"external-nat.clemon.icu/controller/internal/mapping"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"net/http"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"testing"
 )
 
@@ -30,11 +32,29 @@ func fixture(t *testing.T, mode string) (*Engine, *api.NATGateway, *api.NATMappi
 		return true
 	})
 	d := gatewaytest.New()
-	cfg, auth := gatewaytest.TLS(t, d)
+	cfg, auth := gatewaytest.TLS(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == gateway.Root+"apply" {
+			var live api.NATGateway
+			db, err := e.recover(req.Context())
+			found := false
+			for _, r := range db {
+				for _, v := range r.Entries {
+					if v.Op != nil && v.Op.Pending && c.Get(req.Context(), client.ObjectKey{Name: r.Gateway}, &live) == nil && live.Status.PendingRound == v.Op.Round && v.Op.Term == e.writer.term {
+						found = true
+					}
+				}
+			}
+			if err != nil || !found {
+				t.Error("missing write registration")
+			}
+		}
+		d.ServeHTTP(w, req)
+	}))
 	g := setupDevice(t, c, cfg, auth)
 	must(t, c.Create(ctx, g))
 	must(t, e.mark(ctx, g, true))
 	identity(g)
+	g.Status.ConfirmedBy = "test"
 	must(t, c.Status().Update(ctx, g))
 	a := &api.NATMapping{ObjectMeta: meta.ObjectMeta{Name: "demo", Namespace: "default"}, Spec: api.NATMappingSpec{Gateway: "edge", ServiceRef: api.ServiceReference{Name: "web"}, Mappings: []api.MappingGroup{{}}}}
 	must(t, c.Create(ctx, a))

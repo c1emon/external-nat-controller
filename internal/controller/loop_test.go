@@ -136,10 +136,15 @@ func TestClosedLoop(t *testing.T) {
 			if mode == "Independent" && count() != 1 {
 				t.Fatal("replayed")
 			}
+			wantWrites := 2 // Create and delete demo.
+			if mode == "Independent" {
+				checkAlternativeVIP(t, c)
+				wantWrites += 2 // Create and delete the second mapping.
+			}
 			must(t, c.Delete(ctx, svc))
 			must(t, c.Delete(ctx, a))
 			eventually(t, "application cleanup", func() bool { return errors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(a), a)) })
-			if count() != 2 {
+			if count() != wantWrites {
 				t.Fatal("delete", count())
 			}
 			if mode == "Cooperative" {
@@ -175,4 +180,43 @@ func TestClosedLoop(t *testing.T) {
 			}
 		})
 	}
+}
+
+// With demo holding 192.0.2.1:443, both VIPs pass device precheck but
+// only one can be selected. Exercise preparation, submission and readback.
+func checkAlternativeVIP(t *testing.T, c client.Client) {
+	t.Helper()
+	ctx := t.Context()
+	svc := &core.Service{ObjectMeta: meta.ObjectMeta{Name: "other", Namespace: "default"}, Spec: core.ServiceSpec{Type: "LoadBalancer", Ports: []core.ServicePort{{Port: 443}}}}
+	must(t, c.Create(ctx, svc))
+	svc.Status.LoadBalancer.Ingress = []core.LoadBalancerIngress{{IP: "192.0.2.1"}, {IP: "192.0.2.2"}}
+	must(t, c.Status().Update(ctx, svc))
+	ext := intstr.FromInt(9443)
+	a := &api.NATMapping{ObjectMeta: meta.ObjectMeta{Name: "alternative", Namespace: "default"}, Spec: api.NATMappingSpec{Gateway: "edge", ServiceRef: api.ServiceReference{Name: "other"}, Mappings: []api.MappingGroup{{ExternalPorts: &ext}}}}
+	must(t, c.Create(ctx, a))
+	key := client.ObjectKeyFromObject(a)
+	verified := func() bool {
+		if c.Get(ctx, key, a) != nil || len(a.Status.Mappings) != 1 {
+			return false
+		}
+		m := a.Status.Mappings[0]
+		return m.TargetAddress == "192.0.2.2" && m.Eligible == "True" && len(m.Endpoints) == 1 && m.Endpoints[0].RuntimeVerified == "True"
+	}
+	eventually(t, "unused VIP verified", verified)
+	msg := "example.com/Unavailable"
+	svc.Status.LoadBalancer.Ingress[1].Ports = []core.PortStatus{{Port: 443, Protocol: "TCP", Error: &msg}}
+	must(t, c.Status().Update(ctx, svc))
+	eventually(t, "port error preserves ownership", func() bool {
+		if c.Get(ctx, key, a) != nil || len(a.Status.Mappings) != 1 {
+			return false
+		}
+		m := a.Status.Mappings[0]
+		return m.Reason == "PortError" && m.Eligible == "Unknown" && len(m.Endpoints) == 1 && m.Endpoints[0].RuntimeVerified == "Unknown"
+	})
+	svc.Status.LoadBalancer.Ingress[1].Ports = nil
+	must(t, c.Status().Update(ctx, svc))
+	eventually(t, "port recovered without rewrite", verified)
+	must(t, c.Delete(ctx, a))
+	eventually(t, "alternative removed", func() bool { return errors.IsNotFound(c.Get(ctx, key, a)) })
+	must(t, c.Delete(ctx, svc))
 }

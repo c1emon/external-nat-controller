@@ -27,6 +27,9 @@ type Input struct {
 
 type Plan struct {
 	Candidate
+	// Selected records an unambiguous choice after local exclusions. It
+	// does not authorize a write. Only Action == Add can do that.
+	Selected                                                        bool
 	Index                                                           int
 	Generation                                                      int64
 	GatewayUID, Connection, PolicyVersion, Revision, ServiceVersion string
@@ -101,6 +104,7 @@ func (in Input) Plans() []Plan {
 	a.collectPrior()
 	a.collectCandidates()
 	a.arbitrate()
+	a.inspectPrior()
 	return a.out
 }
 
@@ -160,19 +164,31 @@ func (a *planner) planPrior(r Request, v Prior) Plan {
 		return p
 	}
 	p.Action, p.Reason = Keep, "Verify"
-	view := in.Facts.Observation
-	if in.Facts.Revision != "" && view.Coverage.Declarations {
-		// Runtime is relevant only when this choice still selects the ID.
-		for _, ch := range r.Choices {
-			if c, why := ch.Select(in.Facts.Decisions); why == "" && c.Mapping.MappingID == id {
-				p.Evidence = Inspect(v.Intent, view, &v.Evidence)
-				return p
-			}
-		}
-		view.Coverage.Runtime = false
-		p.Evidence = Inspect(v.Intent, view, &v.Evidence)
-	}
 	return p
+}
+
+// Inspect the same selection that drives eligibility, including exclusions
+// for other owners. Ambiguous or failed choices cannot advance runtime.
+func (a *planner) inspectPrior() {
+	f := a.in.Facts
+	if f.Revision == "" || !f.Observation.Coverage.Declarations || len(a.in.Old) == 0 {
+		return
+	}
+	selected := map[string]bool{}
+	for _, p := range a.out[len(a.in.Old):] {
+		id := p.Mapping.MappingID
+		if p.Selected && a.counts[id] == 1 {
+			selected[id] = true
+		}
+	}
+	for i, v := range a.in.Old {
+		if a.out[i].Action != Keep {
+			continue
+		}
+		view := f.Observation
+		view.Coverage.Runtime = view.Coverage.Runtime && selected[v.Mapping.MappingID]
+		a.out[i].Evidence = Inspect(v.Intent, view, &v.Evidence)
+	}
 }
 
 func Public(r Request, plans []Plan) api.NATMappingStatus {

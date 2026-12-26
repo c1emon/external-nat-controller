@@ -151,6 +151,7 @@ func (c *cycle) exit(ctx context.Context, f mapping.Facts) error {
 	if f.InvalidatedRead {
 		return nil
 	}
+	var plans []mapping.Plan
 	for _, r := range c.db {
 		if r.Gateway != c.batch.Name {
 			continue
@@ -164,9 +165,15 @@ func (c *cycle) exit(ctx context.Context, f mapping.Facts) error {
 				if q.App == nil || !started(q.App, r) || !c.snap.Current || !c.writeCurrent(ctx) {
 					return false
 				}
-				for _, choice := range q.Choices {
-					x, why := choice.Select(f.Decisions)
-					if why == "" && x.Reservation == "Cooperative" && x.Mapping.MappingID == v.Mapping.MappingID {
+				// Renewal needs continued demand, even during a write freeze.
+				// Recompute after withdrawal so the old entry no longer competes.
+				if plans == nil {
+					in := c.input
+					in.Old, in.Facts, in.Now = c.db.Prior(c.batch.Name), f, time.Now()
+					plans = in.Plans()
+				}
+				for _, p := range plans {
+					if p.Selected && p.Owner == v.Owner && p.Reservation == "Cooperative" && p.Mapping.MappingID == v.Mapping.MappingID {
 						return true
 					}
 				}
@@ -206,26 +213,27 @@ func eligible(r mapping.Request, v *responsibility, f mapping.Facts, plans []map
 	if !current || r.OverLimit || v.Op != nil && v.Op.Pending {
 		return false
 	}
-	count := 0
-	for _, p := range plans {
-		if p.Index >= 0 && p.Mapping.MappingID == v.Mapping.MappingID {
-			if p.Reason != "Existing" && p.Action != mapping.Add {
-				return false
-			}
-			count++
-		}
-	}
-	if count != 1 {
-		return false
-	}
 	if r.App == nil || r.App.DeletionTimestamp != nil || r.Reason != "" || v.Cleaning || f.Reason != "" || r.Gateway == nil || r.Gateway.Status.Paused || r.Gateway.Status.ConfirmedBy == "" {
 		return false
 	}
-	for _, choice := range r.Choices {
-		c, why := choice.Select(f.Decisions)
-		if why == "" && (v.Version != "" || c.Reservation == v.Reservation) && c.Mapping.MappingID == v.Mapping.MappingID {
-			return true
-		}
+	id := v.Mapping.MappingID
+	if v.Owner.MappingUID != string(r.App.UID) || f.Decisions[id] != "Allow" {
+		return false
 	}
-	return false
+	// The planner already excluded occupied alternatives. Re-selecting
+	// from raw gateway checks here would reintroduce those alternatives.
+	found := false
+	for _, p := range plans {
+		if p.Index < 0 || p.Mapping.MappingID != id {
+			continue
+		}
+		if found || !p.Selected || p.Owner != v.Owner || p.Revision != f.Revision || p.Reason != "Existing" && p.Action != mapping.Add {
+			return false
+		}
+		if v.Version == "" && p.Reservation != v.Reservation {
+			return false
+		}
+		found = true
+	}
+	return found
 }

@@ -58,12 +58,45 @@ func unavailableReason(r mapping.Request) string {
 	return r.Reason
 }
 
+// Only resolved, authorized choices may expose progress. In particular,
+// never reconstruct indices from old public status or journal iteration order.
+func cleaningChoice(r mapping.Request, ch mapping.Choice, rec *record) bool {
+	if rec == nil || r.Reason != "" {
+		return false
+	}
+	for _, o := range ch.Options {
+		if v := rec.Entries[o.Mapping.MappingID]; v != nil && v.Cleaning {
+			return true
+		}
+	}
+	if ch.Reason == "WaitingVIP" {
+		for _, v := range rec.Entries {
+			if v.Cleaning && ch.MissingTarget(r.Gateway, v.Candidate) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func inactiveStatus(r mapping.Request, reason string, rec *record) api.NATMappingStatus {
+	s := unavailableStatus(r.App, reason, rec)
+	if r.Reason == "" && (reason == "Withdrawn" || reason == "Cleaning") {
+		for _, ch := range r.Choices {
+			if cleaningChoice(r, ch, rec) {
+				s.Decisions = append(s.Decisions, api.Decision{Index: int32(ch.Index), Reason: "Cleaning", Eligible: "False"})
+			}
+		}
+	}
+	return s
+}
+
 // Best effort before any management request. A failed status update must
 // never discard the cleanup decision or postpone an independently safe delete.
 func (c *cycle) invalidate(ctx context.Context) {
 	for _, q := range c.input.Requests {
 		a := q.App
-		if len(a.Status.Mappings) == 0 && len(a.Status.Decisions) == 0 {
+		if a.DeletionTimestamp == nil && len(a.Status.Mappings) == 0 && len(a.Status.Decisions) == 0 {
 			continue
 		}
 		reason := unavailableReason(q)
@@ -78,7 +111,7 @@ func (c *cycle) invalidate(ctx context.Context) {
 		if reason == "" {
 			continue
 		}
-		_ = c.publishStatus(ctx, a, unavailableStatus(a, reason, c.db[string(a.UID)]))
+		_ = c.publishStatus(ctx, a, inactiveStatus(q, reason, c.db[string(a.UID)]))
 	}
 }
 
@@ -117,13 +150,22 @@ func stamp(t time.Time) string {
 }
 
 func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping.Plan, db inventory, f mapping.Facts, current bool) api.NATMappingStatus {
+	rec := db[string(r.App.UID)]
 	if reason := unavailableReason(r); reason != "" {
-		return unavailableStatus(r.App, reason, db[string(r.App.UID)])
+		return inactiveStatus(r, reason, rec)
 	}
 	s := api.NATMappingStatus{ObservedGeneration: r.App.Generation, Eligible: "Unknown"}
 	for _, p := range plans {
 		d, ok := p.DecisionFor(r)
 		if !ok {
+			continue
+		}
+		// Plans emits one decision per choice in resolution order. Several
+		// distinct VIPs can share the same group index.
+		slot := len(s.Decisions)
+		if d.Reason == "WaitingVIP" && slot < len(r.Choices) && cleaningChoice(r, r.Choices[slot], rec) {
+			d.Reason, d.Eligible = "Cleaning", "False"
+			s.Decisions = append(s.Decisions, d)
 			continue
 		}
 		s.Decisions = append(s.Decisions, d)
@@ -133,7 +175,6 @@ func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping
 			decision.Eligible = "False"
 			continue
 		}
-		rec := db[p.Owner.MappingUID]
 		if rec == nil {
 			continue
 		}
@@ -160,6 +201,9 @@ func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping
 	}
 	if len(s.Decisions) == 1 {
 		s.Eligible = s.Decisions[0].Eligible
+		if s.Decisions[0].Reason == "Cleaning" {
+			s.Reason = "Cleaning"
+		}
 	}
 	return s
 }

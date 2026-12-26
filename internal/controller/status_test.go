@@ -2,11 +2,13 @@ package controller
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/mapping"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -98,5 +100,126 @@ func TestDeletingApplication(t *testing.T) {
 		if s.Eligible != "False" || s.Reason != "Withdrawn" || len(s.Decisions)+len(s.Mappings) != 0 {
 			t.Fatal("deleting application must remain ineligible")
 		}
+	}
+}
+
+func TestCleanupPublication(t *testing.T) {
+	for _, tc := range []string{"deleting", "removed", "family", "denied", "policy unknown"} {
+		t.Run(tc, func(t *testing.T) {
+			c, r, v := existingMapping()
+			denied := tc == "denied" || tc == "policy unknown"
+			switch tc {
+			case "deleting", "denied", "policy unknown":
+				now := meta.Now()
+				r.App.DeletionTimestamp = &now
+				if denied {
+					r.Reason = "ReferenceDenied"
+					if tc == "policy unknown" {
+						r.Reason = "PolicyUnknown"
+					}
+				}
+			case "family":
+				r.App.Spec.Mappings[0].IPs = nil
+				r.Service.Status.LoadBalancer.Ingress = nil
+			case "removed":
+				r.Service.Status.LoadBalancer.Ingress = r.Service.Status.LoadBalancer.Ingress[1:]
+			}
+			r.Resolve()
+			v.Cleaning = c.input.Invalid(r, v.prior())
+			if !v.Cleaning {
+				t.Fatal("expected local cleanup")
+			}
+			c.input.Requests[0] = r
+			c.input.Old = c.db.Prior("edge")
+			c.input.Facts = mapping.Facts{Reason: "GatewayUnknown"}
+			c.invalidate(t.Context())
+			check := func(s api.NATMappingStatus) {
+				t.Helper()
+				if len(s.Mappings) != 0 || s.Eligible != "False" {
+					t.Errorf("eligible=%s reason=%s mappings=%d", s.Eligible, s.Reason, len(s.Mappings))
+				}
+				if denied {
+					if len(s.Decisions) != 0 || s.Reason != r.Reason {
+						t.Error("restricted cleanup disclosed")
+					}
+				} else if !slices.Equal(s.Decisions, []api.Decision{{Index: 0, Reason: "Cleaning", Eligible: "False"}}) {
+					t.Errorf("missing cleanup: %v", s.Decisions)
+				}
+			}
+			check(r.App.Status)
+			if r.App.Status.StartedUID != "a" || r.App.Status.StartBinding != "binding" {
+				t.Fatal("lost binding")
+			}
+			r.App.Status = api.NATMappingStatus{}
+			status := func() api.NATMappingStatus {
+				return c.results(t.Context(), r, c.input.Plans(), c.db, c.input.Facts, true)
+			}
+			check(status())
+			v.Withdrawn = true
+			c.input.Old = c.db.Prior("edge")
+			check(status())
+			delete(c.db["a"].Entries, v.Mapping.MappingID)
+			if r.App.DeletionTimestamp == nil {
+				if s := status(); s.Eligible != "Unknown" || len(s.Decisions) != 1 || s.Decisions[0].Reason != "WaitingVIP" {
+					t.Fatal("stale cleanup")
+				}
+			}
+		})
+	}
+}
+
+func TestMissingVIPCleanupScope(t *testing.T) {
+	c, r, v := existingMapping()
+	v.Cleaning = true
+	r.Service.Status.LoadBalancer.Ingress = nil
+	r.App.Spec.Mappings[0].IPs = []api.Name{"192.0.2.2", "192.0.2.1"}
+	r.App.Spec.Mappings = append(r.App.Spec.Mappings, api.MappingGroup{IPs: []api.Name{"192.0.2.1"}})
+	check := func(want string) {
+		t.Helper()
+		r.Resolve()
+		c.input.Requests[0] = r
+		s := c.results(t.Context(), r, c.input.Plans(), c.db, c.input.Facts, true)
+		if len(s.Decisions) != 3 || s.Decisions[0].Reason != "WaitingVIP" || s.Decisions[1].Reason != want || s.Decisions[2].Reason != "WaitingVIP" || len(s.Mappings) != 0 {
+			t.Errorf("cleanup scope: %v", s.Decisions)
+		}
+	}
+	check("Cleaning")
+	r.Service.UID = "new"
+	check("WaitingVIP")
+	r.Service.UID = "s"
+	r.Gateway.Spec.Policies = nil
+	check("WaitingVIP")
+}
+
+func TestCleaningDoesNotReplaceIndependentResult(t *testing.T) {
+	c, r, v := existingMapping()
+	port := intstr.FromInt(8443)
+	r.App.Spec.Mappings = append(r.App.Spec.Mappings, api.MappingGroup{IPs: []api.Name{"192.0.2.2"}, ExternalPorts: &port})
+	r.Service.Status.LoadBalancer.Ingress = r.Service.Status.LoadBalancer.Ingress[1:]
+	r.Resolve()
+	v.Cleaning = c.input.Invalid(r, v.prior())
+	other := r.Choices[1].Options[0]
+	id := other.Mapping.MappingID
+	active := &responsibility{Candidate: other, Base: "1", Version: "2"}
+	c.db["a"].Entries[id] = active
+	c.input.Facts.Decisions[id] = "Allow"
+	status := func() api.NATMappingStatus {
+		c.input.Requests[0] = r
+		c.input.Old = c.db.Prior("edge")
+		return c.results(t.Context(), r, c.input.Plans(), c.db, c.input.Facts, true)
+	}
+	s := status()
+	if len(s.Decisions) != 2 || s.Decisions[0].Reason != "Cleaning" || s.Decisions[1].Eligible != "True" || len(s.Mappings) != 1 || s.Mappings[0].MappingID != id {
+		t.Fatalf("lost independent result: %v", s.Decisions)
+	}
+
+	now := meta.Now()
+	r.App.DeletionTimestamp = &now
+	active.Cleaning = true
+	r.Gateway.Spec.Policies[0].AllowedVIPCIDRs = []api.Name{"192.0.2.2/32"}
+	r.Resolve()
+	s = status()
+	if len(s.Mappings) > 0 || !slices.Equal(s.Decisions, []api.Decision{{Index: 1, Reason: "Cleaning", Eligible: "False"}}) {
+		t.Fatalf("unexpected disclosure during deletion: %v", s.Decisions)
 	}
 }

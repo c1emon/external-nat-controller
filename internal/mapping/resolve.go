@@ -21,7 +21,31 @@ type Choice struct {
 	Options []Candidate
 	Reason  string
 	Count   int
+	missing *missingVIP
 }
+
+// A missing VIP is never an option for checks or writes. Keep just the
+// resolved scope needed to recognize authorized cleanup of the same slot.
+type missingVIP struct {
+	owner           Owner
+	access          Access
+	externalAddress string
+}
+
+func (c Choice) MissingTarget(g *api.NATGateway, old Candidate) bool {
+	x := c.missing
+	if x == nil || g == nil || x.owner != old.Owner || x.externalAddress != old.Mapping.ExternalAddress || string(g.Spec.Interface) != old.Mapping.Interface {
+		return false
+	}
+	a, m := x.access, old.Mapping
+	vip, err := netip.ParseAddr(m.TargetAddress)
+	if err != nil || a.VIP.IsValid() && a.VIP != vip || a.Protocol != m.Protocol || a.Mode != m.Mode || a.External != m.ExternalPort || a.Service != m.TargetPort {
+		return false
+	}
+	a.VIP = vip
+	return a.Match(g.Spec.Policies) == Allowed
+}
+
 type Request struct {
 	App       *api.NATMapping
 	Gateway   *api.NATGateway
@@ -231,6 +255,9 @@ func (r Request) resolveIPv4(g api.MappingGroup, want netip.Addr, port, external
 	}
 	if len(c.Options) > 0 {
 		c.Reason = ""
+	} else if c.Reason == "WaitingVIP" && group.Mode != "Dynamic" && len(group.Addresses) == 1 {
+		a.VIP = want
+		c.missing = &missingVIP{owner: owner, access: a, externalAddress: string(group.Addresses[0])}
 	}
 	return c
 }

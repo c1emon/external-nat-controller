@@ -42,11 +42,12 @@ func (a *planner) planChoice(r Request, choice Choice) Plan {
 
 	if id := c.Mapping.MappingID; id != "" {
 		p.Candidate = c
+		p.Selected = why == ""
 		a.counts[id]++
 		switch {
-		case a.old[id] && a.counts[id] > 1:
+		case p.Selected && a.old[id] && a.counts[id] > 1:
 			why = "Duplicate"
-		case a.old[id]:
+		case p.Selected && a.old[id]:
 			why = "Existing"
 		case why == "":
 			why = a.in.gate(r, c)

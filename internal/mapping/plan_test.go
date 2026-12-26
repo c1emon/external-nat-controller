@@ -2,6 +2,7 @@ package mapping
 
 import (
 	"external-nat.clemon.icu/controller/internal/gateway"
+	core "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"slices"
@@ -267,4 +268,44 @@ func TestHeldAlternativeDoesNotBlockSelectedCandidate(t *testing.T) {
 		}
 		slices.Reverse(choice.Options)
 	}
+}
+
+func TestPriorRuntimeUsesFilteredSelection(t *testing.T) {
+	in := competition()
+	held := in.Requests[0].Choices[0].Options[0]
+	r := &in.Requests[1]
+	port := intstr.FromInt(9443)
+	r.App.Spec.Mappings[0].ExternalPorts = &port
+	lb := &r.Service.Status.LoadBalancer
+	lb.Ingress = append(lb.Ingress, core.LoadBalancerIngress{IP: "192.0.2.2"})
+	r.Resolve()
+	for _, o := range r.Choices[0].Options {
+		in.Facts.Decisions[o.Mapping.MappingID] = "Allow"
+	}
+	chosen := r.Choices[0].Options[1]
+	in.Old = []Prior{prior(chosen), prior(held)}
+	_, obs := view()
+	d := &obs.Mappings[0]
+	d.Mapping, d.MappingVersion = chosen.Mapping, "10"
+	d.Endpoints[0].Address = chosen.Mapping.ExternalAddress
+	in.Facts.Revision, in.Facts.Observation = *obs.Revision, obs
+
+	check := func(want Fact) {
+		t.Helper()
+		p := in.Plans()[0]
+		if p.Action != Keep || len(p.Evidence.Entries) != 1 {
+			t.Fatalf("prior action=%s entries=%d", p.Action, len(p.Evidence.Entries))
+		}
+		for _, e := range p.Evidence.Entries {
+			if e.Runtime != want || (want == Unknown && !e.CheckedAt.IsZero()) {
+				t.Errorf("runtime=%v checked=%v", e.Runtime, !e.CheckedAt.IsZero())
+			}
+		}
+	}
+	check(Yes)
+	r.Choices[0].Options[1].PortError = true
+	check(Unknown)
+	r.Choices[0].Options[1].PortError = false
+	in.Old = in.Old[:1]
+	check(Unknown)
 }

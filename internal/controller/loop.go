@@ -74,7 +74,7 @@ func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) er
 		return nil
 	}
 	for _, p := range plans {
-		if p.Action != mapping.Add {
+		if p.Action != mapping.Add && p.Reason != "Existing" {
 			continue
 		}
 		r := c.db[p.Owner.MappingUID]
@@ -83,6 +83,9 @@ func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) er
 		}
 		v := r.Entries[p.Mapping.MappingID]
 		if v == nil || v.RetryAfter.After(time.Now()) || v.Cleaning || v.Reservation != p.Reservation || !c.protected(ctx, v) {
+			continue
+		}
+		if p.Reason == "Existing" && !v.restorable(f) {
 			continue
 		}
 		q := c.request(r.AppUID)

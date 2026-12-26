@@ -14,7 +14,7 @@ func observedRisk(o gateway.Observation) bool {
 		return true
 	}
 	for _, d := range o.Mappings {
-		if len(d.Deviations) != 0 {
+		if unresolved(d.Deviations) {
 			return true
 		}
 	}
@@ -44,6 +44,7 @@ func (v *responsibility) checkRisk(f mapping.Facts, current bool) {
 }
 
 func (v *responsibility) inspect(o gateway.Observation, eligible bool) mapping.Evidence {
+	v.resolveRestore(o)
 	p := v.prior()
 	result := mapping.Inspect(p.Intent, o, &p.Evidence)
 	if result.Accepted == mapping.Yes {

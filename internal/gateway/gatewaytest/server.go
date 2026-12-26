@@ -290,7 +290,7 @@ func conflict(a, b g.Mapping) string {
 func (d *Device) create(base string, u g.Upsert) g.Result {
 	m := u.Mapping
 	r := g.Result{MappingID: m.MappingID, Operation: u.Intent, Outcome: "Rejected"}
-	if u.Intent != "Create" {
+	if u.Intent != "Create" && u.Intent != "Restore" {
 		r.Reason = ptr("UnsupportedProfile")
 		return r
 	}
@@ -306,8 +306,23 @@ func (d *Device) create(base string, u g.Upsert) g.Result {
 			r.Reason = ptr("InvalidEntry")
 			return r
 		}
+		if u.Intent == "Restore" && old.Phase == "Stopped" {
+			if reason := d.denial(m); reason != "" {
+				r.Reason = &reason
+				return r
+			}
+			delete(d.declarations, m.MappingID)
+			u.Intent = "Create"
+			r = d.create(base, u)
+			r.Operation = "Restore"
+			return r
+		}
 		r.Outcome = "Unchanged"
 		r.MappingVersion = &old.MappingVersion
+		return r
+	}
+	if u.Intent == "Restore" {
+		r.Reason = ptr("NotFound")
 		return r
 	}
 	if reason := d.denial(m); reason != "" {

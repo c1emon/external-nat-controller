@@ -171,5 +171,5 @@ func TestExistingDuplicate(t *testing.T) {
 	check("PortError", "Unknown")
 	r.Service.Status.LoadBalancer.Ingress[0].Ports = nil
 	c.input.Facts = mapping.Facts{Reason: "GatewayUnknown"}
-	check("Unknown", "Unknown")
+	check("GatewayUnknown", "Unknown")
 }

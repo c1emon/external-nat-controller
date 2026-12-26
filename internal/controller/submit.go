@@ -54,7 +54,11 @@ func (e *Engine) submit(ctx context.Context, cl *gateway.Client, g *api.NATGatew
 	op := &operation{ID: fresh(), Term: e.writer.term, Round: g.Status.PendingRound, Expected: f.Revision, Pending: true}
 	previous := v.Op
 	if create {
-		if _, ok := db.share(v.Candidate); !ok || !started(a, r) || v.Version != "" || previous != nil && previous.Pending || !e.protected(ctx, v) || !fits(a, r, 0) {
+		restore := v.Version != ""
+		if restore && (!v.restorable(f) || previous.RetryAfter.After(time.Now())) {
+			return nil
+		}
+		if _, ok := db.share(v.Candidate); !ok || !started(a, r) || previous != nil && previous.Pending || !e.protected(ctx, v) || !fits(a, r, 0) {
 			return nil
 		}
 		for _, rec := range db {
@@ -65,14 +69,17 @@ func (e *Engine) submit(ctx context.Context, cl *gateway.Client, g *api.NATGatew
 			}
 		}
 		op.Kind = "Create"
-		req.Upsert = append(req.Upsert, gateway.Upsert{Intent: "Create", Mapping: v.Mapping})
+		if restore {
+			op.Kind = "Restore"
+		}
+		req.Upsert = append(req.Upsert, gateway.Upsert{Intent: op.Kind, Mapping: v.Mapping})
 	} else {
 		// A fresh complete read can authorize a new pure Delete at the
 		// same revision. Both attempts are fenced by the same revision.
 		if v.deleteDelayed() || f.Observation.Revision == nil || *f.Observation.Revision != f.Revision ||
 			v.Base == "" || gateway.Compare(f.Revision, v.Base) < 0 ||
 			v.Version != "" && gateway.Compare(f.Revision, v.Version) < 0 ||
-			previous != nil && previous.Kind == "Delete" && gateway.Compare(f.Revision, previous.Expected) < 0 {
+			previous != nil && (previous.Kind == "Delete" || previous.Kind == "Restore") && gateway.Compare(f.Revision, previous.Expected) < 0 {
 			return nil
 		}
 		for _, d := range f.Observation.Mappings {

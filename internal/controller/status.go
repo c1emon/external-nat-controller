@@ -172,7 +172,13 @@ func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping
 		decision := &s.Decisions[len(s.Decisions)-1]
 		decision.Eligible = "Unknown"
 		switch p.Reason {
-		case "Conflict", "Denied", "Withdrawn", "Duplicate":
+		case "Denied":
+			decision.Eligible = "False"
+			if rec == nil || rec.Entries[p.Mapping.MappingID] == nil || f.Decisions[p.Mapping.MappingID] != "Deny" {
+				continue
+			}
+			decision.Reason = "LocalDenied"
+		case "Conflict", "Withdrawn", "Duplicate":
 			decision.Eligible = "False"
 			continue
 		}
@@ -198,6 +204,7 @@ func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping
 		if ready {
 			decision.Eligible = "True"
 		}
+		v.projectReason(decision, f)
 		s.Mappings = append(s.Mappings, v.mappingResult(p, f, *decision))
 	}
 	if len(s.Decisions) == 1 {
@@ -234,14 +241,14 @@ func (v *responsibility) mappingResult(p mapping.Plan, f mapping.Facts, decision
 			applied = mapping.No
 			runtime = mapping.No
 		}
-		if v.Phase == "Stopped" || evidence.Accepted == mapping.No {
+		if v.Phase == "Stopped" || evidence.Accepted == mapping.No || evidence.Accepted == mapping.Yes && len(evidence.Entries) == 0 && !evidence.Uncertain {
 			applied = mapping.No
 		}
 		if entry, ok := evidence.Entries[h.EndpointKey]; ok {
 			if entry.Commit == mapping.No {
 				applied = mapping.No
 			}
-			if decision.Eligible == "True" && !v.risky() && !evidence.Uncertain &&
+			if v.Phase == "Active" && applied == mapping.Yes && decision.Eligible == "True" && !v.risky() && !evidence.Uncertain &&
 				h.Runtime == mapping.Yes && h.InvalidatedAt.IsZero() &&
 				entry.Runtime == mapping.Yes && entry.CheckedAt.Equal(h.CheckedAt) {
 				runtime = mapping.Yes

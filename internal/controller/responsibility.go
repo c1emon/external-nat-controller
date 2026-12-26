@@ -40,7 +40,7 @@ func (v *responsibility) withdraw(o gateway.Observation, exclusive bool) {
 }
 
 func (v *responsibility) risky() bool {
-	return v.RiskUnknown || len(v.Risks) > 0 || len(v.Deviations) > 0
+	return v.RiskUnknown || len(v.Risks) > 0 || unresolved(v.Deviations)
 }
 
 // Bound growth after write-ahead registration: two version strings, one
@@ -75,7 +75,7 @@ func (v *responsibility) register(op *operation) (rollback func()) {
 	previous, original, base := v.Op, v.CreateOp, v.Base
 	if op.Kind == "Create" {
 		v.Base = op.Expected
-	} else if previous != nil && previous.Kind == "Create" {
+	} else if op.Kind == "Delete" && previous != nil && (previous.Kind == "Create" || previous.Kind == "Restore") {
 		v.CreateOp = previous
 	}
 	v.Op = op
@@ -125,12 +125,20 @@ func (v *responsibility) recordReceipt(out gateway.Receipt, err error, now time.
 	}
 	switch result.Outcome {
 	case "Accepted":
+		if op.Kind == "Restore" && result.MappingVersion != nil {
+			v.restored(op.Expected, *result.MappingVersion)
+			return true
+		}
 		if op.Kind != "Create" || result.MappingVersion == nil {
 			return false
 		}
 		v.accepted(*result.MappingVersion)
 		return true
 	case "Rejected", "Failed":
+		if op.Kind == "Restore" && len(out.Risks) == 0 && len(result.Effects) == 0 {
+			op.RetryAfter = now.Add(30 * time.Second)
+			return true
+		}
 		if op.Kind == "Create" && result.MappingVersion == nil && len(out.Risks) == 0 && len(result.Effects) == 0 {
 			v.Base = ""
 			v.RetryAfter = now.Add(30 * time.Second)

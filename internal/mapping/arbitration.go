@@ -26,7 +26,7 @@ func (a *planner) planChoice(r Request, choice Choice) Plan {
 	// An unavailable gateway cannot select a new target. Retain the
 	// identity of a unique, locally authorized existing result for
 	// publication only. Keep Unknown so it cannot qualify or contend.
-	if why == "Unknown" && len(choice.Options) == 1 && a.old[choice.Options[0].Mapping.MappingID] {
+	if (why == "Unknown" || why == "Denied" && len(p.Depends) == 0) && len(choice.Options) == 1 && a.old[choice.Options[0].Mapping.MappingID] {
 		c = choice.Options[0]
 	}
 	if why == "Denied" && len(p.Depends) > 0 {

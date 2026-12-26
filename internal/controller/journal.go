@@ -109,7 +109,7 @@ func (j journal) valid() bool {
 			return false
 		}
 		if o := v.Op; o != nil && (o.ID == "" || o.Term == "" || o.Round == "" ||
-			o.Kind != "Create" && o.Kind != "Delete" ||
+			o.Kind != "Create" && o.Kind != "Delete" && (o.Kind != "Restore" || v.Version == "") ||
 			!gateway.ValidVersion(o.Expected) || !gateway.ValidVersion(v.Base)) {
 			return false
 		}

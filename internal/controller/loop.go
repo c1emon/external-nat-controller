@@ -9,20 +9,6 @@ import (
 	"external-nat.clemon.icu/controller/internal/mapping"
 )
 
-type cycle struct {
-	submitted bool
-	*Engine
-	batch Batch
-	db    inventory
-	input mapping.Input
-	snap  Snapshot
-	refs  *authVersions
-}
-
-func (c *cycle) current(ctx context.Context) bool {
-	return c.writer.check(ctx) && c.Engine.current(ctx, c.batch, c.input, c.snap, true) && c.refs.current(ctx, c.Engine, c.batch.Gateway)
-}
-
 func (c *cycle) request(uid string) mapping.Request {
 	for _, q := range c.input.Requests {
 		if string(q.App.UID) == uid {
@@ -63,21 +49,9 @@ func (c *cycle) local(ctx context.Context) error {
 
 func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) error {
 	g := c.batch.Gateway
-	if f.InvalidatedRead || !c.current(ctx) || !c.sameRecords(ctx, c.db) {
-		for _, r := range c.db {
-			if r.Gateway != g.Name {
-				continue
-			}
-			for _, v := range r.Entries {
-				v.checkRisk(f, false)
-				if f.Additional != nil {
-					v.negative(*f.Additional)
-				}
-				v.negative(f.Observation)
-			}
-			if err := c.changedRecord(ctx, r); err != nil {
-				return err
-			}
+	if f.InvalidatedRead || !c.writeCurrent(ctx) || !c.sameRecords(ctx, c.db) {
+		if err := c.retainNegatives(ctx, f); err != nil {
+			return err
 		}
 		if f.InvalidatedRead {
 			// Publish the retained negatives even if every read changes
@@ -88,31 +62,11 @@ func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) er
 	}
 	c.input.Facts = f
 	plans := roundPlans(c.input)
-	var remove *responsibility
-	for _, r := range c.db {
-		if r.Gateway != g.Name {
-			continue
-		}
-		q := c.request(r.AppUID)
-		for _, v := range r.Entries {
-			v.checkRisk(f, true)
-			if v.Base == "" || v.Withdrawn {
-				continue
-			}
-			if f.Additional != nil {
-				v.negative(*f.Additional)
-			}
-			v.inspect(f.Observation, eligible(q, v, f, plans, c.snap.Current) && c.protected(ctx, v))
-			v.withdraw(f.Observation, c.writer.check(ctx))
-			if !v.Withdrawn && (v.Cleaning || v.needsFence()) && !v.deleteDelayed() {
-				remove = v
-			}
-		}
-		if err := c.changedRecord(ctx, r); err != nil {
-			return err
-		}
+	remove, err := c.observeEntries(ctx, f, plans)
+	if err != nil {
+		return err
 	}
-	check := func() bool { return c.current(ctx) }
+	check := func() bool { return c.writeCurrent(ctx) }
 	if remove != nil {
 		return c.send(ctx, cl, g, nil, remove, f, check)
 	}
@@ -142,6 +96,57 @@ func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) er
 	return nil
 }
 
+func (c *cycle) retainNegatives(ctx context.Context, f mapping.Facts) error {
+	for _, r := range c.db {
+		if r.Gateway != c.batch.Gateway.Name {
+			continue
+		}
+		for _, v := range r.Entries {
+			v.checkRisk(f, false)
+			if f.Additional != nil {
+				v.negative(*f.Additional)
+			}
+			v.negative(f.Observation)
+		}
+		if err := c.changedRecord(ctx, r); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// Persist evidence for the whole gateway before choosing a single write.
+// A pending deletion takes precedence over all additions.
+func (c *cycle) observeEntries(ctx context.Context, f mapping.Facts, plans []mapping.Plan) (*responsibility, error) {
+	var remove *responsibility
+	for _, r := range c.db {
+		if r.Gateway != c.batch.Gateway.Name {
+			continue
+		}
+		q := c.request(r.AppUID)
+		for _, v := range r.Entries {
+			v.checkRisk(f, true)
+			if v.Base == "" || v.Withdrawn {
+				continue
+			}
+			if f.Additional != nil {
+				v.negative(*f.Additional)
+			}
+			v.inspect(f.Observation, eligible(q, v, f, plans, c.snap.Current) && c.protected(ctx, v))
+			v.withdraw(f.Observation, c.writer.check(ctx))
+			if !v.Withdrawn && (v.Cleaning || v.needsFence()) && !v.deleteDelayed() {
+				remove = v
+			}
+		}
+		if err := c.changedRecord(ctx, r); err != nil {
+			return nil, err
+		}
+	}
+
+	return remove, nil
+}
+
 func (c *cycle) exit(ctx context.Context, f mapping.Facts) error {
 	if f.InvalidatedRead {
 		return nil
@@ -156,7 +161,7 @@ func (c *cycle) exit(ctx context.Context, f mapping.Facts) error {
 			}
 			renew := func() bool {
 				q := c.request(r.AppUID)
-				if q.App == nil || !started(q.App, r) || !c.snap.Current || !c.current(ctx) {
+				if q.App == nil || !started(q.App, r) || !c.snap.Current || !c.writeCurrent(ctx) {
 					return false
 				}
 				for _, choice := range q.Choices {
@@ -181,7 +186,7 @@ func (c *cycle) exit(ctx context.Context, f mapping.Facts) error {
 }
 
 func (c *cycle) preparePlan(ctx context.Context, a *api.NATMapping, p mapping.Plan) error {
-	return c.prepare(ctx, c.db, a, p, func() bool { return c.current(ctx) && c.sameRecords(ctx, c.db) })
+	return c.prepare(ctx, c.db, a, p, func() bool { return c.writeCurrent(ctx) && c.sameRecords(ctx, c.db) })
 }
 
 func (c *cycle) send(ctx context.Context, cl *gateway.Client, g *api.NATGateway, a *api.NATMapping, v *responsibility, f mapping.Facts, check func() bool) error {

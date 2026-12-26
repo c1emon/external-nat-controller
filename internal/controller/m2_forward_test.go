@@ -185,9 +185,12 @@ func (l *labM2) withdraw(x endpointM2) {
 	l.gone(x.app)
 	l.gone(&core.Secret{ObjectMeta: labObject(prefix + string(x.app.UID))})
 }
-func (l *labM2) forward() {
+func (l *labM2) forward(stage string) {
 	x := l.apply("a", vipA, "A")
 	l.verified(x)
+	if stage == "handoff" {
+		x = l.compete(x)
+	}
 	l.withdraw(x)
 	l.empty()
 	l.pf("")

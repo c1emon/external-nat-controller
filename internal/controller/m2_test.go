@@ -39,7 +39,7 @@ type labM2 struct {
 
 func TestM2(t *testing.T) {
 	stage := os.Getenv("ENAT_M2")
-	if stage != "access" && stage != "forward" {
+	if stage != "access" && stage != "forward" && stage != "handoff" {
 		t.Skip("requires the disposable M2 lab")
 	}
 	links, err := net.Interfaces()
@@ -71,7 +71,7 @@ func TestM2(t *testing.T) {
 		must(t, err)
 		defer l.events.Stop()
 		defer l.abortMappings()
-		l.forward()
+		l.forward(stage)
 	} else {
 		l.empty()
 	}

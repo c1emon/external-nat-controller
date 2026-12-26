@@ -32,6 +32,7 @@ func namedDevice(t *testing.T, c client.Client, cfg gateway.Config, cred gateway
 	sec := &core.Secret{
 		ObjectMeta: meta.ObjectMeta{Name: secret, Namespace: "default", Annotations: map[string]string{
 			p + "provider": cred.Provider, p + "host": cred.Host, p + "port": strconv.Itoa(int(cred.Port)), p + "ca-ref": cred.CARef,
+			p + "tls-server-name": cred.TLSServerName,
 		}},
 		Type: core.SecretTypeBasicAuth, StringData: map[string]string{"username": cred.Username, "password": cred.Password},
 	}

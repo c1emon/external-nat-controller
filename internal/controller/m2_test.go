@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/apimachinery/pkg/watch"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 )
@@ -33,10 +34,12 @@ type labM2 struct {
 	ctx    context.Context
 	k      client.Client
 	device *gateway.Client
+	events watch.Interface
 }
 
 func TestM2(t *testing.T) {
-	if os.Getenv("ENAT_M2") != "access" {
+	stage := os.Getenv("ENAT_M2")
+	if stage != "access" && stage != "forward" {
 		t.Skip("requires the disposable M2 lab")
 	}
 	links, err := net.Interfaces()
@@ -61,7 +64,17 @@ func TestM2(t *testing.T) {
 	eventually(t, "webhook", func() bool { return hook.StartedChecker()(nil) == nil })
 	l.create(&core.ConfigMap{ObjectMeta: labObject(PolicyName), Data: map[string]string{"policy.yaml": "defaultFamilies: [IPv4]\nvipReservation: {default: Independent}"}})
 	l.confirm(g)
-	l.empty()
+	if stage != "access" {
+		wc, err := client.NewWithWatch(cfg, client.Options{Scheme: m.GetScheme()})
+		must(t, err)
+		l.events, err = wc.Watch(l.ctx, &core.SecretList{}, client.InNamespace("default"), client.HasLabels{purpose})
+		must(t, err)
+		defer l.events.Stop()
+		defer l.abortMappings()
+		l.forward()
+	} else {
+		l.empty()
+	}
 }
 
 func labObject(name string) metav1.ObjectMeta {
@@ -132,10 +145,8 @@ func (l *labM2) preflight() {
 
 func (l *labM2) empty() {
 	l.Helper()
-	s, err := l.device.Status(l.ctx)
-	must(l.T, err)
-	v, err := l.device.Observe(l.ctx)
-	must(l.T, err)
+	s := readLab(l, l.device.Status)
+	v := readLab(l, l.device.Observe)
 	if !clearView(v) || !protected(v.Protection) || len(v.Mappings) != 0 || s.Health != "Ready" || !protected(s.Protection) || s.Usage.Mappings == nil || *s.Usage.Mappings != 0 || s.Usage.Endpoints == nil || *s.Usage.Endpoints != 0 || s.Revision == nil || v.Revision == nil || *s.Revision != *v.Revision {
 		l.Fatal("expected healthy empty device")
 	}
@@ -161,4 +172,26 @@ func (l *labM2) confirm(g *api.NATGateway) {
 		return g.Status.ConfirmedBy == string(a.UID) && condition("AccessConfirmed") && condition("Ready")
 	})
 	l.Log("M2.2 gateway identity and confirmation passed")
+}
+
+// This observer runs alongside the controller. Retry only a temporary 503
+// on an independent read, respecting the gateway's retry window.
+func readLab[T gateway.Status | gateway.Observation](l *labM2, read func(context.Context) (T, error)) T {
+	l.Helper()
+	for i := 0; ; i++ {
+		result, err := read(l.ctx)
+		if err == nil {
+			return result
+		}
+		h, ok := err.(*gateway.HTTPError)
+		if !ok || h.Status != 503 || i >= 2 {
+			l.Fatal(err)
+		}
+		delay := max(time.Second, time.Until(h.Retry.All))
+		if delay > 10*time.Second {
+			l.Fatal("gateway retry exceeds lab window")
+		}
+		l.Log("observer 503, retrying read after", delay)
+		time.Sleep(delay)
+	}
 }

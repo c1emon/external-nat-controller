@@ -63,7 +63,7 @@ func (e *Engine) submit(ctx context.Context, cl *gateway.Client, g *api.NATGatew
 		}
 		for _, rec := range db {
 			for _, old := range rec.Entries {
-				if old != v && old.Op != nil && old.Op.Pending || old.risky() {
+				if old.Owner.GatewayUID == v.Owner.GatewayUID && (old != v && old.Op != nil && old.Op.Pending || old.risky()) {
 					return nil
 				}
 			}

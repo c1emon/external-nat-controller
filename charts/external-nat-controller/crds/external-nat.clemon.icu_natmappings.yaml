@@ -176,12 +176,16 @@ spec:
               decisions:
                 items:
                   properties:
+                    desiredMode:
+                      type: string
                     eligible:
                       type: string
                     index:
                       format: int32
                       type: integer
                     reason:
+                      type: string
+                    reservationMode:
                       type: string
                   required:
                   - index

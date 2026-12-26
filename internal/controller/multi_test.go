@@ -1,0 +1,131 @@
+//go:build integration
+
+package controller
+
+import (
+	"testing"
+
+	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	"external-nat.clemon.icu/controller/internal/gateway/gatewaytest"
+	core "k8s.io/api/core/v1"
+	errors "k8s.io/apimachinery/pkg/api/errors"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+func TestTwoGatewayHandoff(t *testing.T) {
+	e, g, d := emptyDevice(t)
+	ctx := t.Context()
+	c := e.Client
+	other := gatewaytest.New()
+	cfg, auth := gatewaytest.TLS(t, other)
+	cfg.CARef = "other-ca"
+	auth.CARef = cfg.CARef
+	h := namedDevice(t, c, cfg, auth, "other", "second")
+	must(t, c.Create(ctx, h))
+	identity(h)
+	h.Status.ConfirmedBy = "test"
+	must(t, c.Status().Update(ctx, h))
+	policy := &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Namespace: "default", Name: PolicyName}}
+	mode := func(name string) {
+		policy.Data = map[string]string{"policy.yaml": "defaultFamilies: [IPv4]\nvipReservation: {default: " + name + "}"}
+		if policy.UID == "" {
+			must(t, c.Create(ctx, policy))
+		} else {
+			must(t, c.Update(ctx, policy))
+		}
+	}
+	mode("Cooperative")
+	svc := &core.Service{ObjectMeta: meta.ObjectMeta{Namespace: "default", Name: "web"}, Spec: core.ServiceSpec{Type: "LoadBalancer", Ports: []core.ServicePort{{Port: 443}}}}
+	must(t, c.Create(ctx, svc))
+	svc.Status.LoadBalancer.Ingress = []core.LoadBalancerIngress{{IP: "192.0.2.1"}}
+	must(t, c.Status().Update(ctx, svc))
+	app := func(gw *api.NATGateway) *api.NATMapping {
+		port := intstr.FromInt(8443)
+		a := &api.NATMapping{ObjectMeta: meta.ObjectMeta{Namespace: "default", Name: gw.Name}, Spec: api.NATMappingSpec{Gateway: api.Name(gw.Name), ServiceRef: api.ServiceReference{Name: api.Name(svc.Name)}, Mappings: []api.MappingGroup{{ExternalPorts: &port}}}}
+		must(t, c.Create(ctx, a))
+		return a
+	}
+	a, b := app(g), app(h)
+	step := func(gw *api.NATGateway, m *api.NATMapping) {
+		t.Helper()
+		must(t, c.Get(ctx, client.ObjectKeyFromObject(gw), gw))
+		batch := Batch{Name: gw.Name, Gateway: gw}
+		if err := c.Get(ctx, client.ObjectKeyFromObject(m), m); err == nil {
+			batch.Mappings = []api.NATMapping{*m}
+		} else if !errors.IsNotFound(err) {
+			t.Fatal(err)
+		}
+		_, err := e.process(ctx, batch, Options{writeGateways: []string{"edge", "other"}})
+		must(t, err)
+	}
+	get := func() *api.VIPReservation {
+		t.Helper()
+		var l api.VIPReservationList
+		must(t, c.List(ctx, &l))
+		if len(l.Items) == 0 {
+			return nil
+		}
+		if len(l.Items) != 1 {
+			t.Fatal("duplicate reservations")
+		}
+		return &l.Items[0]
+	}
+	signal := func(x *api.VIPReservation, result string) {
+		x.Status = api.VIPReservationStatus{ObservedGeneration: x.Generation, RequestID: string(x.Spec.RequestID), Result: result}
+		must(t, c.Status().Update(ctx, x))
+	}
+	writes := func(d *gatewaytest.Device) int {
+		n := 0
+		for _, v := range d.Calls() {
+			if v == "apply" {
+				n++
+			}
+		}
+		return n
+	}
+	step(g, a)
+	step(h, b)
+	x := get()
+	if x == nil || writes(d)+writes(other) != 0 {
+		t.Fatal("early write")
+	}
+	signal(x, "Reserved")
+	for range 3 {
+		step(g, a)
+		step(h, b)
+	}
+	if writes(d) != 1 || writes(other) != 1 || get().UID != x.UID {
+		t.Fatal("not shared", writes(d), writes(other))
+	}
+	mode("Independent")
+	step(g, a)
+	step(h, b)
+	must(t, c.Get(ctx, client.ObjectKeyFromObject(a), a))
+	if len(a.Status.Decisions) == 0 || a.Status.Decisions[0].Reason != "ReservationModeChangePending" || get().Spec.Intent != "Reserve" {
+		t.Fatal("mode transition", a.Status.Decisions)
+	}
+	must(t, c.Delete(ctx, a))
+	for range 4 {
+		step(g, a)
+	}
+	if get().Spec.Intent != "Reserve" || writes(d) != 2 || writes(other) != 1 {
+		t.Fatal("premature release")
+	}
+	must(t, c.Delete(ctx, b))
+	for range 4 {
+		step(h, b)
+	}
+	x = get()
+	if x == nil || x.Spec.Intent != "Release" || writes(other) != 2 {
+		t.Fatal("missing last release")
+	}
+	signal(x, "Released")
+	for range 3 {
+		step(h, b)
+	}
+	if get() != nil {
+		t.Fatal("stuck release")
+	}
+}

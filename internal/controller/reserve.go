@@ -43,36 +43,11 @@ func (e *Engine) reservation(ctx context.Context, c mapping.Candidate) (*api.VIP
 	return &x, nil
 }
 
-func (db inventory) share(c mapping.Candidate) (*responsibility, bool) {
-	var ref *responsibility
-	for _, r := range db {
-		for _, v := range r.Entries {
-			if v.Owner.GatewayUID != c.Owner.GatewayUID {
-				return nil, false
-			}
-			if v.Owner.MappingUID == c.Owner.MappingUID && v.Owner.ServiceUID != c.Owner.ServiceUID {
-				return nil, false
-			}
-			if endpointName(v.Candidate) != endpointName(c) {
-				continue
-			}
-			if v.Owner.ServiceUID != c.Owner.ServiceUID || v.Owner.Class != c.Owner.Class || v.Reservation != c.Reservation || v.Cleaning || v.Invalidated {
-				return nil, false
-			}
-			if ref != nil && (ref.RequestID != v.RequestID || ref.ReservationUID != v.ReservationUID) {
-				return nil, false
-			}
-			ref = v
-		}
-	}
-	return ref, true
-}
-
 // Called under the single writer's serialization. Never wait for LB status.
 func (e *Engine) prepare(ctx context.Context, db inventory, a *api.NATMapping, p mapping.Plan, current func() bool) error {
 	r := db[p.Owner.MappingUID]
 	ref, ok := db.share(p.Candidate)
-	if !ok || !started(a, r) || !current() {
+	if !ok || !started(a, r) || !current() || !e.endpointSafe(ctx, endpointName(p.Candidate)) {
 		return nil
 	}
 	id := p.Mapping.MappingID
@@ -188,7 +163,7 @@ func (e *Engine) bind(ctx context.Context, r *record, v *responsibility, x *api.
 }
 
 func (e *Engine) protected(ctx context.Context, v *responsibility) bool {
-	if v.Cleaning || v.Creating || v.Invalidated {
+	if v.Cleaning || v.Creating || v.Invalidated || !e.endpointSafe(ctx, endpointName(v.Candidate)) {
 		return false
 	}
 	x, err := e.reservation(ctx, v.Candidate)

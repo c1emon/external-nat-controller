@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
@@ -12,6 +13,7 @@ import (
 )
 
 type cycle struct {
+	serialized   bool
 	writeEnabled bool // Only the explicit isolated gateway may run protected operations.
 	usable       bool
 	submitted    bool
@@ -61,7 +63,8 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (after time.Du
 		return 0, nil
 	}
 	c := &cycle{Engine: e, batch: b, db: db, snap: snap, refs: &authVersions{},
-		writeEnabled: e.writer != nil && b.Name == o.writeGateway,
+		serialized:   e.writer != nil,
+		writeEnabled: e.writer != nil && (b.Name == o.writeGateway || slices.Contains(o.writeGateways, b.Name)),
 		input:        mapping.Input{Gateway: b.Gateway, Current: snap.Current, PolicyVersion: snap.Version, Old: db.Prior(b.Name)},
 	}
 	if o.History != nil {
@@ -239,7 +242,24 @@ func (c *cycle) runManagementRound(ctx context.Context) error {
 	if c.writeEnabled {
 		run = func(cl *gateway.Client, f mapping.Facts) error { return c.run(ctx, cl, f) }
 	}
+	// Gateway reads do not hold the cross-gateway journal lock. The work
+	// queue serializes a gateway key. Reacquire before decisions, then
+	// compare the inventory and all dependency versions in run.
+	locked := c.serialized
+	if locked {
+		c.serial.Unlock()
+		if run != nil {
+			run = func(cl *gateway.Client, f mapping.Facts) error {
+				c.serial.Lock()
+				locked = false
+				return c.run(ctx, cl, f)
+			}
+		}
+	}
 	facts, err := c.managed(ctx, g, c.input.Requests, c.refs, run)
+	if locked {
+		c.serial.Lock()
+	}
 	if err != nil || !c.refs.current(ctx, c.Engine, g) {
 		return c.fallback(ctx)
 	}

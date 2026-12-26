@@ -182,6 +182,13 @@ func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping
 			decision.Eligible = "False"
 			continue
 		}
+		if p.Mapping.MappingID != "" {
+			if prior := db.mode(p.Candidate); prior != "" && prior != p.Reservation && p.Reservation != "" {
+				decision.ReservationMode = prior
+				decision.DesiredMode = p.Reservation
+				decision.Reason = "ReservationModeChangePending"
+			}
+		}
 		if rec == nil {
 			continue
 		}

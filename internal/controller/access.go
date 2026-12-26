@@ -36,7 +36,7 @@ func endpointAvailable(ctx context.Context, r client.Reader, g *api.NATGateway) 
 
 func locked(s api.NATGatewayStatus) bool {
 	now := time.Now()
-	return s.PendingAction != "" || s.PendingRound != "" || s.Paused || s.Retiring || s.DeviceRetiring && !s.Retired || s.AllUntil != nil && s.AllUntil.Time.After(now) || s.WriteUntil != nil && s.WriteUntil.Time.After(now)
+	return len(s.UnsafeEndpoints) > 0 || s.PendingAction != "" || s.PendingRound != "" || s.Paused || s.Retiring || s.DeviceRetiring && !s.Retired || s.AllUntil != nil && s.AllUntil.Time.After(now) || s.WriteUntil != nil && s.WriteUntil.Time.After(now)
 }
 
 func groups(s api.NATGatewaySpec) map[api.GroupName]api.ExternalIPGroup {

@@ -37,6 +37,7 @@ type History interface {
 type Options struct {
 	// Only isolated integration harnesses select a writable gateway.
 	writeGateway          string
+	writeGateways         []string
 	Namespace, Controller string
 	History               History
 	OnPlans               func(string, []mapping.Plan)

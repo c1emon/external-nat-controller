@@ -381,6 +381,10 @@ spec:
                 type: string
               roundTerm:
                 type: string
+              unsafeEndpoints:
+                items:
+                  type: string
+                type: array
               writeUntil:
                 format: date-time
                 type: string

@@ -51,6 +51,7 @@ func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) er
 	g := c.batch.Gateway
 	prev := g.DeepCopy().Status
 	captureIncidents(g, f)
+	trackUnsafe(g, f)
 	if err := c.save(ctx, g, prev); err != nil {
 		return err
 	}
@@ -166,7 +167,7 @@ func (c *cycle) observeEntries(ctx context.Context, f mapping.Facts, plans []map
 }
 
 func (c *cycle) exit(ctx context.Context, f mapping.Facts) error {
-	if f.InvalidatedRead {
+	if f.InvalidatedRead || c.batch.Gateway != nil && c.batch.Gateway.Status.PendingRound != "" {
 		return nil
 	}
 	var plans []mapping.Plan

@@ -11,27 +11,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-func (db inventory) handoff(v *responsibility) (shared, safe bool) {
-	for _, r := range db {
-		for _, other := range r.Entries {
-			if other == v {
-				continue
-			}
-			if other.Op != nil && other.Op.Pending || other.CreateOp != nil && other.CreateOp.Pending || other.Owner.GatewayUID != v.Owner.GatewayUID || other.risky() {
-				return false, false
-			}
-			if endpointName(other.Candidate) != endpointName(v.Candidate) {
-				continue
-			}
-			if other.Creating || other.Reservation != v.Reservation || other.Owner.ServiceUID != v.Owner.ServiceUID || other.ReservationUID != v.ReservationUID || other.RequestID != v.RequestID {
-				return false, false
-			}
-			shared = true
-		}
-	}
-	return shared, true
-}
-
 func releaseID(x *api.VIPReservation) string {
 	parts := strings.Split(x.Annotations[releaseKey], "/")
 	if len(parts) != 3 || parts[0] != string(x.UID) || parts[1] == "" || parts[2] == "" || parts[1] == parts[2] {
@@ -51,12 +30,12 @@ func (e *Engine) handoff(ctx context.Context, db inventory, r *record, v *respon
 		return nil
 	}
 	for _, d := range o.Mappings {
-		if len(d.Deviations) > 0 || d.Mapping.MappingID == v.Mapping.MappingID {
+		if unresolved(d.Deviations) || d.Mapping.MappingID == v.Mapping.MappingID {
 			return nil
 		}
 	}
 	shared, safe := db.handoff(v)
-	if !safe || !e.sameRecords(ctx, db) {
+	if !safe || !e.sameRecords(ctx, db) || !e.endpointSafe(ctx, endpointName(v.Candidate)) {
 		return nil
 	}
 	if !shared && v.Reservation == "Cooperative" {
@@ -80,6 +59,7 @@ func (e *Engine) handoff(ctx context.Context, db inventory, r *record, v *respon
 				return nil
 			}
 			if !releasing(x) {
+				x.Annotations[purpose] = r.Gateway
 				x.Annotations[releaseKey] = string(x.UID) + "/" + v.RequestID + "/" + fresh()
 				if !e.writer.check(ctx) {
 					return errSync
@@ -132,12 +112,12 @@ next:
 		}
 		for _, r := range db {
 			for _, v := range r.Entries {
-				if r.Gateway != name || v.Op != nil && v.Op.Pending || v.CreateOp != nil && v.CreateOp.Pending || endpointName(v.Candidate) == x.Name || v.risky() {
+				if endpointName(v.Candidate) == x.Name || affectsEndpoint(v, x.Name) {
 					continue next
 				}
 			}
 		}
-		if !e.sameRecords(ctx, db) || !e.writer.check(ctx) {
+		if !e.sameRecords(ctx, db) || !e.writer.check(ctx) || !e.endpointSafe(ctx, x.Name) {
 			return errSync
 		}
 		if x.Annotations[termKey] != e.writer.term {
@@ -202,7 +182,7 @@ func (e *Engine) finishGateway(ctx context.Context, g *api.NATGateway, db invent
 			return nil
 		}
 	}
-	if g.Status.PendingRound != "" || until(g.Status.AllUntil).After(time.Now()) || until(g.Status.WriteUntil).After(time.Now()) || !e.sameRecords(ctx, db) {
+	if locked(g.Status) || until(g.Status.AllUntil).After(time.Now()) || until(g.Status.WriteUntil).After(time.Now()) || !e.sameRecords(ctx, db) {
 		return nil
 	}
 	return e.mark(ctx, g, false)

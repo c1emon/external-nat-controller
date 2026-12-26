@@ -87,6 +87,7 @@ type Isolation struct {
 	ConfirmedBy string   `json:"confirmedBy,omitempty"`
 }
 type NATGatewayStatus struct {
+	UnsafeEndpoints    []string           `json:"unsafeEndpoints,omitempty"`
 	RetirementUID      string             `json:"retirementUID,omitempty"`
 	RoundTerm          string             `json:"roundTerm,omitempty"`
 	Isolation          *Isolation         `json:"isolation,omitempty"`
@@ -187,9 +188,11 @@ type ActionEntry struct {
 }
 
 type Decision struct {
-	Eligible string `json:"eligible,omitempty"`
-	Index    int32  `json:"index"`
-	Reason   string `json:"reason"`
+	ReservationMode string `json:"reservationMode,omitempty"`
+	DesiredMode     string `json:"desiredMode,omitempty"`
+	Eligible        string `json:"eligible,omitempty"`
+	Index           int32  `json:"index"`
+	Reason          string `json:"reason"`
 }
 
 type MappingResult struct {

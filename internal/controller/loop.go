@@ -93,14 +93,18 @@ func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) er
 		if v == nil || v.RetryAfter.After(time.Now()) || v.Cleaning || v.Reservation != p.Reservation || !c.protected(ctx, v) {
 			continue
 		}
-		if p.Reason == "Existing" && !v.restorable(f) {
+		if p.Reason == "Existing" && (!v.restorable(f) || v.Op.RetryAfter.After(time.Now())) {
 			continue
 		}
 		q := c.request(r.AppUID)
-		if q.App == nil || !eligible(q, v, f, plans, c.snap.Current) {
+		candidate := *v
+		if v.sameRestore(f) {
+			candidate.Op = nil
+		}
+		if q.App == nil || !eligible(q, &candidate, f, plans, c.snap.Current) {
 			continue
 		}
-		if err := c.send(ctx, cl, g, q.App, v, f, check); err != nil || c.submitted || v.Rejection != "RequestTooLarge" {
+		if err := c.send(ctx, cl, g, q.App, v, f, check); err != nil || c.submitted {
 			return err
 		}
 	}

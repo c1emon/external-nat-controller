@@ -137,7 +137,8 @@ func (v *responsibility) recordReceipt(out gateway.Receipt, err error, now time.
 	case "Rejected", "Failed":
 		if op.Kind == "Restore" && len(out.Risks) == 0 && len(result.Effects) == 0 {
 			op.RetryAfter = now.Add(30 * time.Second)
-			return true
+			op.Pending = op.Rechecked
+			return false
 		}
 		if op.Kind == "Create" && result.MappingVersion == nil && len(out.Risks) == 0 && len(result.Effects) == 0 {
 			v.Base = ""

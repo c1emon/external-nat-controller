@@ -91,7 +91,7 @@ func (in Input) gate(r Request, c Candidate) string {
 	if in.Facts.Revision == "" {
 		return "Unknown"
 	}
-	if slices.Contains(s.Frozen, "*") || slices.Contains(s.Frozen, string(c.Group)) || slices.Contains(s.Frozen, c.Owner.GroupID) {
+	if slices.Contains(s.Frozen, "*") || slices.Contains(s.Frozen, string(c.Group)) {
 		return "Frozen"
 	}
 	return ""

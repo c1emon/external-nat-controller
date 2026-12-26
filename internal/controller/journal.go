@@ -19,6 +19,7 @@ const prefix = "external-nat-mapping-"
 const purpose = "external-nat.clemon.icu/mapping"
 
 type operation struct {
+	Rechecked                                          bool `json:",omitempty"`
 	ID, Term, Round, Kind, Expected, Outcome, Revision string
 	Pending                                            bool
 	Effects                                            []string

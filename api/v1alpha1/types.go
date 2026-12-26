@@ -61,15 +61,17 @@ type FreezeControl struct {
 }
 
 type PauseIncident struct {
-	ID        string `json:"id"`
-	EventID   string `json:"eventID,omitempty"`
-	Reason    string `json:"reason"`
-	ActionUID string `json:"actionUID,omitempty"`
-	Expected  string `json:"expected,omitempty"`
-	Term      string `json:"term,omitempty"`
+	Evidence  []string `json:"evidence,omitempty"`
+	ID        string   `json:"id"`
+	EventID   string   `json:"eventID,omitempty"`
+	Reason    string   `json:"reason"`
+	ActionUID string   `json:"actionUID,omitempty"`
+	Expected  string   `json:"expected,omitempty"`
+	Term      string   `json:"term,omitempty"`
 }
 
 type NATGatewayStatus struct {
+	Acknowledged       []string           `json:"acknowledged,omitempty"`
 	Incidents          []PauseIncident    `json:"incidents,omitempty"`
 	FreezeControls     []FreezeControl    `json:"freezeControls,omitempty"`
 	ActionReceipt      string             `json:"actionReceipt,omitempty"`

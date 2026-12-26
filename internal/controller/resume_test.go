@@ -60,6 +60,10 @@ func TestResumeWithoutJournal(t *testing.T) {
 	}
 	x := &api.NATGatewayAction{ObjectMeta: meta.ObjectMeta{Name: "resume"}, Spec: api.NATGatewayActionSpec{Action: "Resume", Gateway: "edge", IncidentID: api.ActionID(g.Status.Incidents[0].ID)}}
 	must(t, e.Client.Create(ctx, x))
+	// Crash after durable registration and before the first send.
+	g.Status.Incidents[0].ActionUID = string(x.UID)
+	g.Status.Incidents[0].Expected = g.Status.Revision
+	must(t, e.Client.Status().Update(ctx, g))
 	drive(t, e, g)
 	if !g.Status.Paused || g.Status.Incidents[0].Expected == "" {
 		t.Fatal("lost response must stay pending")

@@ -56,10 +56,14 @@ func probe(ctx context.Context, r reads, requests []mapping.Request) mapping.Fac
 	rev := *cap.Revision
 	same := func(h g.Header) bool { return h.Revision != nil && *h.Revision == rev }
 	status, err := r.Status(ctx)
-	if failed(err) || !same(status.Header) {
+	if failed(err) {
 		return f
 	}
 	f.Status = status
+	if !same(status.Header) {
+		f.InvalidatedRead = true
+		return f
+	}
 	obs, err := r.Observe(ctx)
 	if failed(err) {
 		return f
@@ -140,7 +144,7 @@ func probe(ctx context.Context, r reads, requests []mapping.Request) mapping.Fac
 			return f
 		}
 		out, err := r.Check(ctx, in)
-		partial = err == g.ErrProtocol
+		partial = partial || err == g.ErrProtocol
 		if err != g.ErrProtocol && failed(err) || !same(out.Header) {
 			f.Decisions = nil
 			f.Revision = ""

@@ -58,12 +58,12 @@ func (e *Engine) submit(ctx context.Context, cl *gateway.Client, g *api.NATGatew
 		if restore && (!v.restorable(f) || previous.RetryAfter.After(time.Now())) {
 			return nil
 		}
-		if _, ok := db.share(v.Candidate); !ok || !started(a, r) || previous != nil && previous.Pending || !e.protected(ctx, v) || !fits(a, r, 0) {
+		if _, ok := db.share(v.Candidate); !ok || !started(a, r) || previous != nil && previous.Pending && !v.sameRestore(f) || !e.protected(ctx, v) || !fits(a, r, 0) {
 			return nil
 		}
 		for _, rec := range db {
 			for _, old := range rec.Entries {
-				if old.Op != nil && old.Op.Pending || old.risky() {
+				if old != v && old.Op != nil && old.Op.Pending || old.risky() {
 					return nil
 				}
 			}
@@ -71,6 +71,10 @@ func (e *Engine) submit(ctx context.Context, cl *gateway.Client, g *api.NATGatew
 		op.Kind = "Create"
 		if restore {
 			op.Kind = "Restore"
+			if v.sameRestore(f) {
+				op.ID = previous.ID
+				op.Rechecked = true
+			}
 		}
 		req.Upsert = append(req.Upsert, gateway.Upsert{Intent: op.Kind, Mapping: v.Mapping})
 	} else {

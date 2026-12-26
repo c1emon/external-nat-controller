@@ -12,7 +12,7 @@ func freezeControls(g *api.NATGateway) {
 	s.FreezeControls = nil
 	add := func(scope, group string) {
 		action := "Freeze"
-		if slices.Contains(s.Frozen, scope) || group != "" && slices.Contains(s.Frozen, group) {
+		if slices.Contains(s.Frozen, scope) {
 			action = "Unfreeze"
 		}
 		control := api.FreezeControl{Scope: scope, GroupID: group, Action: action}
@@ -32,7 +32,7 @@ func freezeControls(g *api.NATGateway) {
 		add(string(v.Name), v.GroupID)
 	}
 	s.Frozen = slices.DeleteFunc(slices.Clone(s.Frozen), func(scope string) bool {
-		return !slices.ContainsFunc(s.FreezeControls, func(v api.FreezeControl) bool { return scope == v.Scope || scope == v.GroupID })
+		return !slices.ContainsFunc(s.FreezeControls, func(v api.FreezeControl) bool { return scope == v.Scope })
 	})
 }
 
@@ -51,7 +51,7 @@ func changeFreeze(g *api.NATGateway, spec api.NATGatewayActionSpec) bool {
 		if v.Action == "Freeze" {
 			s.Frozen = append(slices.Clone(s.Frozen), scope)
 		} else {
-			s.Frozen = slices.DeleteFunc(slices.Clone(s.Frozen), func(x string) bool { return x == scope || x == v.GroupID })
+			s.Frozen = slices.DeleteFunc(slices.Clone(s.Frozen), func(x string) bool { return x == scope })
 		}
 		freezeControls(g)
 		return true

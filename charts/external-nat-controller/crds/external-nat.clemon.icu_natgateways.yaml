@@ -204,6 +204,10 @@ spec:
             x-kubernetes-preserve-unknown-fields: true
           status:
             properties:
+              acknowledged:
+                items:
+                  type: string
+                type: array
               actionReceipt:
                 type: string
               allUntil:
@@ -319,6 +323,10 @@ spec:
                       type: string
                     eventID:
                       type: string
+                    evidence:
+                      items:
+                        type: string
+                      type: array
                     expected:
                       type: string
                     id:

@@ -18,7 +18,7 @@ func unresolved(ds []gateway.Deviation) bool {
 // deviation remains in the audit view until the device accepts Restore.
 func (v *responsibility) restorable(f mapping.Facts) bool {
 	o := f.Observation
-	if v.Version == "" || v.Phase != "Stopped" || v.Cleaning || v.risky() || v.Op == nil || v.Op.Pending || v.Op.Kind == "Delete" ||
+	if v.Version == "" || v.Phase != "Stopped" || v.Cleaning || v.risky() || v.Op == nil || v.Op.Pending && !v.sameRestore(f) || v.Op.Kind == "Delete" ||
 		f.Decisions[v.Mapping.MappingID] != "Allow" || o.Revision == nil || *o.Revision != f.Revision || !clearView(o) {
 		return false
 	}
@@ -40,6 +40,9 @@ func (v *responsibility) restorable(f mapping.Facts) bool {
 	return false
 }
 
+func (v *responsibility) sameRestore(f mapping.Facts) bool {
+	return v.Op != nil && v.Op.Kind == "Restore" && v.Op.Pending && v.Op.Expected == f.Revision && v.Phase == "Stopped"
+}
 func (v *responsibility) restored(base, version string) {
 	v.Base = base
 	v.accepted(version)

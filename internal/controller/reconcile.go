@@ -229,6 +229,11 @@ func (c *cycle) runManagementRound(ctx context.Context) error {
 		return c.fallback(ctx)
 	}
 	if facts.InvalidatedRead {
+		prev := g.DeepCopy().Status
+		captureIncidents(g, facts)
+		if err := c.save(ctx, g, prev); err != nil {
+			return err
+		}
 		facts = mapping.Facts{InvalidatedRead: true, Reason: "GatewayUnknown", Capabilities: facts.Capabilities}
 		c.after = time.Second
 	}

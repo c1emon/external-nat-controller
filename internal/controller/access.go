@@ -224,11 +224,6 @@ func frozenChange(old api.NATGateway, next api.NATGatewaySpec) bool {
 		if all || slices.Contains(frozen, string(group)) {
 			return true
 		}
-		for _, id := range old.Status.ExternalIPGroups {
-			if id.Name == group && slices.Contains(frozen, id.GroupID) {
-				return true
-			}
-		}
 		return false
 	}
 	for _, family := range []api.Family{"IPv4", "IPv6"} {

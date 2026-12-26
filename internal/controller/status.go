@@ -248,6 +248,9 @@ func (v *responsibility) mappingResult(p mapping.Plan, f mapping.Facts, decision
 			if entry.Commit == mapping.No {
 				applied = mapping.No
 			}
+			if decision.Eligible == "False" && !v.risky() && !evidence.Uncertain && entry.Runtime == mapping.Yes {
+				runtime = mapping.Yes
+			}
 			if v.Phase == "Active" && applied == mapping.Yes && decision.Eligible == "True" && !v.risky() && !evidence.Uncertain &&
 				h.Runtime == mapping.Yes && h.InvalidatedAt.IsZero() &&
 				entry.Runtime == mapping.Yes && entry.CheckedAt.Equal(h.CheckedAt) {

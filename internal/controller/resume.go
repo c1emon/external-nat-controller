@@ -30,9 +30,10 @@ func captureIncidents(g *api.NATGateway, f mapping.Facts) {
 			if event.Reason == "PortViolation" || event.Reason == "IsolationViolation" {
 				reason = event.Reason
 			}
-			s.Incidents = append(s.Incidents, api.PauseIncident{ID: fresh(), EventID: event.EventID, Reason: reason})
+			s.Incidents = append(s.Incidents, api.PauseIncident{ID: fresh(), EventID: event.EventID, Reason: reason, Evidence: eventEvidence(event, f)})
 		}
 	}
+	captureViolations(s, f)
 	// An older controller persisted only the pause bit. Keep the local
 	// restriction until an administrator verifies a complete device view.
 	if s.Paused && len(s.Incidents) == 0 {
@@ -116,7 +117,8 @@ func (c *cycle) resume(ctx context.Context, cl *gateway.Client, f mapping.Facts)
 		if !writable(g, f, false) || f.Capabilities.Compatibility != "Full" || s.ConfirmedBy == "" || s.DeviceRetiring || *f.Status.Protection.Retiring || *f.Observation.Protection.Retiring || *f.Status.Protection.EmergencyDisabled || *f.Observation.Protection.EmergencyDisabled {
 			return nil
 		}
-		if item.Expected != "" && gateway.Compare(f.Revision, item.Expected) <= 0 {
+		// A fresh paired read still shows the same event. Only one CAS can resolve it.
+		if item.Expected != "" && gateway.Compare(f.Revision, item.Expected) < 0 {
 			continue
 		}
 		prev := g.DeepCopy().Status
@@ -148,6 +150,11 @@ func (c *cycle) resumeReceipt(ctx context.Context, index int, success bool) erro
 	s := &g.Status
 	s.PendingAction = s.Incidents[index].ActionUID
 	if success {
+		for _, key := range s.Incidents[index].Evidence {
+			if !slices.Contains(s.Acknowledged, key) {
+				s.Acknowledged = append(s.Acknowledged, key)
+			}
+		}
 		s.Incidents = slices.Delete(s.Incidents, index, index+1)
 		s.Paused = len(s.Incidents) != 0
 		s.ActionReceipt = "Resumed"

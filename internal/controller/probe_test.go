@@ -14,6 +14,26 @@ import (
 	"testing"
 )
 
+func TestIncidentDuringProbe(t *testing.T) {
+	d := gatewaytest.New()
+	cfg, auth := gatewaytest.TLS(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "status") {
+			d.Incident("late", false)
+		}
+		d.ServeHTTP(w, r)
+	}))
+	cl, err := g.New(cfg, auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cl.Close()
+	f := probe(t.Context(), cl, nil)
+	gw := new(api.NATGateway)
+	captureIncidents(gw, f)
+	if !f.InvalidatedRead || !gw.Status.Paused {
+		t.Fatal("lost incident on revision change")
+	}
+}
 func TestProbe(t *testing.T) {
 	for _, tc := range []struct{ old, new, reason string }{
 		{"Full", "Full", ""}, {"Full", "Unsupported", "Unsupported"}, {"Full", "CleanupOnly", "CleanupOnly"}, {`"Read","Write"`, `"Read"`, "PermissionDenied"}, {`"TCP"`, `"UDP"`, "UnsupportedProfile"}, {`"revision":"10"`, `"revision":null`, "GatewayUnknown"}, {`"state":"Ready"`, `"state":"Unknown"`, "GatewayUnknown"}, {"batch", "409", "GatewayUnknown"}, {"batch", "missing", ""}, {"batch", "allow", ""},

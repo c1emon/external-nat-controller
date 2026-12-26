@@ -5,6 +5,16 @@ import (
 	"testing"
 )
 
+func TestGroupNamedLikeOtherID(t *testing.T) {
+	g := new(api.NATGateway)
+	g.Status.ExternalIPGroups = []api.GroupIdentity{{Name: "a", GroupID: "b"}, {Name: "b", GroupID: "c"}}
+	g.Status.Frozen = []string{"b"}
+	freezeControls(g)
+	if g.Status.FreezeControls[2].Action != "Freeze" || g.Status.FreezeControls[3].Action != "Unfreeze" {
+		t.Fatal("ambiguous scope")
+	}
+}
+
 func TestFreezeScopes(t *testing.T) {
 	g := new(api.NATGateway)
 	g.Status.ExternalIPGroups = []api.GroupIdentity{{Name: "wan", GroupID: "one"}}

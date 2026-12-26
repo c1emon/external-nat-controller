@@ -47,6 +47,12 @@ func (v *responsibility) inspect(o gateway.Observation, eligible bool) mapping.E
 	v.resolveRestore(o)
 	p := v.prior()
 	result := mapping.Inspect(p.Intent, o, &p.Evidence)
+	if result.Accepted == mapping.No || result.Accepted == mapping.Yes && len(result.Entries) == 0 && !result.Uncertain && mapping.CompleteCoverage(o.Coverage) {
+		for i := range v.History {
+			v.History[i].Commit = mapping.No
+			v.History[i].Runtime = mapping.Unknown
+		}
+	}
 	if result.Accepted == mapping.Yes {
 		v.accepted(result.MappingVersion)
 		v.Phase = result.Phase

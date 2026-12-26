@@ -10,11 +10,11 @@ import (
 	core "k8s.io/api/core/v1"
 )
 
-// Wait for the first delete receipt in the real Secret watch. A pending
-// Create for the successor before withdrawal is a failure, even if the
-// eventual data plane looks correct.
-func (l *labM2) deletionBefore(x, y endpointM2) string {
+// The receipt precedes a separate observation confirming withdrawal.
+// Reject successor operations before both are durable in the Secret.
+func (l *labM2) deletionBefore(x, y endpointM2, id string) string {
 	l.Helper()
+	var receipt *operation
 	timeout := time.After(8 * time.Second)
 	for {
 		select {
@@ -28,16 +28,23 @@ func (l *labM2) deletionBefore(x, y endpointM2) string {
 			}
 			r, err := decode(s)
 			must(l.T, err)
-			for _, v := range r.Entries {
+			for key, v := range r.Entries {
 				if v.Op == nil {
 					continue
 				}
 				if r.AppUID == string(y.app.UID) && v.Op.Kind == "Create" {
 					l.Fatal("premature reuse")
 				}
-				if r.AppUID == string(x.app.UID) && v.Op.Kind == "Delete" && !v.Op.Pending && v.Op.Outcome == "Deleted" {
+				if r.AppUID == string(x.app.UID) && key == id && v.Op.Kind == "Delete" && !v.Op.Pending && v.Op.Outcome == "Deleted" {
 					if v.risky() || !gateway.ValidVersion(v.Op.Revision) || !slices.Contains(v.Op.Effects, "WithdrawalVerified") {
 						l.Fatal("unconfirmed deletion")
+					}
+					if !v.Withdrawn {
+						receipt = v.Op
+						continue
+					}
+					if receipt == nil || receipt.ID != v.Op.ID || receipt.Revision != v.Op.Revision || !v.Cleaning {
+						l.Fatal("withdrawal not correlated with delete receipt")
 					}
 					return v.Op.Revision
 				}
@@ -48,24 +55,32 @@ func (l *labM2) deletionBefore(x, y endpointM2) string {
 	}
 }
 
-func (l *labM2) compete(x endpointM2) endpointM2 {
-	y := l.apply("b", vipB, "B")
+func (l *labM2) conflict(y endpointM2) {
+	l.Helper()
 	l.wait("conflicting rival", func() bool {
 		l.refresh(y)
-		return len(y.app.Status.Decisions) == 1 && y.app.Status.Decisions[0].Reason == "Conflict"
+		s := y.app.Status
+		return s.ObservedGeneration == y.app.Generation && len(s.Mappings) == 0 &&
+			len(s.Decisions) == 1 && s.Decisions[0].Reason == "Conflict" && s.Decisions[0].Eligible == "False"
 	})
+}
+
+func (l *labM2) compete(x endpointM2) endpointM2 {
+	id := x.app.Status.Mappings[0].MappingID
+	y := l.apply("b", vipB, "B")
+	l.conflict(y)
 	l.pf(x.vip)
 	l.traffic(x.banner)
 	l.Log("M2.4 rival Conflict, incumbent still receives new connections")
 	l.withdraw(x)
 	must(l.T, l.k.Delete(l.ctx, x.service))
 	l.gone(x.service)
-	l.successor(x, y)
+	l.successor(x, y, id)
 	return y
 }
 
-func (l *labM2) successor(x, y endpointM2) {
-	revision := l.deletionBefore(x, y)
+func (l *labM2) successor(x, y endpointM2, id string) {
+	revision := l.deletionBefore(x, y, id)
 	l.verified(y)
 	op := l.record(y).Entries[y.app.Status.Mappings[0].MappingID].Op
 	if gateway.Compare(op.Expected, revision) < 0 {

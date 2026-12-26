@@ -3,6 +3,7 @@
 package controller
 
 import (
+	"context"
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"external-nat.clemon.icu/controller/internal/mapping"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 func TestSubmit(t *testing.T) {
@@ -22,11 +24,33 @@ func TestSubmit(t *testing.T) {
 	ctx := t.Context()
 	r := db[string(a.UID)]
 	v := r.Entries[p.Mapping.MappingID]
+	checkedCreate := false
 	run := func(allow bool) {
 		count := 0
 		_, err := e.managed(ctx, g, nil, &authVersions{}, func(cl *gateway.Client, f mapping.Facts) error {
 			if f.Reason != "" {
 				t.Fatal(f.Reason)
+			}
+			before := cl.BeforeSend
+			cl.BeforeSend = func(ctx context.Context) bool {
+				if !before(ctx) {
+					return false
+				}
+				if !v.Cleaning {
+					var sec core.Secret
+					live := a.DeepCopy()
+					must(t, e.Reader.Get(ctx, client.ObjectKeyFromObject(a), live))
+					must(t, e.Reader.Get(ctx, client.ObjectKeyFromObject(r.secret), &sec))
+					saved, err := decode(&sec)
+					must(t, err)
+					entry := saved.Entries[p.Mapping.MappingID]
+					if !started(live, saved) || entry == nil || entry.Op == nil || v.Op == nil || entry.Op.ID != v.Op.ID ||
+						entry.Op.Kind != "Create" || !entry.Op.Pending || entry.Op.Outcome != "" || entry.Op.Expected != f.Revision {
+						t.Fatal("missing registration at send boundary")
+					}
+					checkedCreate = true
+				}
+				return true
 			}
 			return e.submit(ctx, cl, g, db, a, v, f, func() bool { count++; return allow || count == 1 })
 		})
@@ -37,7 +61,7 @@ func TestSubmit(t *testing.T) {
 		t.Fatal("aborted")
 	}
 	run(true)
-	if v.Version == "" || v.Op.Pending || v.Op.Kind != "Create" {
+	if !checkedCreate || v.Version == "" || v.Op.Pending || v.Op.Kind != "Create" {
 		t.Fatal("create")
 	}
 	run(true)

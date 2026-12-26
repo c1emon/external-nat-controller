@@ -35,6 +35,7 @@ type labM2 struct {
 	k      client.Client
 	device *gateway.Client
 	events watch.Interface
+	tag    string // one active PF rule pair in this lab
 }
 
 func TestM2(t *testing.T) {
@@ -47,7 +48,8 @@ func TestM2(t *testing.T) {
 		t.Fatal("unknown M2 stage")
 	}
 	requireM2Network(t)
-	cfg, c := localAPI(t)
+	// The isolated network intentionally has no default route.
+	cfg, c := localAPIAt(t, "10.40.0.1")
 	l := &labM2{T: t, ctx: t.Context(), k: c}
 	g := l.gateway()
 	l.preflight()
@@ -59,7 +61,13 @@ func TestM2(t *testing.T) {
 	ctx, cancel := context.WithCancel(l.ctx)
 	done := make(chan error, 1)
 	go func() { done <- m.Start(ctx) }()
-	defer func() { cancel(); must(t, <-done) }()
+	defer func() {
+		cancel()
+		must(t, <-done)
+		if t.Failed() {
+			t.Log("keep VIPs isolated, discard the entire lab before retrying")
+		}
+	}()
 	must(t, opts.Install(cfg))
 	eventually(t, "webhook", func() bool { return hook.StartedChecker()(nil) == nil })
 	l.create(&core.ConfigMap{ObjectMeta: labObject(PolicyName), Data: map[string]string{"policy.yaml": "defaultFamilies: [IPv4]\nvipReservation: {default: Independent}"}})
@@ -70,7 +78,6 @@ func TestM2(t *testing.T) {
 		l.events, err = wc.Watch(l.ctx, &core.SecretList{}, client.InNamespace("default"), client.HasLabels{purpose})
 		must(t, err)
 		defer l.events.Stop()
-		defer l.abortMappings()
 		l.forward(stage)
 	} else {
 		l.empty()

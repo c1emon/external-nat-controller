@@ -16,14 +16,7 @@ func (l *labM2) serviceFirst(x endpointM2) endpointM2 {
 	ca := &core.ConfigMap{ObjectMeta: labObject("m2-ca")}
 	must(l.T, l.k.Get(l.ctx, client.ObjectKeyFromObject(ca), ca))
 	must(l.T, l.k.Delete(l.ctx, ca))
-	restored := false
-	restore := func() {
-		if !restored {
-			l.create(&core.ConfigMap{ObjectMeta: labObject("m2-ca"), Data: ca.Data})
-			restored = true
-		}
-	}
-	defer restore()
+	// Never re-enable a blocked successor from a deferred failure path.
 	l.wait("management unavailable", func() bool {
 		var g api.NATGateway
 		must(l.T, l.k.Get(l.ctx, client.ObjectKey{Name: "edge"}, &g))
@@ -34,14 +27,11 @@ func (l *labM2) serviceFirst(x endpointM2) endpointM2 {
 	l.wait("retained old service responsibility", func() bool {
 		l.refresh(x)
 		v := l.record(x).Entries[id]
-		return v != nil && v.Cleaning && !v.Withdrawn && x.app.Status.Reason == "WaitingService"
+		return v != nil && v.Cleaning && !v.Withdrawn && x.app.Status.Reason == "WaitingService" && x.app.Status.Eligible == "False"
 	})
 	must(l.T, l.k.Delete(l.ctx, x.app))
 	y := l.apply("again", vipA, "A")
-	l.wait("replacement evaluated", func() bool {
-		l.refresh(y)
-		return y.app.Status.ObservedGeneration == y.app.Generation && len(y.app.Status.Decisions) == 1 && y.app.Status.Decisions[0].Eligible != "True"
-	})
+	l.conflict(y)
 	l.refresh(x)
 	r := l.record(x)
 	v := r.Entries[id]
@@ -51,9 +41,9 @@ func (l *labM2) serviceFirst(x endpointM2) endpointM2 {
 	l.pf(x.vip)
 	l.traffic(x.banner)
 	l.Log("M2.5 Service removed first, retained finalizer and original VIP, replacement blocked")
-	restore()
+	l.create(&core.ConfigMap{ObjectMeta: labObject("m2-ca"), Data: ca.Data})
 	l.gone(x.app)
 	l.gone(&core.Secret{ObjectMeta: labObject(prefix + string(x.app.UID))})
-	l.successor(x, y)
+	l.successor(x, y, id)
 	return y
 }

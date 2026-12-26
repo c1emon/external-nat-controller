@@ -3,7 +3,9 @@
 package controller
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -113,9 +115,16 @@ func (l *labM2) verified(x endpointM2) {
 	device := d.Endpoints[0]
 	checked, err := time.Parse(time.RFC3339Nano, ep.LastCheckedAt)
 	must(l.T, err)
-	if d.Mapping.MappingID != m.MappingID || d.MappingVersion != m.MappingVersion || d.Mapping.TargetAddress != x.vip || device.EndpointVersion != ep.EndpointVersion || device.Commit.Result != "Succeeded" || device.Runtime.Result != "Match" || device.Commit.AppliedAt == nil || stamp(*device.Commit.AppliedAt) != ep.LastAppliedAt || device.Runtime.CheckedAt == nil || checked.After(*device.Runtime.CheckedAt) {
+	want := v.Mapping
+	want.Metadata, d.Mapping.Metadata = nil, nil
+	if d.Mapping != want || d.Phase != "Active" || d.BaseRevision != v.Base || d.MappingVersion != m.MappingVersion ||
+		device.Address != wan || device.EndpointVersion != ep.EndpointVersion || device.Commit.Result != "Succeeded" ||
+		device.Runtime.Result != "Match" || device.Commit.AppliedAt == nil || stamp(*device.Commit.AppliedAt) != ep.LastAppliedAt ||
+		device.Runtime.CheckedAt == nil || checked.Before(*device.Commit.AppliedAt) || checked.After(*device.Runtime.CheckedAt) {
 		l.Fatal("device evidence differs from controller status")
 	}
+	sum := sha256.Sum256([]byte(m.MappingID + ":" + wan + ":" + ep.EndpointVersion))
+	l.tag = fmt.Sprintf("enat_%x", sum[:8])
 	l.Log("verified", x.banner, "version", m.MappingVersion, "applied", ep.LastAppliedAt, "checked", ep.LastCheckedAt)
 	l.pf(x.vip)
 	l.traffic(x.banner)
@@ -130,15 +139,17 @@ func (l *labM2) pf(vip string) {
 	out, err := exec.CommandContext(l.ctx, "/lab/pf-console", cmd).Output()
 	must(l.T, err)
 	if vip == "" {
-		if !strings.Contains(string(out), `"emptyVerified":true`) {
+		if strings.TrimSpace(string(out)) != `{"emptyVerified":true,"anchorRisk":false}` {
 			l.Fatal("anchor not empty")
 		}
 		return
 	}
-	rules := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if len(rules) != 2 || !strings.HasPrefix(rules[0], "rdr on vtnet1 ") || !strings.Contains(rules[0], wan+" port = 8443") || !strings.Contains(rules[0], "-> "+vip+" port 443") || !strings.HasPrefix(rules[1], "pass in quick on vtnet1 ") || !strings.Contains(rules[1], vip+" port = 443") {
+	want := fmt.Sprintf("rdr on vtnet1 inet proto tcp from any to %s port = 8443 tag %s -> %s port 443\n"+
+		"pass in quick on vtnet1 inet proto tcp from any to %s port = 443 flags S/SA keep state label %q tagged %s", wan, l.tag, vip, vip, l.tag, l.tag)
+	if l.tag == "" || strings.TrimSpace(string(out)) != want {
 		l.Fatal("unexpected PF rule pair")
 	}
+	dialM2(l.T, vip+":443", "")
 }
 
 func (l *labM2) traffic(banner string) {
@@ -202,27 +213,4 @@ func (l *labM2) forward(stage string) {
 	l.empty()
 	l.pf("")
 	l.traffic("")
-}
-
-// Keep the manager alive for ordinary withdrawal if a lab assertion failed.
-// Never strip protection, force-delete records or switch to another writer.
-func (l *labM2) abortMappings() {
-	if !l.Failed() {
-		return
-	}
-	var list api.NATMappingList
-	if l.k.List(l.ctx, &list, client.InNamespace("default")) != nil {
-		l.Log("could not list applications for cleanup")
-		return
-	}
-	for i := range list.Items {
-		if err := l.k.Delete(l.ctx, &list.Items[i]); err != nil && !apierrors.IsNotFound(err) {
-			l.Log("could not request withdrawal")
-		}
-	}
-	for i := range list.Items {
-		l.gone(&list.Items[i])
-	}
-	l.empty()
-	l.pf("")
 }

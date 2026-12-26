@@ -26,8 +26,16 @@ func must(t *testing.T, e error) {
 
 func localAPI(t *testing.T) (*rest.Config, client.Client) {
 	t.Helper()
+	return localAPIAt(t, "")
+}
+
+func localAPIAt(t *testing.T, advertiseAddress string) (*rest.Config, client.Client) {
+	t.Helper()
 	local := false
 	env := &envtest.Environment{UseExistingCluster: &local, CRDDirectoryPaths: []string{"../../charts/external-nat-controller/crds"}, ErrorIfCRDPathMissing: true}
+	if advertiseAddress != "" {
+		env.ControlPlane.GetAPIServer().Configure().Set("advertise-address", advertiseAddress)
+	}
 	cfg, e := env.Start()
 	if e != nil && env.Config != nil {
 		_ = env.Stop()

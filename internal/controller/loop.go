@@ -2,10 +2,11 @@ package controller
 
 import (
 	"context"
+	"time"
+
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/mapping"
-	"time"
 )
 
 type cycle struct {
@@ -21,6 +22,7 @@ type cycle struct {
 func (c *cycle) current(ctx context.Context) bool {
 	return c.writer.check(ctx) && c.Engine.current(ctx, c.batch, c.input, c.snap, true) && c.refs.current(ctx, c.Engine, c.batch.Gateway)
 }
+
 func (c *cycle) request(uid string) mapping.Request {
 	for _, q := range c.input.Requests {
 		if string(q.App.UID) == uid {
@@ -57,39 +59,6 @@ func (c *cycle) local(ctx context.Context) error {
 		}
 	}
 	return nil
-}
-func observedRisk(o gateway.Observation) bool {
-	if len(o.Risks) != 0 {
-		return true
-	}
-	for _, d := range o.Mappings {
-		if len(d.Deviations) != 0 {
-			return true
-		}
-	}
-	return false
-}
-
-func (v *responsibility) checkRisk(f mapping.Facts, current bool) {
-	o := f.Observation
-	if f.InvalidatedRead || observedRisk(o) || f.Additional != nil && observedRisk(*f.Additional) {
-		v.RiskUnknown = true
-		return
-	}
-	if !current || !v.risky() || o.Revision == nil || *o.Revision != f.Revision || !gateway.ValidVersion(f.Revision) ||
-		!clearView(o) || !protected(o.Protection) {
-		return
-	}
-	for _, op := range []*operation{v.CreateOp, v.Op} {
-		if op != nil && (gateway.Compare(f.Revision, op.Expected) < 0 || op.Revision != "" && gateway.Compare(f.Revision, op.Revision) < 0) {
-			return
-		}
-	}
-	if v.Version != "" && gateway.Compare(f.Revision, v.Version) < 0 {
-		return
-	}
-	v.RiskUnknown = false
-	v.Risks = nil
 }
 
 func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) error {
@@ -172,6 +141,7 @@ func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) er
 	}
 	return nil
 }
+
 func (c *cycle) exit(ctx context.Context, f mapping.Facts) error {
 	if f.InvalidatedRead {
 		return nil
@@ -209,9 +179,11 @@ func (c *cycle) exit(ctx context.Context, f mapping.Facts) error {
 	}
 	return c.finishGateway(ctx, c.batch.Gateway, c.db)
 }
+
 func (c *cycle) preparePlan(ctx context.Context, a *api.NATMapping, p mapping.Plan) error {
 	return c.prepare(ctx, c.db, a, p, func() bool { return c.current(ctx) && c.sameRecords(ctx, c.db) })
 }
+
 func (c *cycle) send(ctx context.Context, cl *gateway.Client, g *api.NATGateway, a *api.NATMapping, v *responsibility, f mapping.Facts, check func() bool) error {
 	before := cl.BeforeSend
 	cl.BeforeSend = func(ctx context.Context) bool {
@@ -223,4 +195,32 @@ func (c *cycle) send(ctx context.Context, cl *gateway.Client, g *api.NATGateway,
 	}
 	defer func() { cl.BeforeSend = before }()
 	return c.submit(ctx, cl, g, c.db, a, v, f, check)
+}
+
+func eligible(r mapping.Request, v *responsibility, f mapping.Facts, plans []mapping.Plan, current bool) bool {
+	if !current || r.OverLimit || v.Op != nil && v.Op.Pending {
+		return false
+	}
+	count := 0
+	for _, p := range plans {
+		if p.Index >= 0 && p.Mapping.MappingID == v.Mapping.MappingID {
+			if p.Reason != "Existing" && p.Action != mapping.Add {
+				return false
+			}
+			count++
+		}
+	}
+	if count != 1 {
+		return false
+	}
+	if r.App == nil || r.App.DeletionTimestamp != nil || r.Reason != "" || v.Cleaning || f.Reason != "" || r.Gateway == nil || r.Gateway.Status.Paused || r.Gateway.Status.ConfirmedBy == "" {
+		return false
+	}
+	for _, choice := range r.Choices {
+		c, why := choice.Select(f.Decisions)
+		if why == "" && (v.Version != "" || c.Reservation == v.Reservation) && c.Mapping.MappingID == v.Mapping.MappingID {
+			return true
+		}
+	}
+	return false
 }

@@ -1,30 +1,53 @@
 package controller
 
 import (
-	"bytes"
-	"context"
 	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/mapping"
-	"time"
 )
 
-func (e *Engine) changedRecord(ctx context.Context, r *record) error {
-	d, err := encode(r.journal)
-	if err != nil {
-		return err
-	}
-	if bytes.Equal(d["journal"], r.secret.Data["journal"]) {
-		return nil
-	}
-	return e.persist(ctx, r)
+func clearView(o gateway.Observation) bool {
+	return mapping.CompleteCoverage(o.Coverage) && o.Protection.Complete && !observedRisk(o)
 }
+
+func observedRisk(o gateway.Observation) bool {
+	if len(o.Risks) != 0 {
+		return true
+	}
+	for _, d := range o.Mappings {
+		if len(d.Deviations) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (v *responsibility) checkRisk(f mapping.Facts, current bool) {
+	o := f.Observation
+	if f.InvalidatedRead || observedRisk(o) || f.Additional != nil && observedRisk(*f.Additional) {
+		v.RiskUnknown = true
+		return
+	}
+	if !current || !v.risky() || o.Revision == nil || *o.Revision != f.Revision || !gateway.ValidVersion(f.Revision) ||
+		!clearView(o) || !protected(o.Protection) {
+		return
+	}
+	for _, op := range []*operation{v.CreateOp, v.Op} {
+		if op != nil && (gateway.Compare(f.Revision, op.Expected) < 0 || op.Revision != "" && gateway.Compare(f.Revision, op.Revision) < 0) {
+			return
+		}
+	}
+	if v.Version != "" && gateway.Compare(f.Revision, v.Version) < 0 {
+		return
+	}
+	v.RiskUnknown = false
+	v.Risks = nil
+}
+
 func (v *responsibility) inspect(o gateway.Observation, eligible bool) mapping.Evidence {
 	p := v.prior()
 	result := mapping.Inspect(p.Intent, o, &p.Evidence)
 	if result.Accepted == mapping.Yes {
-		v.Version = result.MappingVersion
-		v.Rejection = ""
-		v.RetryAfter = time.Time{}
+		v.accepted(result.MappingVersion)
 		v.Phase = result.Phase
 		if v.Op != nil && v.Op.Kind == "Create" {
 			v.Op.Pending = false
@@ -80,6 +103,7 @@ func (v *responsibility) inspect(o gateway.Observation, eligible bool) mapping.E
 	v.negative(o)
 	return result
 }
+
 func (v *responsibility) negative(o gateway.Observation) {
 	p := v.prior()
 	v.History = mapping.Contrary(p.Intent, o, p.Evidence).History()
@@ -88,31 +112,4 @@ func (v *responsibility) negative(o gateway.Observation) {
 			v.EndpointVersion = h.EndpointVersion
 		}
 	}
-}
-func eligible(r mapping.Request, v *responsibility, f mapping.Facts, plans []mapping.Plan, current bool) bool {
-	if !current || r.OverLimit || v.Op != nil && v.Op.Pending {
-		return false
-	}
-	count := 0
-	for _, p := range plans {
-		if p.Index >= 0 && p.Mapping.MappingID == v.Mapping.MappingID {
-			if p.Reason != "Existing" && p.Action != mapping.Add {
-				return false
-			}
-			count++
-		}
-	}
-	if count != 1 {
-		return false
-	}
-	if r.App == nil || r.App.DeletionTimestamp != nil || r.Reason != "" || v.Cleaning || f.Reason != "" || r.Gateway == nil || r.Gateway.Status.Paused || r.Gateway.Status.ConfirmedBy == "" {
-		return false
-	}
-	for _, choice := range r.Choices {
-		c, why := choice.Select(f.Decisions)
-		if why == "" && (v.Version != "" || c.Reservation == v.Reservation) && c.Mapping.MappingID == v.Mapping.MappingID {
-			return true
-		}
-	}
-	return false
 }

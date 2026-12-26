@@ -142,7 +142,3 @@ func (e *Engine) abort(ctx context.Context, a *api.NATMapping, db inventory) err
 	}
 	return e.mark(ctx, &live, false)
 }
-func (e *Engine) removeRecord(ctx context.Context, r *record) error {
-	s := r.secret
-	return e.Writer.Delete(ctx, s, client.Preconditions{UID: &s.UID, ResourceVersion: &s.ResourceVersion})
-}

@@ -2,39 +2,15 @@ package controller
 
 import (
 	"context"
-	api "external-nat.clemon.icu/controller/api/v1alpha1"
-	"external-nat.clemon.icu/controller/internal/gateway"
-	"external-nat.clemon.icu/controller/internal/mapping"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	"strconv"
 	"strings"
 	"time"
+
+	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	"external-nat.clemon.icu/controller/internal/gateway"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-func clearView(o gateway.Observation) bool {
-	return mapping.CompleteCoverage(o.Coverage) && o.Protection.Complete && !observedRisk(o)
-}
-func (v *responsibility) withdraw(o gateway.Observation, exclusive bool) {
-	if v.Withdrawn {
-		return
-	}
-	if v.Op == nil && v.Base == "" && v.Version == "" {
-		if v.Cleaning && !v.risky() && !v.Creating {
-			v.Withdrawn = true
-		}
-		return
-	}
-	if v.Op == nil || v.Op.Kind != "Delete" || !clearView(o) || gateway.Compare(v.Op.Expected, v.Base) < 0 || v.CreateOp != nil && gateway.Compare(v.Op.Expected, v.CreateOp.Expected) < 0 || !mapping.Withdrawn(v.Mapping, v.Op.Expected, o, exclusive) {
-		return
-	}
-	v.Op.Pending = false
-	if v.CreateOp != nil {
-		v.CreateOp.Pending = false
-	}
-	v.Cleaning = true
-	v.Withdrawn = true
-	v.Deviations = nil
-}
 func (db inventory) handoff(v *responsibility) (shared, safe bool) {
 	for _, r := range db {
 		for _, other := range r.Entries {
@@ -55,6 +31,7 @@ func (db inventory) handoff(v *responsibility) (shared, safe bool) {
 	}
 	return shared, true
 }
+
 func releaseID(x *api.VIPReservation) string {
 	parts := strings.Split(x.Annotations[releaseKey], "/")
 	if len(parts) != 3 || parts[0] != string(x.UID) || parts[1] == "" || parts[2] == "" || parts[1] == parts[2] {
@@ -65,6 +42,7 @@ func releaseID(x *api.VIPReservation) string {
 	}
 	return parts[2]
 }
+
 func (e *Engine) handoff(ctx context.Context, db inventory, r *record, v *responsibility, o gateway.Observation, renew func() bool) error {
 	if !v.Withdrawn || v.Creating || v.risky() || v.Op != nil && !clearView(o) {
 		return nil
@@ -136,9 +114,11 @@ const releasedKey = "external-nat.clemon.icu/released"
 func ack(x *api.VIPReservation) string {
 	return string(x.UID) + "/" + string(x.Spec.RequestID) + "/" + strconv.FormatInt(x.Status.ObservedGeneration, 10)
 }
+
 func deletingConfirmed(x *api.VIPReservation) bool {
 	return x.DeletionTimestamp != nil && x.Spec.Intent == "Release" && x.Status.Result == "Released" && x.Status.RequestID == string(x.Spec.RequestID) && x.Generation == x.Status.ObservedGeneration+1 && x.Annotations[releasedKey] == ack(x)
 }
+
 func (e *Engine) released(ctx context.Context, db inventory, name string) error {
 	var list api.VIPReservationList
 	if e.Reader.List(ctx, &list) != nil {
@@ -175,6 +155,7 @@ next:
 	}
 	return nil
 }
+
 func (e *Engine) complete(ctx context.Context, a *api.NATMapping, db inventory) error {
 	uid := string(a.UID)
 	if a.DeletionTimestamp == nil || !protectedObject(a) || a.Status.StartedUID != uid {
@@ -211,6 +192,7 @@ func (e *Engine) complete(ctx context.Context, a *api.NATMapping, db inventory) 
 	}
 	return e.mark(ctx, a, false)
 }
+
 func (e *Engine) finishGateway(ctx context.Context, g *api.NATGateway, db inventory) error {
 	if g == nil || g.DeletionTimestamp == nil || !protectedObject(g) {
 		return nil

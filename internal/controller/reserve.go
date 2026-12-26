@@ -3,13 +3,14 @@ package controller
 import (
 	"context"
 	"crypto/sha256"
+	"fmt"
+	"time"
+
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/mapping"
-	"fmt"
 	errors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"time"
 )
 
 func endpointName(c mapping.Candidate) string {
@@ -17,15 +18,19 @@ func endpointName(c mapping.Candidate) string {
 	b := sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d", m.TargetAddress, m.Protocol, m.TargetPort)))
 	return fmt.Sprintf("vipr-%x", b[:28])
 }
+
 func (v *responsibility) spec() api.VIPReservationSpec {
 	return api.VIPReservationSpec{ServiceRef: api.ObjectReference{Name: api.Name(v.Service.Name), Namespace: api.Name(v.Service.Namespace), UID: api.Name(v.Owner.ServiceUID)}, LoadBalancerClass: api.Name(v.Owner.Class), VIP: api.Name(v.Mapping.TargetAddress), Protocol: api.Protocol(v.Mapping.Protocol), ServicePort: int32(v.Mapping.TargetPort), RequestID: api.Name(v.RequestID), Intent: v.Intent}
 }
+
 func confirmed(x *api.VIPReservation, result string) bool {
 	return x.UID != "" && x.Generation > 0 && x.Status.ObservedGeneration == x.Generation && x.Status.RequestID == string(x.Spec.RequestID) && x.Status.RequestID != "" && x.Status.Result == result && (result == "Released" && x.Spec.Intent == "Release" || result != "Released" && x.Spec.Intent == "Reserve")
 }
+
 func (v *responsibility) matches(x *api.VIPReservation) bool {
 	return protectedObject(x) && v.ReservationUID == string(x.UID) && v.ReservationUID != "" && x.Name == endpointName(v.Candidate) && v.ReservationGeneration == x.Generation && v.spec() == x.Spec
 }
+
 func (e *Engine) reservation(ctx context.Context, c mapping.Candidate) (*api.VIPReservation, error) {
 	var x api.VIPReservation
 	err := e.Reader.Get(ctx, client.ObjectKey{Name: endpointName(c)}, &x)
@@ -37,6 +42,7 @@ func (e *Engine) reservation(ctx context.Context, c mapping.Candidate) (*api.VIP
 	}
 	return &x, nil
 }
+
 func (db inventory) share(c mapping.Candidate) (*responsibility, bool) {
 	var ref *responsibility
 	for _, r := range db {
@@ -139,6 +145,7 @@ func (v *responsibility) nextGeneration(x *api.VIPReservation) bool {
 	return x.Generation == v.ReservationGeneration+1 ||
 		x.DeletionTimestamp != nil && x.Generation == v.ReservationGeneration+2
 }
+
 func (e *Engine) bind(ctx context.Context, r *record, v *responsibility, x *api.VIPReservation) error {
 	if v.RenewID != "" && v.Withdrawn && v.Invalidated && protectedObject(x) && string(x.UID) == v.ReservationUID && v.nextGeneration(x) {
 		spec := v.spec()
@@ -168,8 +175,7 @@ func (e *Engine) bind(ctx context.Context, r *record, v *responsibility, x *api.
 		return nil
 	}
 	if confirmed(x, "Invalidated") && !v.Invalidated {
-		v.Invalidated = true
-		v.Cleaning = true
+		v.invalidateReservation()
 		if err := e.persist(ctx, r); err != nil {
 			return err
 		}
@@ -180,6 +186,7 @@ func (e *Engine) bind(ctx context.Context, r *record, v *responsibility, x *api.
 	}
 	return nil
 }
+
 func (e *Engine) protected(ctx context.Context, v *responsibility) bool {
 	if v.Cleaning || v.Creating || v.Invalidated {
 		return false
@@ -193,6 +200,7 @@ func (e *Engine) protected(ctx context.Context, v *responsibility) bool {
 	}
 	return x != nil && x.DeletionTimestamp == nil && x.Annotations[termKey] == e.writer.term && !releasing(x) && v.matches(x) && confirmed(x, "Reserved")
 }
+
 func releasing(x *api.VIPReservation) bool { _, ok := x.Annotations[releaseKey]; return ok }
 func (e *Engine) refresh(ctx context.Context, db inventory) error {
 	invalid := map[[2]string]bool{}
@@ -216,8 +224,7 @@ func (e *Engine) refresh(ctx context.Context, db inventory) error {
 		changed := false
 		for _, v := range r.Entries {
 			if invalid[[2]string{v.ReservationUID, v.RequestID}] && !v.Invalidated {
-				v.Invalidated = true
-				v.Cleaning = true
+				v.invalidateReservation()
 				changed = true
 			}
 		}
@@ -259,6 +266,7 @@ func (e *Engine) renew(ctx context.Context, r *record, v *responsibility, curren
 	v.renewed(x)
 	return e.persist(ctx, r)
 }
+
 func (v *responsibility) renewed(x *api.VIPReservation) {
 	*v = responsibility{Candidate: v.Candidate, Generation: v.Generation, Policy: v.Policy, Service: v.Service, RequestID: v.RenewID, ReservationUID: v.ReservationUID, ReservationGeneration: x.Generation, Intent: "Reserve"}
 }

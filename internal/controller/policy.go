@@ -2,11 +2,12 @@ package controller
 
 import (
 	"context"
+	"sync"
+
 	"external-nat.clemon.icu/controller/internal/mapping"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sync"
 )
 
 type Snapshot struct {
@@ -14,6 +15,7 @@ type Snapshot struct {
 	Source, Committed, Version string
 	Current                    bool
 }
+
 type Store struct {
 	Reader    client.Reader
 	Writer    client.Writer
@@ -70,4 +72,26 @@ func (s *Store) sync(ctx context.Context, guard func(Snapshot) bool) Snapshot {
 		return Snapshot{Source: out.Source}
 	}
 	return out
+}
+
+func (e *Engine) revoke(ctx context.Context, db inventory, s Snapshot) bool {
+	if s.Policy == nil {
+		return true
+	}
+	for _, r := range db {
+		dirty := false
+		for _, v := range r.Entries {
+			if v.Cleaning {
+				continue
+			}
+			if !s.Policy.Reference(r.App.Namespace, v.Service.Namespace) || s.Policy.VIP.ByClass[v.Owner.Class] == "" && s.Policy.VIP.Default == "" {
+				v.Cleaning = true
+				dirty = true
+			}
+		}
+		if dirty && e.persist(ctx, r) != nil {
+			return false
+		}
+	}
+	return true
 }

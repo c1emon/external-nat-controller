@@ -2,6 +2,7 @@ package controller
 
 import (
 	"testing"
+	"time"
 
 	"external-nat.clemon.icu/controller/internal/gateway"
 )
@@ -54,5 +55,70 @@ func TestLocalWithdrawalBlocks(t *testing.T) {
 	v.withdraw(gateway.Observation{}, false)
 	if !v.Withdrawn {
 		t.Fatal("unused reservation not released")
+	}
+}
+
+func TestOperationRollback(t *testing.T) {
+	v := responsibility{}
+	create := &operation{Kind: "Create", Expected: "3", Pending: true}
+	undo := v.register(create)
+	if v.Op != create || v.Base != "3" {
+		t.Fatal("creation not registered")
+	}
+	undo()
+	if v.Op != nil || v.Base != "" || v.CreateOp != nil {
+		t.Fatal("create rollback")
+	}
+
+	v.register(create)
+	del := &operation{Kind: "Delete", Expected: "4", Pending: true}
+	undo = v.register(del)
+	if v.Op != del || v.CreateOp != create || v.Base != "3" {
+		t.Fatal("fence lost the original base")
+	}
+	undo()
+	if v.Op != create || v.CreateOp != nil || v.Base != "3" || !v.needsFence() {
+		t.Fatal("fence rollback")
+	}
+}
+
+func TestReceiptBeforePendingClear(t *testing.T) {
+	now := time.Unix(100, 0)
+	version := "2"
+	for _, tc := range []struct {
+		name, outcome  string
+		effects        []string
+		err            error
+		finish, retire bool
+	}{
+		{name: "accepted", outcome: "Accepted", finish: true},
+		{name: "incomplete", outcome: "Accepted", err: gateway.ErrProtocol},
+		{name: "rejected", outcome: "Rejected", retire: true},
+		{name: "effects", outcome: "Failed", effects: []string{"RecoveryBlocked"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := responsibility{Candidate: candidates()[0].Choices[0].Options[0]}
+			v.register(&operation{Kind: "Create", Expected: "1", Pending: true})
+			result := gateway.Result{MappingID: v.Mapping.MappingID, Operation: "Create", Outcome: tc.outcome, Effects: tc.effects}
+			if tc.outcome == "Accepted" {
+				result.MappingVersion = &version
+			}
+			out := gateway.Receipt{Results: []gateway.Result{result}}
+			if v.recordReceipt(out, tc.err, now) != tc.finish {
+				t.Fatal("wrong completion decision")
+			}
+			if tc.retire {
+				if v.Op != nil || v.Base != "" || v.Rejection != tc.outcome || !v.RetryAfter.Equal(now.Add(30*time.Second)) {
+					t.Fatal("lost per-entry retry")
+				}
+				return
+			}
+			if v.Op == nil || !v.Op.Pending || v.Base != "1" || v.Op.Outcome != tc.outcome {
+				t.Fatal("receipt must remain pending until persisted")
+			}
+			if tc.finish && v.Version != version || !tc.finish && v.Version != "" {
+				t.Fatal("unexpected acceptance")
+			}
+		})
 	}
 }

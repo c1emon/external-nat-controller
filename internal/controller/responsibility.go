@@ -40,7 +40,7 @@ func (v *responsibility) withdraw(o gateway.Observation, exclusive bool) {
 }
 
 func (v *responsibility) risky() bool {
-	return v.RiskUnknown || len(v.Risks) > 0 || unresolved(v.Deviations)
+	return v.Unscoped || v.RiskUnknown || len(v.Risks) > 0 || unresolved(v.Deviations)
 }
 
 // Bound growth after write-ahead registration: two version strings, one
@@ -64,6 +64,7 @@ func (v *responsibility) mergeRisks(in []gateway.Risk) {
 		// Never truncate a list and treat the remainder as safe. Require a
 		// fresh gateway-wide check before reuse, release or expansion.
 		v.RiskUnknown = true
+		v.Unscoped = true
 		return
 	}
 	v.Risks = append(v.Risks, in...)

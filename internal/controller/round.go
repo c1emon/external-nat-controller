@@ -13,6 +13,8 @@ import (
 // Only a completed local round or independently verified evidence can
 // enter finish. A persisted marker alone cannot establish the deadlines.
 type closure struct {
+	independent         bool
+	observed            *mapping.Facts
 	uid, connection, id string
 	limits              gateway.Backoff
 }
@@ -38,7 +40,7 @@ func bound(g *api.NATGateway, c closure) bool {
 	return c.uid != "" && c.uid == string(g.UID) && g.Status.GatewayUID == c.uid && c.connection == connection(g.Spec) && c.connection == g.Status.Connection && c.id != ""
 }
 func (e *Engine) begin(ctx context.Context, g *api.NATGateway) (closure, error) {
-	c := closure{string(g.UID), connection(g.Spec), fresh(), bounds(g.Status)}
+	c := closure{uid: string(g.UID), connection: connection(g.Spec), id: fresh(), limits: bounds(g.Status)}
 	if e.writer != nil && !protectedObject(g) || !bound(g, c) || g.DeletionTimestamp != nil || g.Status.PendingRound != "" || c.limits.All.After(time.Now()) {
 		return c, errSync
 	}
@@ -74,8 +76,17 @@ func (e *Engine) finish(ctx context.Context, g *api.NATGateway, c closure) error
 			e.closing.Delete(c.id)
 			return nil
 		}
-		if s.PendingRound != c.id {
+		if s.PendingRound != c.id || s.Isolation != nil && s.Isolation.ConfirmedBy == "" || e.writer != nil && (!c.independent && s.RoundTerm != e.writer.term || !e.writer.check(ctx)) {
 			return errSync
+		}
+		if c.independent {
+			// The previous process may have lost a negative observation before
+			// persisting it. Recheck the device before any endpoint is reused.
+			s.UnsafeEndpoints = []string{"*"}
+		}
+		if c.observed != nil {
+			captureIncidents(&live, *c.observed)
+			trackUnsafe(&live, *c.observed)
 		}
 		s.AllUntil = later(s.AllUntil, c.limits.All)
 		s.WriteUntil = later(s.WriteUntil, c.limits.Write)
@@ -94,6 +105,12 @@ func (e *Engine) finish(ctx context.Context, g *api.NATGateway, c closure) error
 type onRound func(*gateway.Client, mapping.Facts) error
 
 func (e *Engine) managed(ctx context.Context, g *api.NATGateway, requests []mapping.Request, refs *authVersions, run onRound) (mapping.Facts, error) {
+	return e.manage(ctx, g, requests, refs, run, probe)
+}
+
+type readRound func(context.Context, reads, []mapping.Request) mapping.Facts
+
+func (e *Engine) manage(ctx context.Context, g *api.NATGateway, requests []mapping.Request, refs *authVersions, run onRound, read readRound) (mapping.Facts, error) {
 	s := g.Status
 	if s.PendingRound != "" {
 		if s.Isolation != nil && s.Isolation.ConfirmedBy == "" {
@@ -134,10 +151,13 @@ func (e *Engine) managed(ctx context.Context, g *api.NATGateway, requests []mapp
 	}
 	cl.Restrict(bounds(g.Status))
 	gen := g.Generation
-	facts := probe(ctx, cl, requests)
+	facts := read(ctx, cl, requests)
 	var runErr error
 	if run != nil {
 		runErr = run(cl, facts)
+	}
+	if runErr != nil || run == nil {
+		c.observed = &facts
 	}
 	c.limits = cl.Backoff()
 	if facts.Failed {

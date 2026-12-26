@@ -112,6 +112,22 @@ Controller 正式客户端使用本地 TLS 替身，插件在隔离 OPNsense 来
 
 2026-12-26 通过[五阶段联验](m2.md)。使用独立 Kubernetes 控制面、单副本 Controller 与 OPNsense 26.7 CE amd64 上的 0.6.7 最终包。实测 TCP 新连接、竞争与撤销、交接和 Service 先删除时的保护。VIP 为手工预留的 VNET 端点，Service 状态由实验管理员写入。无真实 LB 分配、业务集群或生产资格结论。普通命令仍未开放设备写入。
 
+## C4 与 C5 本地验证结果
+
+2026-12-26，Go 1.27.5、envtest 1.37.0。本轮沿用静态 IPv4 TCP DNAT 和 Gateway API v1-d2。见[实施方案与管理轮次恢复输入](c4-c5-design.md)。
+
+| 路径 | 已核对的结果 |
+| --- | --- |
+| [分级冻结](../internal/controller/freeze_test.go)、[Restore](../internal/controller/restore_test.go) | 整机、组及 Firewall 作用域独立，旧确认不能重用。本地拒绝保留已接纳项，重新获准后显式恢复。丢响应重读原操作，切换逻辑版本后提交时间独立 |
+| [状态与失效](../internal/controller/review_test.go)、[Resume](../internal/controller/resume_test.go) | 撤权与运行事实可分别表达，明确消失后断线不恢复旧成功。跨版反证保留。没有映射 Secret 时按原 UID 核实设备丢回执，旧确认不解除新事件 |
+| [接管及隔离](../internal/controller/takeover_test.go)、[轮次](../internal/controller/round_test.go) | 两个 writer 竞争同一测试 Lease。注入主实例 API 读失败，取消任期，备用接管后旧版本更新失败。未核清轮次不请求设备。隔离确认独立于退避证据 |
+| [清理确认和退役](../internal/controller/admin_test.go) | 有效项和过期项混批按项回写，证据不全或锁定后新增事件时拒绝退役，解除意图后可重新申请，成功后停止轮询 |
+| [多网关并发读取](../internal/controller/parallel_test.go)、[共享及模式切换](../internal/controller/multi_test.go) | 一台网关阻塞读取时另一台可完成轮询。两个 TLS 网关共用一份协作保留。冻结时原停止项可按新授权恢复。协作转独立不拆合法存量，先退出者不触发释放。最后一份交接后按匹配 Released 删除。失效先覆盖两份责任，再更新请求 ID |
+
+构建、生成一致性、普通及 integration 标签 vet、全量单测与竞态检查通过。以 `go test -race -count=1 -tags=integration ./api/... ./internal/controller/...` 在独立控制面回归，复审修正后定向重跑受影响路径。多名子 agent 分别审查过事件、回执、隔离、退役、清理及交接，复审修正了跨版反证、迟到收尾、回退版本、旧事件串用及偏差持久化窗口。
+
+以上只覆盖本仓、隔离控制面、HTTPS 替身及 LB 状态模拟。未实测两台真实网关、物理断网、真实 LB 分配互斥或 M3 设备行为。此前 M2 的真实 TCP 证据仅适用于其原基线。
+
 ## 目标网关接入
 
 1. 从拟用控制器路径验证 [HTTPS 接入](operations.md#接入验证)、独占受管范围、读写权限、非直连 VIP 路由和实际设备版本。按所需模式对照规则和新流。未确认范围禁止新建。

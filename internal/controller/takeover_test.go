@@ -80,7 +80,11 @@ func TestHistoricalRound(t *testing.T) {
 	s.Incidents = []api.PauseIncident{{ID: fresh(), EventID: "old-event", Reason: "PortViolation", ActionUID: "old-action", Term: s.RoundTerm, Expected: "9"}}
 	s.Paused = true
 	must(t, e.Client.Status().Update(ctx, g))
-	drive(t, e, g)
+	_, err := e.process(ctx, Batch{Name: g.Name, Gateway: g}, Options{})
+	must(t, err)
+	if err := e.finish(ctx, g, closure{uid: string(g.UID), connection: s.Connection, id: s.PendingRound}); err == nil {
+		t.Fatal("late old closure")
+	}
 	if g.Status.Isolation == nil || len(d.Calls()) != 0 {
 		t.Fatal("unfenced")
 	}

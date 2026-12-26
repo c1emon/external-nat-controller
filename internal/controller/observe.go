@@ -24,6 +24,7 @@ func observedRisk(o gateway.Observation) bool {
 func (v *responsibility) checkRisk(f mapping.Facts, current bool) {
 	o := f.Observation
 	if f.InvalidatedRead || observedRisk(o) || f.Additional != nil && observedRisk(*f.Additional) {
+		v.expireReview()
 		v.RiskUnknown = true
 		return
 	}
@@ -39,6 +40,7 @@ func (v *responsibility) checkRisk(f mapping.Facts, current bool) {
 	if v.Version != "" && gateway.Compare(f.Revision, v.Version) < 0 {
 		return
 	}
+	v.Unscoped = false
 	v.RiskUnknown = false
 	v.Risks = nil
 }

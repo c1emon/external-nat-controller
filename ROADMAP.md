@@ -1,6 +1,6 @@
 # External NAT Controller 开发路线图
 
-**2026-12-26 · C1–C3（含 C3.8）本地验证完成，M1 静态契约一致性通过，[M2 静态 IPv4 隔离联验](docs/m2.md)通过，M3 待验收。** [M0 需求与可行性研究](README.md#验证与历史资料)已完成。[OPNsense P1](../opnsense-external-nat/docs/m14-validation.md) 的 0.3.1 至 0.3.4 静态实验沿用 v1-d1 初版 `42d4ef6`，记录提交为 `6ce77d6`。本次 [M1 验收](docs/acceptance.md#m1-静态契约一致性)采用 [v1-d2](docs/gateway-api.md) 和[同版样例](contracts/gateway/v1/examples/README.md)。
+**2026-12-26 · C1–C5（含 C3.8）本地验证完成，M1 静态契约一致性通过，[M2 静态 IPv4 隔离联验](docs/m2.md)通过，M3 待验收。** [M0 需求与可行性研究](README.md#验证与历史资料)已完成。[OPNsense P1](../opnsense-external-nat/docs/m14-validation.md) 的 0.3.1 至 0.3.4 静态实验沿用 v1-d1 初版 `42d4ef6`，记录提交为 `6ce77d6`。本次 [M1 验收](docs/acceptance.md#m1-静态契约一致性)采用 [v1-d2](docs/gateway-api.md) 和[同版样例](contracts/gateway/v1/examples/README.md)。
 
 **首个可演示结果**　在隔离环境中，应用通过一份 `NATMapping` 将公网 TCP 8443 转发到 Service VIP 的 TCP 443。重复调谐不改规则，删除申请能确认转发已撤销，再交还端点。先用这条路径验证写入和退出，再扩展协议与平台。
 
@@ -12,7 +12,7 @@
 
 ## Controller 开发阶段
 
-按以下顺序组织工作。各阶段用本仓测试或替身验证交付结果，联合验收另记。C1 已完成[本地验证](docs/acceptance.md#c1-本地结果与-p1-对照)，C2 已完成[隔离决策验证](docs/acceptance.md#c2-本地验证结果)，C3 已完成[隔离静态闭环验证](docs/acceptance.md#c3-本地验证结果)，[C4、C5 方案与分步验收](docs/c4-c5-design.md)已制定，C6、C7 未开始编码。
+按以下顺序组织工作。各阶段用本仓测试或替身验证交付结果，联合验收另记。C1 已完成[本地验证](docs/acceptance.md#c1-本地结果与-p1-对照)，C2 已完成[隔离决策验证](docs/acceptance.md#c2-本地验证结果)，C3 已完成[隔离静态闭环验证](docs/acceptance.md#c3-本地验证结果)，[C4、C5 方案与分步验收](docs/c4-c5-design.md)已完成本地验证，C6、C7 未开始编码。
 
 | 阶段 | 开发内容 | 本仓完成判据 |
 | --- | --- | --- |
@@ -69,6 +69,10 @@ C1 限本地单元测试、隔离 envtest 和测试替身。业务调谐、实�
 | C3.8.4 | 拆分调谐主流程、网关接入与管理操作 | 调谐次序、写入保护、失败处理、重试和只读路径不变 |
 | C3.8.5 | 拆分存量失效、候选生成与全量仲裁 | 保留原占用、未知范围和冲突优先级，输入顺序不决定胜者 |
 | C3.8.6 | 按职责归档回归测试与共享夹具，整理代码和文档 | 快速测试覆盖纯逻辑，构建、单测、vet、竞态检查和隔离 envtest 回归通过 |
+
+## C4、C5 恢复和端点保护
+
+按[工程设计](docs/c4-c5-design.md)分步实现并复审。C4.1–C4.3 覆盖冻结范围、映射显式恢复及独立网关暂停事件。C5.1–C5.4 覆盖 Lease 接管、历史轮次、隔离与清理确认、退役、跨网关端点责任和保留模式切换。见[本地结果与限制](docs/acceptance.md#c4-与-c5-本地验证结果)。正式 M3 仍待双方在隔离设备上核实。
 
 ## 联合验收节点
 

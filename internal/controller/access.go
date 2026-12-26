@@ -119,6 +119,10 @@ func (e *Engine) protect(ctx context.Context, r admission.Request) bool {
 			return false
 		}
 	}
+	return e.noReferences(ctx, old, move, changed)
+}
+
+func (e *Engine) noReferences(ctx context.Context, old api.NATGateway, move bool, changed map[api.GroupName]bool) bool {
 	var list api.NATMappingList
 	if e.Reader.List(ctx, &list) != nil {
 		return false

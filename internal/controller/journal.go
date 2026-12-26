@@ -28,6 +28,7 @@ type operation struct {
 }
 
 type responsibility struct {
+	Unscoped               bool           `json:",omitempty"`
 	Review                 *cleanupReview `json:",omitempty"`
 	RiskUnknown            bool
 	RetryAfter             time.Time

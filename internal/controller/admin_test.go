@@ -75,6 +75,10 @@ func TestRetirePausedGateway(t *testing.T) {
 		t.Fatal("unsafe retirement")
 	}
 	d.Partial(false)
+	d.Incident("new", false)
+	if act("changed").Status.Result != "Failed" || g.Status.Retiring || !g.Status.Paused {
+		t.Fatal("new event during retirement")
+	}
 	if act("retire").Status.Result != "Succeeded" || !g.Status.Retired || g.Status.Paused {
 		t.Fatal("retirement failed")
 	}

@@ -52,6 +52,13 @@ func TestTwoGatewayHandoff(t *testing.T) {
 		t.Helper()
 		must(t, c.Get(ctx, client.ObjectKeyFromObject(gw), gw))
 		batch := Batch{Name: gw.Name, Gateway: gw}
+		var acts api.NATGatewayActionList
+		must(t, c.List(ctx, &acts))
+		for _, x := range acts.Items {
+			if string(x.Spec.Gateway) == gw.Name {
+				batch.Actions = append(batch.Actions, x)
+			}
+		}
 		if err := c.Get(ctx, client.ObjectKeyFromObject(m), m); err == nil {
 			batch.Mappings = []api.NATMapping{*m}
 		} else if !errors.IsNotFound(err) {
@@ -99,6 +106,33 @@ func TestTwoGatewayHandoff(t *testing.T) {
 	if writes(d) != 1 || writes(other) != 1 || get().UID != x.UID {
 		t.Fatal("not shared", writes(d), writes(other))
 	}
+	// Freeze affects new business, not a verified prior declaration.
+	toggle := func(action string) {
+		x := &api.NATGatewayAction{ObjectMeta: meta.ObjectMeta{GenerateName: "toggle-"}, Spec: api.NATGatewayActionSpec{Gateway: "edge", Action: action, ConfirmationID: api.ActionID(g.Status.FreezeControls[0].ConfirmationID)}}
+		must(t, c.Create(ctx, x))
+		step(g, a)
+		must(t, c.Get(ctx, client.ObjectKeyFromObject(x), x))
+		if x.Status.Result != "Succeeded" {
+			t.Fatal(action, x.Status.Reason)
+		}
+	}
+	toggle("Freeze")
+	if len(a.Status.Mappings) != 1 {
+		t.Fatal("missing active mapping")
+	}
+	prior := a.Status.Mappings[0]
+	if !d.Stop(prior.MappingID) {
+		t.Fatal("missing declaration")
+	}
+	d.DropNextApply()
+	for range 3 {
+		step(g, a)
+	}
+	must(t, c.Get(ctx, client.ObjectKeyFromObject(a), a))
+	if writes(d) != 2 || len(a.Status.Mappings) != 1 || a.Status.Mappings[0].MappingVersion == prior.MappingVersion || a.Status.Eligible != "True" {
+		t.Fatal("frozen restore", a.Status.Decisions, writes(d))
+	}
+	toggle("Unfreeze")
 	mode("Independent")
 	step(g, a)
 	step(h, b)
@@ -110,7 +144,7 @@ func TestTwoGatewayHandoff(t *testing.T) {
 	for range 4 {
 		step(g, a)
 	}
-	if get().Spec.Intent != "Reserve" || writes(d) != 2 || writes(other) != 1 {
+	if get().Spec.Intent != "Reserve" || writes(d) != 3 || writes(other) != 1 {
 		t.Fatal("premature release")
 	}
 	must(t, c.Delete(ctx, b))
@@ -128,4 +162,43 @@ func TestTwoGatewayHandoff(t *testing.T) {
 	if get() != nil {
 		t.Fatal("stuck release")
 	}
+	// Recreate both users and invalidate their shared request. The first
+	// gateway must durably withdraw both references before any renewal.
+	mode("Cooperative")
+	a, b = app(g), app(h)
+	step(g, a)
+	step(h, b)
+	x = get()
+	if x == nil {
+		t.Fatal("new reserve")
+	}
+	signal(x, "Reserved")
+	for range 2 {
+		step(g, a)
+		step(h, b)
+	}
+	signal(get(), "Invalidated")
+	step(g, a)
+	records, err := e.recover(ctx)
+	must(t, err)
+	count := 0
+	for _, r := range records {
+		for _, v := range r.Entries {
+			if !v.Cleaning || !v.Invalidated {
+				t.Fatal("partial invalidation")
+			}
+			count++
+		}
+	}
+	if count != 2 || get().Spec.RequestID != x.Spec.RequestID {
+		t.Fatal("renewed before all withdrawals")
+	}
+	for range 3 {
+		step(g, a)
+		step(h, b)
+	}
+	if got := get(); got == nil || got.Spec.Intent != "Reserve" || got.Spec.RequestID == x.Spec.RequestID {
+		t.Fatal("renewal")
+	}
+
 }

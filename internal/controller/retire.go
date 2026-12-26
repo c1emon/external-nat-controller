@@ -9,13 +9,17 @@ import (
 )
 
 func (e *Engine) requestRetirement(ctx context.Context, g *api.NATGateway, x *api.NATGatewayAction) error {
-	if g == nil || g.DeletionTimestamp != nil || g.Status.GatewayUID != string(g.UID) || !g.Status.Paused || g.Status.Retired ||
-		g.Status.PendingAction != "" || g.Status.Isolation != nil || len(g.Status.Incidents) != 1 || g.Status.Incidents[0].ID != string(x.Spec.IncidentID) ||
-		g.Status.Incidents[0].ActionUID != "" || g.Status.Retiring && g.Status.RetirementUID != string(x.UID) {
+	if g != nil && g.Status.Retiring && g.Status.RetirementUID == string(x.UID) {
+		return e.running(ctx, x, "CheckingReferences")
+	}
+	if e.writer == nil || g == nil || g.DeletionTimestamp != nil || g.Status.GatewayUID != string(g.UID) || !g.Status.Paused || g.Status.Retired ||
+		g.Status.PendingAction != "" || g.Status.Isolation != nil || !slices.ContainsFunc(g.Status.Incidents, func(i api.PauseIncident) bool { return i.ID == string(x.Spec.IncidentID) }) ||
+		slices.ContainsFunc(g.Status.Incidents, func(i api.PauseIncident) bool { return i.ActionUID != "" }) || g.Status.Retiring && g.Status.RetirementUID != string(x.UID) {
 		return e.reject(ctx, x, "RetirementBlocked")
 	}
 	prev := g.DeepCopy().Status
 	g.Status.Retiring = true
+	g.Status.RetirementScope = incidentScope(g.Status.Incidents)
 	g.Status.RetirementUID = string(x.UID)
 	if err := e.save(ctx, g, prev); err != nil {
 		return err
@@ -40,6 +44,7 @@ func (c *cycle) finishRetirement(ctx context.Context) error {
 	}
 	prev := g.DeepCopy().Status
 	s.Retiring = false
+	s.RetirementScope = nil
 	s.PendingAction = s.RetirementUID
 	s.RetirementUID = ""
 	s.ActionReceipt = "RetirementBlocked"
@@ -53,11 +58,20 @@ func (c *cycle) finishRetirement(ctx context.Context) error {
 	return c.save(ctx, g, prev)
 }
 
+func incidentScope(items []api.PauseIncident) []string {
+	var ids []string
+	for _, x := range items {
+		ids = append(ids, x.ID)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
 func (c *cycle) retirementClear(ctx context.Context) (bool, error) {
 	g := c.batch.Gateway
 	s := g.Status
 	f := c.input.Facts
-	if !s.Paused || len(s.Incidents) != 1 || s.PendingRound != "" || s.Isolation != nil || f.InvalidatedRead || !clearView(f.Observation) || !f.Status.Protection.Complete || len(f.Observation.Mappings) > 0 {
+	if !s.Paused || len(s.Incidents) == 0 || !slices.Equal(s.RetirementScope, incidentScope(s.Incidents)) || s.PendingRound != "" || s.Isolation != nil || f.InvalidatedRead || !clearView(f.Observation) || !f.Status.Protection.Complete || len(f.Observation.Mappings) > 0 {
 		return false, nil
 	}
 	for _, r := range c.db {
@@ -65,17 +79,14 @@ func (c *cycle) retirementClear(ctx context.Context) (bool, error) {
 			return false, nil
 		}
 	}
-	var apps api.NATMappingList
+	if !c.noReferences(ctx, *g, true, nil) {
+		return false, nil
+	}
 	var actions api.NATGatewayActionList
 	var reservations api.VIPReservationList
-	for _, l := range []client.ObjectList{&apps, &actions, &reservations} {
+	for _, l := range []client.ObjectList{&actions, &reservations} {
 		if err := c.Reader.List(ctx, l); err != nil {
 			return false, err
-		}
-	}
-	for _, a := range apps.Items {
-		if string(a.Spec.Gateway) == g.Name {
-			return false, nil
 		}
 	}
 	for _, a := range actions.Items {

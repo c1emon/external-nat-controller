@@ -139,7 +139,7 @@ func TestRound(t *testing.T) {
 	cancel()
 	must(t, <-done)
 	must(t, c.Get(ctx, key, g))
-	verified := closure{string(g.UID), g.Status.Connection, g.Status.PendingRound, gateway.Backoff{All: time.Now().Add(500 * time.Millisecond)}}
+	verified := closure{uid: string(g.UID), connection: g.Status.Connection, id: g.Status.PendingRound, limits: gateway.Backoff{All: time.Now().Add(500 * time.Millisecond)}}
 	stale := verified
 	stale.id = fresh()
 	if e.finish(ctx, g, stale) == nil {

@@ -14,7 +14,7 @@ import (
 // can attest that every request ended and both retry scopes were checked.
 func (e *Engine) roundEvidence(ctx context.Context, g *api.NATGateway) (closure, bool) {
 	s := g.Status
-	c := closure{string(g.UID), s.Connection, s.PendingRound, bounds(s)}
+	c := closure{uid: string(g.UID), connection: s.Connection, id: s.PendingRound, limits: bounds(s), independent: true}
 	var x core.ConfigMap
 	if e.writer == nil || !bound(g, c) || e.Reader.Get(ctx, client.ObjectKey{Namespace: e.Namespace, Name: "external-nat-round-" + c.id}, &x) != nil || x.Immutable == nil || !*x.Immutable || x.DeletionTimestamp != nil {
 		return c, false
@@ -92,6 +92,7 @@ func (c *cycle) isolate(ctx context.Context) error {
 			for _, v := range r.Entries {
 				if v.Op != nil && v.Op.Round == old.Round {
 					v.Op.IsolatedBy = uid
+					v.expireReview()
 				}
 			}
 			if err := c.changedRecord(ctx, r); err != nil {

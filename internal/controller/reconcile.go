@@ -115,14 +115,16 @@ func (c *cycle) reconcile(ctx context.Context, onPlans func(string, []mapping.Pl
 	if err := c.updateManagement(ctx); err != nil {
 		return 0, err
 	}
+	if c.writer != nil && !c.retry {
+		if err := c.finishRetirement(ctx); err != nil {
+			return 0, err
+		}
+	}
 	if c.writeEnabled {
 		if c.retry {
 			return 0, errSync
 		}
 		if err := c.cleanupActions(ctx); err != nil {
-			return 0, err
-		}
-		if err := c.finishRetirement(ctx); err != nil {
 			return 0, err
 		}
 		if err := c.exit(ctx, c.input.Facts); err != nil {
@@ -144,7 +146,7 @@ func (c *cycle) resolveBatch(ctx context.Context) error {
 	if err := c.resolveGateway(ctx); err != nil {
 		return err
 	}
-	if c.writeEnabled && c.batch.Gateway != nil {
+	if c.writer != nil && c.batch.Gateway != nil {
 		if err := c.isolate(ctx); err != nil {
 			return err
 		}
@@ -242,24 +244,16 @@ func (c *cycle) runManagementRound(ctx context.Context) error {
 	if c.writeEnabled {
 		run = func(cl *gateway.Client, f mapping.Facts) error { return c.run(ctx, cl, f) }
 	}
-	// Gateway reads do not hold the cross-gateway journal lock. The work
-	// queue serializes a gateway key. Reacquire before decisions, then
-	// compare the inventory and all dependency versions in run.
-	locked := c.serialized
-	if locked {
-		c.serial.Unlock()
-		if run != nil {
-			run = func(cl *gateway.Client, f mapping.Facts) error {
-				c.serial.Lock()
-				locked = false
-				return c.run(ctx, cl, f)
-			}
+	// Serialize all recovery, registration and closure updates. Only
+	// release the journal lock for network reads on independent gateways.
+	read := func(ctx context.Context, r reads, requests []mapping.Request) mapping.Facts {
+		if c.serialized {
+			c.serial.Unlock()
+			defer c.serial.Lock()
 		}
+		return probe(ctx, r, requests)
 	}
-	facts, err := c.managed(ctx, g, c.input.Requests, c.refs, run)
-	if locked {
-		c.serial.Lock()
-	}
+	facts, err := c.manage(ctx, g, c.input.Requests, c.refs, run, read)
 	if err != nil || !c.refs.current(ctx, c.Engine, g) {
 		return c.fallback(ctx)
 	}

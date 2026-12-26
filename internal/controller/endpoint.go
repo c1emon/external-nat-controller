@@ -20,6 +20,9 @@ func deviationTarget(d gateway.Deviation) string {
 }
 
 func affectsEndpoint(v *responsibility, name string) bool {
+	if v.Unscoped {
+		return true
+	}
 	matches := func(d gateway.Deviation) bool { k := deviationTarget(d); return k == "*" || k == name }
 	if slices.ContainsFunc(v.Deviations, matches) {
 		return true
@@ -35,7 +38,7 @@ func affectsEndpoint(v *responsibility, name string) bool {
 // Orphan deviations may be observed on a gateway with no journals.
 func trackUnsafe(g *api.NATGateway, f mapping.Facts) {
 	var keys []string
-	if f.InvalidatedRead || !mapping.CompleteCoverage(f.Observation.Coverage) || !f.Observation.Protection.Complete || f.Observation.Revision == nil || *f.Observation.Revision != f.Revision {
+	if f.InvalidatedRead || !clearView(f.Observation) || f.Observation.Revision == nil || *f.Observation.Revision != f.Revision {
 		keys = slices.Clone(g.Status.UnsafeEndpoints)
 	}
 	add := func(ds []gateway.Deviation) {
@@ -69,13 +72,42 @@ func (e *Engine) endpointSafe(ctx context.Context, name string) bool {
 		return false
 	}
 	for _, g := range list.Items {
-		if slices.Contains(g.Status.UnsafeEndpoints, name) || slices.Contains(g.Status.UnsafeEndpoints, "*") {
+		if e.unresolvedEndpoint(g.Status, name) {
 			return false
 		}
 	}
 	return true
 }
 
+// During a failed status CAS the most recent negative observation
+// may only exist in the pending closure. Across terms its scope is lost.
+func (e *Engine) unresolvedEndpoint(s api.NATGatewayStatus, name string) bool {
+	if s.PendingRound != "" {
+		if s.RoundTerm != e.writer.term {
+			return true
+		}
+		if raw, ok := e.closing.Load(s.PendingRound); ok {
+			if f := raw.(closure).observed; f != nil {
+				pending := api.NATGateway{Status: s}
+				trackUnsafe(&pending, *f)
+				if slices.Contains(pending.Status.UnsafeEndpoints, "*") || slices.Contains(pending.Status.UnsafeEndpoints, name) {
+					return true
+				}
+			}
+		}
+	}
+	return slices.Contains(s.UnsafeEndpoints, name) || slices.Contains(s.UnsafeEndpoints, "*")
+}
+func (v *responsibility) unusedIndependent(s Snapshot) bool {
+	if !s.Current || s.Policy == nil || v.Reservation != "Independent" || v.Op != nil || v.Base != "" || v.Version != "" || v.risky() {
+		return false
+	}
+	mode := s.Policy.VIP.ByClass[v.Owner.Class]
+	if mode == "" {
+		mode = s.Policy.VIP.Default
+	}
+	return mode == "Cooperative"
+}
 func (db inventory) mode(c mapping.Candidate) string {
 	for _, r := range db {
 		for _, v := range r.Entries {

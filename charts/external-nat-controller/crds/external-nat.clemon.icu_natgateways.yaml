@@ -373,6 +373,10 @@ spec:
                 type: string
               retired:
                 type: boolean
+              retirementScope:
+                items:
+                  type: string
+                type: array
               retirementUID:
                 type: string
               retiring:

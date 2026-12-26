@@ -96,7 +96,7 @@ func inactiveStatus(r mapping.Request, reason string, rec *record) api.NATMappin
 func (c *cycle) invalidate(ctx context.Context) {
 	for _, q := range c.input.Requests {
 		a := q.App
-		if a.DeletionTimestamp == nil && len(a.Status.Mappings) == 0 && len(a.Status.Decisions) == 0 {
+		if a.DeletionTimestamp == nil && len(a.Status.Mappings) == 0 && len(a.Status.Decisions) == 0 && len(a.Status.CleanupReviews) == 0 {
 			continue
 		}
 		reason := unavailableReason(q)
@@ -108,10 +108,15 @@ func (c *cycle) invalidate(ctx context.Context) {
 				}
 			}
 		}
-		if reason == "" {
-			continue
+		next := a.Status
+		if reason != "" {
+			next = inactiveStatus(q, reason, c.db[string(a.UID)])
 		}
-		_ = c.publishStatus(ctx, a, inactiveStatus(q, reason, c.db[string(a.UID)]))
+		if len(a.Status.CleanupReviews) > 0 {
+			next.CleanupReviews = nil
+			c.publicReviews(&next, q)
+		}
+		_ = c.publishStatus(ctx, a, next)
 	}
 }
 
@@ -207,7 +212,7 @@ func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping
 			decision.Eligible = "False"
 			continue
 		}
-		ready := eligible(r, v, f, plans, current) && e.protected(ctx, v)
+		ready := eligible(r, v, f, plans, current) && e.protection(ctx, v, false)
 		if ready {
 			decision.Eligible = "True"
 		}

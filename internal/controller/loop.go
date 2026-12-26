@@ -29,7 +29,7 @@ func (c *cycle) local(ctx context.Context) error {
 		}
 		q := c.request(r.AppUID)
 		for _, v := range r.Entries {
-			if c.input.Invalid(q, v.prior()) {
+			if v.unusedIndependent(c.snap) || c.input.Invalid(q, v.prior()) {
 				v.Cleaning = true
 			}
 			if !v.Cleaning && v.Base == "" && v.Reservation == "Cooperative" {
@@ -149,7 +149,7 @@ func (c *cycle) observeEntries(ctx context.Context, f mapping.Facts, plans []map
 			if f.Additional != nil {
 				v.negative(*f.Additional)
 			}
-			v.inspect(f.Observation, eligible(q, v, f, plans, c.snap.Current) && c.protected(ctx, v))
+			v.inspect(f.Observation, eligible(q, v, f, plans, c.snap.Current) && c.protection(ctx, v, false))
 			v.withdraw(f.Observation, c.writer.check(ctx))
 			if v.Review != nil && v.Review.ConfirmedBy == "" && (!v.reviewable() || v.Review.EntryID != v.entryID()) {
 				v.Review = nil

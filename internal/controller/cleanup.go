@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/mapping"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -150,5 +151,27 @@ func (c *cycle) canConfirm(ctx context.Context, v *responsibility) bool {
 	}
 	// Never turn an operator assertion into a substitute for a missing
 	// version fence or a contradictory device view.
-	return mapping.Withdrawn(v.Mapping, v.Version, f.Observation, true)
+	return v.pastWrites(f.Observation) && mapping.Withdrawn(v.Mapping, v.Version, f.Observation, true)
+}
+
+func (v *responsibility) expireReview() {
+	if v.Review != nil && v.Review.ConfirmedBy == "" {
+		v.Review = nil
+	}
+}
+
+func (v *responsibility) pastWrites(o gateway.Observation) bool {
+	if o.Revision == nil || !gateway.ValidVersion(*o.Revision) {
+		return false
+	}
+	rev := *o.Revision
+	if v.EndpointVersion != "" && gateway.Compare(rev, v.EndpointVersion) < 0 {
+		return false
+	}
+	for _, op := range []*operation{v.Op, v.CreateOp} {
+		if op != nil && (op.Pending || !gateway.ValidVersion(op.Expected) || gateway.Compare(rev, op.Expected) <= 0 || op.Revision != "" && (!gateway.ValidVersion(op.Revision) || gateway.Compare(rev, op.Revision) < 0)) {
+			return false
+		}
+	}
+	return true
 }

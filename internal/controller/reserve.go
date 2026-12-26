@@ -163,6 +163,10 @@ func (e *Engine) bind(ctx context.Context, r *record, v *responsibility, x *api.
 }
 
 func (e *Engine) protected(ctx context.Context, v *responsibility) bool {
+	return e.protection(ctx, v, true)
+}
+
+func (e *Engine) protection(ctx context.Context, v *responsibility, write bool) bool {
 	if v.Cleaning || v.Creating || v.Invalidated || !e.endpointSafe(ctx, endpointName(v.Candidate)) {
 		return false
 	}
@@ -173,7 +177,7 @@ func (e *Engine) protected(ctx context.Context, v *responsibility) bool {
 	if v.Reservation == "Independent" {
 		return x == nil
 	}
-	return x != nil && x.DeletionTimestamp == nil && x.Annotations[termKey] == e.writer.term && !releasing(x) && v.matches(x) && confirmed(x, "Reserved")
+	return x != nil && (x.DeletionTimestamp == nil || !write && v.Version != "") && x.Annotations[termKey] == e.writer.term && !releasing(x) && v.matches(x) && confirmed(x, "Reserved")
 }
 
 func releasing(x *api.VIPReservation) bool { _, ok := x.Annotations[releaseKey]; return ok }

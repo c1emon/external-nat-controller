@@ -43,3 +43,13 @@
 异常接管先核对 NATGateway.status.pendingRound、roundTerm 与 Secret 操作。发现旧轮次留有变更登记时，按 status.isolation 的任期、操作 ID 和事件核实实际隔离，再提交 ConfirmIsolation。没有可疑变更登记的普通切换无需隔离确认。确认不冲销退避。
 
 若进程崩溃且收尾没有落盘，管理请求可能丢失 All 截止时间。只允许受信管理员在 Controller 专用命名空间提供不可变 ConfigMap，名称为 external-nat-round- 加完整轮次 ID。data 中 gatewayUID、connection、round、term 分别精确复制该网关状态中的 gatewayUID、connection、pendingRound、roundTerm。管理员须从独立设备记录核实本轮所有请求已经结束，设置 ended 为字符串 true，allUntil 与 writeUntil 分别填写已核实的 RFC3339 截止时间，明确无新增限制才填 none。禁止业务身份写入此命名空间。无法证明时不提供，保持 UnverifiedRound。控制器按资源版本合并各自较晚期限，收尾后该输入对后续轮次无效，管理员可回收。此输入不表示任何设备映射已撤净。
+
+## 实现与 M3 交接
+
+- `NATGateway.status.freezeControls` 给出每个当前范围可执行的方向及一次性确认 ID。整机为 `*`，直连为 `Firewall`，其余为组名及其 groupID。状态转换先写目标，pendingAction 和 actionReceipt 在操作状态落盘后回收。
+- `status.incidents[].id` 是 Resume 和 Retire 核对的本地事件，eventID 是插件的标识。解除操作先登记 actionUID、expected 和 term，重读 status 与 observe 后只解除该事件。已签发的反证范围不会因后来的偏差扩张。Restore 按当前授权重新规划，同一 revision 的条件请求只有在重读原停止项、未决影响已核清后才能接续。普通应用失败继续由插件处理。
+- `NATMapping.status.cleanupReviews` 只展示有权查看的旧项。缺少自动清理通道时从已有完整记录签发，操作需匹配 mappingRef、entryID 与 incidentID。确认时仍要求可核实的设备撤净证据，不能凭人工声明越过旧版本、未决操作或在途风险。仅有缺失或损坏的 Secret 不能走此路径。Retire 绑定当前暂停事件，锁定时保存事件集合，出现新事件、有效引用、未决操作或残留时释放锁并拒绝。锁定不解除设备暂停。
+- 受控测试用 `Options.writeGateways` 显式选择多台测试网关，原 M2 入口仍只选择一台。队列按网关调度，远端只读探测可并行，写前检查、提交、恢复和保留交接仍串行，慢写可能延迟其他网关。共享保留按端点与原身份复核，误删后的有效存量可继续核对，不允许新建或恢复。原模式和目标模式不一致时在 decisions 中报告 reservationMode、desiredMode。协作转独立前须预先安排管理员预留。
+- `status.unsafeEndpoints` 保存误指目标的端点摘要，目标范围无法界定时使用 `*`。本任期尚未写回的收尾证据也参与判断。接管时旧轮次可能遗失偏差记录，范围核清前暂停可能受影响的端点复用和释放，独立收尾后再以完整设备观察缩小范围。此保护不会授予错误目标的保留所有权。
+
+M3 先在隔离 VM 核对当前插件的 Stopped、Restore、偏差与事件回执，再执行重启、迟到请求、切主、协作失效与最后引用场景。需要分别记录新 TCP 连接、插件持久声明及 PF、管理操作与端点交接。没有真实 LB 协作实现时只能记录模拟结果，保留端点分配资格待验。

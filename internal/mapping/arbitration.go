@@ -1,0 +1,145 @@
+package mapping
+
+func (a *planner) collectCandidates() {
+	for _, r := range a.in.Requests {
+		if r.Reason != "" {
+			p := a.in.base(r)
+			p.Reason = r.Reason
+			a.out = append(a.out, p)
+			continue
+		}
+		for _, choice := range r.Choices {
+			p := a.planChoice(r, choice)
+			if p.Reason == "" && p.Mapping.MappingID != "" {
+				a.contend = append(a.contend, len(a.out))
+			}
+			a.out = append(a.out, p)
+		}
+	}
+}
+
+func (a *planner) planChoice(r Request, choice Choice) Plan {
+	p := a.in.base(r)
+	p.Index = choice.Index
+	decisions := a.decisions(choice, &p)
+	c, why := choice.Select(decisions)
+	// An unavailable gateway cannot select a new target. Retain the
+	// identity of a unique, locally authorized existing result for
+	// publication only. Leave c empty and the action at Wait.
+	if why == "Unknown" && len(choice.Options) == 1 && a.old[choice.Options[0].Mapping.MappingID] {
+		p.Candidate = choice.Options[0]
+	}
+	if why == "Denied" && len(p.Depends) > 0 {
+		why = "Conflict"
+	}
+	if why == "Unknown" && len(choice.Options) > 0 && a.in.gate(r, choice.Options[0]) == "" {
+		for _, o := range choice.Options {
+			if decisions[o.Mapping.MappingID] != "Deny" {
+				a.unknown = append(a.unknown, o)
+			}
+		}
+	}
+
+	if id := c.Mapping.MappingID; id != "" {
+		p.Candidate = c
+		a.counts[id]++
+		switch {
+		case a.old[id] && a.counts[id] > 1:
+			why = "Duplicate"
+		case a.old[id]:
+			why = "Existing"
+		case why == "":
+			why = a.in.gate(r, c)
+			if why == "" {
+				why = a.heldConflict(&p)
+			}
+		}
+	}
+	p.Reason = why
+	return p
+}
+
+func (a *planner) decisions(choice Choice, p *Plan) map[string]string {
+	decisions := map[string]string{}
+	for _, o := range choice.Options {
+		id := o.Mapping.MappingID
+		decisions[id] = a.in.Facts.Decisions[id]
+		if decisions[id] != "Deny" && a.in.uncertainConflict(o) {
+			decisions[id] = "Unknown"
+		}
+		for _, h := range a.held {
+			if h.Mapping.MappingID == id && !a.old[id] {
+				decisions[id] = "Unknown"
+				continue
+			}
+			if h.Owner.MappingUID != o.Owner.MappingUID && collision(h.Mapping, o.Mapping) {
+				decisions[id] = "Deny"
+				p.Depends = append(p.Depends, h.Mapping.MappingID)
+			}
+		}
+	}
+
+	return decisions
+}
+
+// A replacement must wait for the applicant's own cleanup before
+// evaluating other held entries, including unowned declarations.
+func (a *planner) heldConflict(p *Plan) string {
+	c := p.Candidate
+	// An excluded alternative can already have dependencies. Only
+	// collisions with the selected candidate block it here.
+	priorDeps := len(p.Depends)
+	for _, h := range a.held {
+		if !a.cleaning[h.Mapping.MappingID] || h.Owner.MappingUID != c.Owner.MappingUID {
+			continue
+		}
+		if collision(h.Mapping, c.Mapping) || h.Mapping.ExternalPort == c.Mapping.ExternalPort && h.Mapping.TargetPort == c.Mapping.TargetPort {
+			p.Depends = append(p.Depends, h.Mapping.MappingID)
+		}
+	}
+	if len(p.Depends) > priorDeps {
+		return "CleanupPending"
+	}
+	for _, h := range a.held {
+		if h.Mapping.MappingID == c.Mapping.MappingID || collision(h.Mapping, c.Mapping) {
+			p.Depends = append(p.Depends, h.Mapping.MappingID)
+		}
+	}
+	if len(p.Depends) > priorDeps {
+		return "Conflict"
+	}
+	return ""
+}
+
+func (a *planner) arbitrate() {
+	// Compare against the full set. No winner is assigned by iteration order.
+	for _, i := range a.contend {
+		p := &a.out[i]
+		if a.counts[p.Mapping.MappingID] > 1 {
+			p.Reason = "Duplicate"
+			continue
+		}
+		for _, v := range a.unknown {
+			if collision(p.Mapping, v.Mapping) {
+				p.Reason = "Unknown"
+				break
+			}
+		}
+		for _, j := range a.contend {
+			q := a.out[j]
+			if i == j || a.counts[q.Mapping.MappingID] > 1 || !collision(p.Mapping, q.Mapping) {
+				continue
+			}
+			p.Reason = "Conflict"
+			if shareSupported(p.Candidate, q.Candidate, a.in.Facts.Capabilities) {
+				p.Reason = "UnsupportedFeature"
+				continue
+			}
+			break
+		}
+		if p.Reason == "" {
+			p.Action = Add
+			p.Reason = "PendingProtection"
+		}
+	}
+}

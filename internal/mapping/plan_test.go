@@ -178,3 +178,93 @@ func TestUncertainCompetitors(t *testing.T) {
 		t.Fatal("unknown reason")
 	}
 }
+
+func TestPriorAndCandidateOrder(t *testing.T) {
+	for _, reverse := range []bool{false, true} {
+		in := competition()
+		owner := in.Requests[0].Choices[0].Options[0]
+		pending := prior(owner)
+		pending.Pending = true
+		in.Old = []Prior{pending}
+		if reverse {
+			slices.Reverse(in.Requests)
+		}
+		plans := in.Plans()
+		if len(plans) != 3 || plans[0].Index != -1 || plans[0].Reason != "OperationUnknown" || plans[0].Action != Wait {
+			t.Fatal("missing pending responsibility")
+		}
+		for i, p := range plans[1:] {
+			if p.Index != 0 || p.Owner.MappingUID != string(in.Requests[i].App.UID) || p.Action != Wait {
+				t.Fatal("unexpected result order or action")
+			}
+			if p.Owner.MappingUID == owner.Owner.MappingUID {
+				if p.Reason != "Existing" {
+					t.Fatal("owner lost priority")
+				}
+			} else if p.Reason != "Conflict" || !slices.Equal(p.Depends, []string{owner.Mapping.MappingID}) {
+				t.Fatal("competitor lost pending dependency")
+			}
+		}
+		in.Facts.Decisions[owner.Mapping.MappingID] = "Unknown"
+		plans = in.Plans()
+		for _, p := range plans[1:] {
+			if p.Action == Add {
+				t.Fatal("unknown displaced prior")
+			}
+			if p.Owner.MappingUID == owner.Owner.MappingUID && (p.Reason != "Unknown" || p.Mapping.MappingID != owner.Mapping.MappingID) {
+				t.Fatal("lost identity for status")
+			}
+		}
+	}
+}
+
+func TestDuplicateDoesNotWinOrBlockIndependentContender(t *testing.T) {
+	for _, reverse := range []bool{false, true} {
+		in := competition()
+		a := &in.Requests[0]
+		a.Choices = append(a.Choices, a.Choices[0])
+		a.Choices[1].Index = 1
+		a.App.Spec.Mappings = append(a.App.Spec.Mappings, a.App.Spec.Mappings[0])
+		if reverse {
+			slices.Reverse(in.Requests)
+		}
+		plans := in.Plans()
+		if len(plans) != 3 {
+			t.Fatal("unexpected plan count")
+		}
+		for _, p := range plans {
+			if p.Owner.MappingUID == "a" {
+				if p.Reason != "Duplicate" || p.Action != Wait {
+					t.Fatal("duplicate admitted")
+				}
+			} else if p.Action != Add {
+				t.Fatal("duplicate influenced the other applicant")
+			}
+		}
+	}
+}
+
+func TestHeldAlternativeDoesNotBlockSelectedCandidate(t *testing.T) {
+	in := competition()
+	held := in.Requests[0].Choices[0].Options[0]
+	in.Old = []Prior{prior(held)}
+	choice := &in.Requests[1].Choices[0]
+	other := choice.Options[0]
+	other.Mapping.MappingID = ""
+	other.Mapping.TargetAddress = "192.0.2.88"
+	other.Mapping.ExternalPort = 9443
+	m, err := Identify(other.Owner, other.Mapping)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other.Mapping = m
+	choice.Options = append(choice.Options, other)
+	in.Facts.Decisions[m.MappingID] = "Allow"
+	for range 2 {
+		plans := in.Plans()
+		if len(plans) != 3 || plans[2].Action != Add || plans[2].Mapping.MappingID != m.MappingID || !slices.Contains(plans[2].Depends, held.Mapping.MappingID) {
+			t.Fatal("held alternative blocked the independent choice or lost its dependency")
+		}
+		slices.Reverse(choice.Options)
+	}
+}

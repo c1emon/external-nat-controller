@@ -118,15 +118,14 @@ func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping
 	if reason := unavailableReason(r); reason != "" {
 		return unavailableStatus(r.App, reason, db[string(r.App.UID)])
 	}
-	s := mapping.Public(r, plans)
-	s.Eligible = "Unknown"
-	i := 0
+	s := api.NATMappingStatus{ObservedGeneration: r.App.Generation, Eligible: "Unknown"}
 	for _, p := range plans {
-		if p.Index < 0 || p.Owner.MappingUID != string(r.App.UID) {
+		d, ok := p.DecisionFor(r)
+		if !ok {
 			continue
 		}
-		decision := &s.Decisions[i]
-		i++
+		s.Decisions = append(s.Decisions, d)
+		decision := &s.Decisions[len(s.Decisions)-1]
 		decision.Eligible = "Unknown"
 		if p.Reason == "Conflict" || p.Reason == "Denied" || p.Reason == "Withdrawn" {
 			decision.Eligible = "False"

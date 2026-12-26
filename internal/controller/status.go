@@ -171,7 +171,8 @@ func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping
 		s.Decisions = append(s.Decisions, d)
 		decision := &s.Decisions[len(s.Decisions)-1]
 		decision.Eligible = "Unknown"
-		if p.Reason == "Conflict" || p.Reason == "Denied" || p.Reason == "Withdrawn" {
+		switch p.Reason {
+		case "Conflict", "Denied", "Withdrawn", "Duplicate":
 			decision.Eligible = "False"
 			continue
 		}

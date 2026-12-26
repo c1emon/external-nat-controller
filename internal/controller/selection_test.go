@@ -144,3 +144,32 @@ func TestExistingSelectionFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestExistingDuplicate(t *testing.T) {
+	c, r, v := existingMapping()
+	copyGroup := r.App.Spec.Mappings[0]
+	copyGroup.Name = "copy"
+	r.App.Spec.Mappings = append(r.App.Spec.Mappings, copyGroup)
+	check := func(reason, eligible string) {
+		t.Helper()
+		r.Resolve()
+		c.input.Requests[0] = r
+		plans := c.input.Plans()
+		if plans[0].Action != mapping.Keep || plans[1].Action != mapping.Wait || plans[2].Action != mapping.Wait {
+			t.Fatal("duplicate changed prior responsibility")
+		}
+		s := c.results(t.Context(), r, plans, c.db, c.input.Facts, true)
+		if len(s.Mappings) != 1 || s.Mappings[0].MappingID != v.Mapping.MappingID || s.Mappings[0].Eligible != eligible || len(s.Decisions) != 2 || s.Decisions[0].Reason != reason || s.Decisions[1].Reason != "Duplicate" || s.Decisions[1].Eligible != "False" {
+			t.Errorf("mappings=%d decisions=%v", len(s.Mappings), s.Decisions)
+		}
+	}
+	check("Existing", "True")
+	slices.Reverse(r.App.Spec.Mappings)
+	check("Existing", "True")
+	msg := "broken"
+	r.Service.Status.LoadBalancer.Ingress[0].Ports = []core.PortStatus{{Port: 443, Protocol: "TCP", Error: &msg}}
+	check("PortError", "Unknown")
+	r.Service.Status.LoadBalancer.Ingress[0].Ports = nil
+	c.input.Facts = mapping.Facts{Reason: "GatewayUnknown"}
+	check("Unknown", "Unknown")
+}

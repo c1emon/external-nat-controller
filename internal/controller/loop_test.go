@@ -203,6 +203,19 @@ func checkAlternativeVIP(t *testing.T, c client.Client) {
 		return m.TargetAddress == "192.0.2.2" && m.Eligible == "True" && len(m.Endpoints) == 1 && m.Endpoints[0].RuntimeVerified == "True"
 	}
 	eventually(t, "unused VIP verified", verified)
+	originalID := a.Status.Mappings[0].MappingID
+	prev := a.DeepCopy()
+	a.Spec.Mappings = append(a.Spec.Mappings, a.Spec.Mappings[0])
+	must(t, c.Patch(ctx, a, client.MergeFrom(prev)))
+	eventually(t, "only the extra copy is rejected", func() bool {
+		return verified() && a.Status.Mappings[0].MappingID == originalID && len(a.Status.Decisions) == 2 && a.Status.Decisions[1].Reason == "Duplicate"
+	})
+	prev = a.DeepCopy()
+	a.Spec.Mappings = a.Spec.Mappings[:1]
+	must(t, c.Patch(ctx, a, client.MergeFrom(prev)))
+	eventually(t, "original remains verified", func() bool {
+		return verified() && a.Status.Mappings[0].MappingID == originalID && len(a.Status.Decisions) == 1
+	})
 	msg := "example.com/Unavailable"
 	svc.Status.LoadBalancer.Ingress[1].Ports = []core.PortStatus{{Port: 443, Protocol: "TCP", Error: &msg}}
 	must(t, c.Status().Update(ctx, svc))

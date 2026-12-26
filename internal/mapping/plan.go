@@ -177,7 +177,7 @@ func (a *planner) inspectPrior() {
 	selected := map[string]bool{}
 	for _, p := range a.out[len(a.in.Old):] {
 		id := p.Mapping.MappingID
-		if p.Selected && a.counts[id] == 1 {
+		if p.Selected && a.old[id] {
 			selected[id] = true
 		}
 	}

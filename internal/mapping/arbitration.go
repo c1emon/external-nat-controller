@@ -25,9 +25,9 @@ func (a *planner) planChoice(r Request, choice Choice) Plan {
 	c, why := choice.Select(decisions)
 	// An unavailable gateway cannot select a new target. Retain the
 	// identity of a unique, locally authorized existing result for
-	// publication only. Leave c empty and the action at Wait.
+	// publication only. Keep Unknown so it cannot qualify or contend.
 	if why == "Unknown" && len(choice.Options) == 1 && a.old[choice.Options[0].Mapping.MappingID] {
-		p.Candidate = choice.Options[0]
+		c = choice.Options[0]
 	}
 	if why == "Denied" && len(p.Depends) > 0 {
 		why = "Conflict"
@@ -41,12 +41,17 @@ func (a *planner) planChoice(r Request, choice Choice) Plan {
 	}
 
 	if id := c.Mapping.MappingID; id != "" {
+		a.counts[id]++
+		// Project an owned ID only once. Extra copies get a decision, not
+		// the original's evidence or a second claim on its eligibility.
+		// For new IDs arbitration still rejects every copy.
+		if a.old[id] && a.counts[id] > 1 {
+			p.Reason = "Duplicate"
+			return p
+		}
 		p.Candidate = c
 		p.Selected = why == ""
-		a.counts[id]++
 		switch {
-		case p.Selected && a.old[id] && a.counts[id] > 1:
-			why = "Duplicate"
 		case p.Selected && a.old[id]:
 			why = "Existing"
 		case why == "":

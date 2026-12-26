@@ -303,6 +303,9 @@ func TestPriorRuntimeUsesFilteredSelection(t *testing.T) {
 		}
 	}
 	check(Yes)
+	r.Choices = append(r.Choices, r.Choices[0])
+	check(Yes)
+	r.Choices = r.Choices[:1]
 	r.Choices[0].Options[1].PortError = true
 	check(Unknown)
 	r.Choices[0].Options[1].PortError = false

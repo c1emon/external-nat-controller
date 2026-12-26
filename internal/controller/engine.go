@@ -81,6 +81,13 @@ func Wire(m ctrl.Manager, o Options) error {
 		return nil
 	}
 	return Setup(m, o.Namespace, ready, func(ctx context.Context, b Batch) (time.Duration, error) {
+		if e.writer != nil {
+			_, done, err := e.writer.enter(ctx)
+			if err != nil {
+				return time.Second, nil
+			}
+			done()
+		}
 		after, err := e.process(ctx, b, o)
 		if err != nil {
 			return 0, errors.New("dependencies changed or unavailable")

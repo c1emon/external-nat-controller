@@ -340,6 +340,26 @@ spec:
                   - reason
                   type: object
                 type: array
+              isolation:
+                properties:
+                  confirmedBy:
+                    type: string
+                  id:
+                    type: string
+                  operations:
+                    items:
+                      type: string
+                    type: array
+                  round:
+                    type: string
+                  term:
+                    type: string
+                required:
+                - id
+                - operations
+                - round
+                - term
+                type: object
               observedGeneration:
                 format: int64
                 type: integer
@@ -356,6 +376,8 @@ spec:
               retiring:
                 type: boolean
               revision:
+                type: string
+              roundTerm:
                 type: string
               writeUntil:
                 format: date-time

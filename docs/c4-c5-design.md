@@ -35,3 +35,11 @@
 本地 incus-lb-controller 源码检索未见 VIPReservation。隔离测试只模拟 LB 的 status 写入。接入方只处理自身类名，按原 Service UID、完整端点和分配记录持久互斥，拒绝其他 UID 抢占。按对象 UID、generation、requestID 和 intent 条件回写，Invalidated 不能被迟到 Reserved 覆盖。删除 Service 或误删保留不能主动解锁，显式 Release 完成后可幂等补写 Released。独立模式预留由管理员保证。
 
 正式 M3 在两个阶段复审通过后另行联验。沿用隔离控制面、隔离 OPNsense 和新 TCP 连接，逐项记录设备停撤、旧请求屏障、最后引用及恢复结果。实际 LB 删除、重启、再分配互斥另验。未取得这些证据前不标记 M3 通过，禁止接触生产网关和已有业务集群。
+
+## 接管与历史轮次输入
+
+同命名空间下的 external-nat-writer 使用 8 秒 Lease，每秒续约，备用观察同一资源版本满租期再条件更新。正常退出先取消并等待发送者，最后按 UID 和版本交还。持有者 API 核实失败、过期或 Lease 被替换即退出本次 Manager。由进程管理器重启后重新竞选。C3 无期限旧锁须先在维护环境确认原进程停止，不能自动按超时接管。
+
+异常接管先核对 NATGateway.status.pendingRound、roundTerm 与 Secret 操作。发现旧轮次留有变更登记时，按 status.isolation 的任期、操作 ID 和事件核实实际隔离，再提交 ConfirmIsolation。没有可疑变更登记的普通切换无需隔离确认。确认不冲销退避。
+
+若进程崩溃且收尾没有落盘，管理请求可能丢失 All 截止时间。只允许受信管理员在 Controller 专用命名空间提供不可变 ConfigMap，名称为 external-nat-round- 加完整轮次 ID。data 中 gatewayUID、connection、round、term 分别精确复制该网关状态中的 gatewayUID、connection、pendingRound、roundTerm。管理员须从独立设备记录核实本轮所有请求已经结束，设置 ended 为字符串 true，allUntil 与 writeUntil 分别填写已核实的 RFC3339 截止时间，明确无新增限制才填 none。禁止业务身份写入此命名空间。无法证明时不提供，保持 UnverifiedRound。控制器按资源版本合并各自较晚期限，收尾后该输入对后续轮次无效，管理员可回收。此输入不表示任何设备映射已撤净。

@@ -44,6 +44,9 @@ func (e *Engine) begin(ctx context.Context, g *api.NATGateway) (closure, error) 
 	}
 	obj := g.DeepCopy()
 	obj.Status.PendingRound = c.id
+	if e.writer != nil {
+		obj.Status.RoundTerm = e.writer.term
+	}
 	// A timeout can mean either outcome. Always check the exact token live.
 	_ = e.Client.Status().Update(ctx, obj)
 	var live api.NATGateway
@@ -77,6 +80,8 @@ func (e *Engine) finish(ctx context.Context, g *api.NATGateway, c closure) error
 		s.AllUntil = later(s.AllUntil, c.limits.All)
 		s.WriteUntil = later(s.WriteUntil, c.limits.Write)
 		s.PendingRound = ""
+		s.RoundTerm = ""
+		s.Isolation = nil
 		if err := e.Client.Status().Update(ctx, &live); err == nil {
 			*g = live
 			e.closing.Delete(c.id)
@@ -91,8 +96,16 @@ type onRound func(*gateway.Client, mapping.Facts) error
 func (e *Engine) managed(ctx context.Context, g *api.NATGateway, requests []mapping.Request, refs *authVersions, run onRound) (mapping.Facts, error) {
 	s := g.Status
 	if s.PendingRound != "" {
+		if s.Isolation != nil && s.Isolation.ConfirmedBy == "" {
+			return mapping.Facts{Reason: "IsolationRequired"}, nil
+		}
 		if v, ok := e.closing.Load(s.PendingRound); ok {
 			if err := e.finish(ctx, g, v.(closure)); err != nil {
+				return mapping.Facts{}, err
+			}
+			s = g.Status
+		} else if evidence, ok := e.roundEvidence(ctx, g); ok {
+			if err := e.finish(ctx, g, evidence); err != nil {
 				return mapping.Facts{}, err
 			}
 			s = g.Status

@@ -70,6 +70,9 @@ func (e *Engine) action(ctx context.Context, g *api.NATGateway, x *api.NATGatewa
 		if err != nil {
 			return err
 		}
+		if valid && receipt == "" && x.Spec.Action == "ConfirmIsolation" {
+			return e.reject(ctx, x, "StaleIsolation")
+		}
 		if valid && receipt == "" && x.Spec.Action == "Resume" {
 			return e.requestResume(ctx, g, x)
 		}

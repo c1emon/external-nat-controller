@@ -135,6 +135,11 @@ func (c *cycle) resolveBatch(ctx context.Context) error {
 	if err := c.resolveGateway(ctx); err != nil {
 		return err
 	}
+	if c.writeEnabled && c.batch.Gateway != nil {
+		if err := c.isolate(ctx); err != nil {
+			return err
+		}
+	}
 	if err := c.actions(ctx, c.batch.Gateway, c.batch.Actions, c.usable); err != nil {
 		return err
 	}

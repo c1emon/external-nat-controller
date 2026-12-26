@@ -70,7 +70,16 @@ type PauseIncident struct {
 	Term      string   `json:"term,omitempty"`
 }
 
+type Isolation struct {
+	ID          string   `json:"id"`
+	Term        string   `json:"term"`
+	Round       string   `json:"round"`
+	Operations  []string `json:"operations"`
+	ConfirmedBy string   `json:"confirmedBy,omitempty"`
+}
 type NATGatewayStatus struct {
+	RoundTerm          string             `json:"roundTerm,omitempty"`
+	Isolation          *Isolation         `json:"isolation,omitempty"`
 	Acknowledged       []string           `json:"acknowledged,omitempty"`
 	Incidents          []PauseIncident    `json:"incidents,omitempty"`
 	FreezeControls     []FreezeControl    `json:"freezeControls,omitempty"`

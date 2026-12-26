@@ -61,8 +61,12 @@ type record struct {
 
 type inventory map[string]*record
 
+func (v *responsibility) intent() mapping.Intent {
+	return mapping.Intent{Mapping: v.Mapping, BaseRevision: v.Base, MappingVersion: v.Version}
+}
+
 func (v *responsibility) prior() mapping.Prior {
-	i := mapping.Intent{Mapping: v.Mapping, BaseRevision: v.Base, MappingVersion: v.Version}
+	i := v.intent()
 	e, _ := mapping.RestoreHistory(i, v.History)
 	return mapping.Prior{Pending: v.Op != nil && v.Op.Pending, Candidate: v.Candidate, Intent: i, Evidence: e, Cleaning: v.Cleaning}
 }
@@ -81,24 +85,32 @@ func (db inventory) Prior(name string) (p []mapping.Prior) {
 }
 
 func (j journal) valid() bool {
-	if j.Format != 1 || j.AppUID == "" || j.App.Name == "" || j.App.Namespace == "" || j.Gateway == "" || j.GatewayUID == "" || j.Connection == "" || j.Entries == nil || j.UID == "" && len(j.Entries) > 0 {
+	if j.Format != 1 || j.AppUID == "" || j.App.Name == "" || j.App.Namespace == "" ||
+		j.Gateway == "" || j.GatewayUID == "" || j.Connection == "" || j.Entries == nil ||
+		j.UID == "" && len(j.Entries) > 0 {
 		return false
 	}
 	for id, v := range j.Entries {
-		if v == nil || v.Owner.MappingUID != j.AppUID || v.Owner.GatewayUID != j.GatewayUID || v.Generation < 1 || v.Policy == "" || v.Service.Name == "" || v.Service.Namespace == "" || v.Group == "" || v.Reservation != "Independent" && v.Reservation != "Cooperative" {
+		if v == nil || v.Owner.MappingUID != j.AppUID || v.Owner.GatewayUID != j.GatewayUID ||
+			v.Generation < 1 || v.Policy == "" || v.Service.Name == "" || v.Service.Namespace == "" || v.Group == "" ||
+			v.Reservation != "Independent" && v.Reservation != "Cooperative" {
 			return false
 		}
 		m, err := mapping.Identify(v.Owner, v.Mapping)
-		if err != nil || id != m.MappingID || id != v.Mapping.MappingID || m.Mode != "DNAT" || m.Family != "IPv4" || m.Protocol != "TCP" || m.AddressType != "Static" {
+		if err != nil || id != m.MappingID || id != v.Mapping.MappingID ||
+			m.Mode != "DNAT" || m.Family != "IPv4" || m.Protocol != "TCP" || m.AddressType != "Static" {
 			return false
 		}
-		if v.Version != "" && (!gateway.ValidVersion(v.Base) || !gateway.ValidVersion(v.Version) || gateway.Compare(v.Version, v.Base) <= 0) || v.Withdrawn && !v.Cleaning {
+		if v.Version != "" && (!gateway.ValidVersion(v.Base) || !gateway.ValidVersion(v.Version) || gateway.Compare(v.Version, v.Base) <= 0) ||
+			v.Withdrawn && !v.Cleaning {
 			return false
 		}
-		if _, ok := mapping.RestoreHistory(v.prior().Intent, v.History); !ok {
+		if _, ok := mapping.RestoreHistory(v.intent(), v.History); !ok {
 			return false
 		}
-		if o := v.Op; o != nil && (o.ID == "" || o.Term == "" || o.Round == "" || o.Kind != "Create" && o.Kind != "Delete" || !gateway.ValidVersion(o.Expected) || !gateway.ValidVersion(v.Base)) {
+		if o := v.Op; o != nil && (o.ID == "" || o.Term == "" || o.Round == "" ||
+			o.Kind != "Create" && o.Kind != "Delete" ||
+			!gateway.ValidVersion(o.Expected) || !gateway.ValidVersion(v.Base)) {
 			return false
 		}
 	}
@@ -121,7 +133,16 @@ func decode(s *core.Secret) (*record, error) {
 	var j journal
 	b := s.Data["journal"]
 	sum := sha256.Sum256(b)
-	if s.Type != purpose || s.UID == "" || s.ResourceVersion == "" || s.DeletionTimestamp != nil || len(s.OwnerReferences) > 0 || len(s.Data) != 2 || !bytes.Equal(sum[:], s.Data["checksum"]) || json.Unmarshal(b, &j, json.RejectUnknownMembers(true)) != nil || !j.valid() || s.Name != prefix+j.AppUID || s.Labels[purpose] != j.AppUID || j.UID != "" && j.UID != string(s.UID) {
+	if s.Type != purpose || s.UID == "" || s.ResourceVersion == "" || s.DeletionTimestamp != nil || len(s.OwnerReferences) > 0 {
+		return nil, errSync
+	}
+	if len(s.Data) != 2 || !bytes.Equal(sum[:], s.Data["checksum"]) {
+		return nil, errSync
+	}
+	if json.Unmarshal(b, &j, json.RejectUnknownMembers(true)) != nil || !j.valid() {
+		return nil, errSync
+	}
+	if s.Name != prefix+j.AppUID || s.Labels[purpose] != j.AppUID || j.UID != "" && j.UID != string(s.UID) {
 		return nil, errSync
 	}
 	return &record{j, s}, nil

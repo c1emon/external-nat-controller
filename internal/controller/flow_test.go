@@ -4,6 +4,9 @@ package controller
 
 import (
 	"context"
+	"testing"
+	"time"
+
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/gateway/gatewaytest"
 	"external-nat.clemon.icu/controller/internal/mapping"
@@ -12,51 +15,8 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
-	"slices"
-	"sync"
-	"testing"
-	"time"
 )
 
-type history struct {
-	mu    sync.Mutex
-	old   []mapping.Prior
-	plans []mapping.Plan
-}
-
-func (h *history) Prior(string) []mapping.Prior {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return slices.Clone(h.old)
-}
-func (h *history) CanReplace(Snapshot) bool { return len(h.Prior("")) == 0 }
-func (h *history) record(n string, p []mapping.Plan) {
-	if n == "edge" {
-		h.mu.Lock()
-		h.plans = p
-		h.mu.Unlock()
-	}
-}
-func (h *history) find(action string) (mapping.Plan, bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for _, p := range h.plans {
-		if p.Action == action {
-			return p, true
-		}
-	}
-	return mapping.Plan{}, false
-}
-func eventually(t *testing.T, label string, fn func() bool) {
-	t.Helper()
-	for end := time.Now().Add(15 * time.Second); time.Now().Before(end); {
-		if fn() {
-			return
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	t.Fatal(label)
-}
 func TestFlow(t *testing.T) {
 	cfg, c := localAPI(t)
 	ctx := t.Context()

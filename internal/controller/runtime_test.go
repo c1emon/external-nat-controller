@@ -4,38 +4,15 @@ package controller
 
 import (
 	"context"
+	"testing"
+	"time"
+
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/rest"
-	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
-	"testing"
-	"time"
 )
 
-func must(t *testing.T, e error) {
-	t.Helper()
-	if e != nil {
-		t.Fatal(e)
-	}
-}
-func localAPI(t *testing.T) (*rest.Config, client.Client) {
-	local := false
-	env := &envtest.Environment{UseExistingCluster: &local, CRDDirectoryPaths: []string{"../../charts/external-nat-controller/crds"}, ErrorIfCRDPathMissing: true}
-	cfg, e := env.Start()
-	if e != nil && env.Config != nil {
-		_ = env.Stop()
-	}
-	must(t, e)
-	t.Cleanup(func() { must(t, env.Stop()) })
-	m, e := NewManager(cfg, "default", "0", nil)
-	must(t, e)
-	c, e := client.New(cfg, client.Options{Scheme: m.GetScheme()})
-	must(t, e)
-	return cfg, c
-}
 func TestRouting(t *testing.T) {
 	cfg, c := localAPI(t)
 	ctx := t.Context()

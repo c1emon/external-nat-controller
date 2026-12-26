@@ -14,6 +14,16 @@ C3 的目标是在隔离环境把 C2 的 `8443 → 443` 决策变成可恢复的
 
 **阶段开放顺序。** C3.1–C3.3 不得向网关发 apply。C3.4 仅在隔离测试直接验证写入路径。C3.5–C3.6 补齐核实、退出和交接，C3.7 才串联完整调谐。各步缺少下游保护时保持等待，不能让半成品路径从正常入口创建无法撤销的映射。C2 只读测试保留原断言。无跳过保护或降级兼容选项。
 
+## C3.8 调谐代码导读
+
+| 要检查的行为 | 入口与边界 |
+| --- | --- |
+| 何时能写 | [组装](../internal/controller/engine.go)选择写入者。[单轮调谐](../internal/controller/reconcile.go)先恢复策略和责任，再解析申请。仅隔离测试明确指定的网关进入[受保护操作](../internal/controller/loop.go)。发送后结束本轮，下轮重读 |
+| 如何决定新增 | [计划](../internal/mapping/plan.go)先登记存量。[失效](../internal/mapping/invalidation.go)只采用独立证据，[冲突](../internal/mapping/conflict.go)限定未知影响范围，[仲裁](../internal/mapping/arbitration.go)在全部候选收齐后决定新增 |
+| 何时登记和核清 | [提交](../internal/controller/submit.go)组织写前复核、调用及持久化。[责任转换](../internal/controller/responsibility.go)处理登记、回退、回执和撤净，[观察](../internal/controller/observe.go)处理读回及反证。[记录格式](../internal/controller/journal.go)与 [Secret 读写](../internal/controller/journal_store.go)分开 |
+| 哪些结果可见 | [申请处理](../internal/controller/application.go)复核当前依赖后推进保护或完成退出。[状态发布](../internal/controller/status.go)保留启动和完成标记，统一处理提前失效、正常发布和异常撤权。首次等待 Service 时资格未知，已确认原目标消失且仍有清理责任时资格为 False |
+| 如何修改网关接入 | [引用保护](../internal/controller/access.go)、[身份](../internal/controller/gateway_identity.go)、[连接与凭据版本](../internal/controller/gateway_client.go)、[管理操作](../internal/controller/gateway_action.go)分别处理。管理操作先持久化网关变化，再确认操作结果 |
+
 ## 从 C2 接入
 
 | 现有位置 | 需要改变的行为 |

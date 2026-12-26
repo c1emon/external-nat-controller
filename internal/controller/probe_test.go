@@ -14,14 +14,6 @@ import (
 	"testing"
 )
 
-func candidates() []mapping.Request {
-	var c mapping.Choice
-	for _, vip := range []string{"192.0.2.1", "192.0.2.2"} {
-		m, _ := mapping.Identify(mapping.Owner{MappingUID: "x", GatewayUID: "g", ServiceUID: "s", GroupID: "1"}, g.Mapping{TargetAddress: vip, TargetPort: 443, ExternalPort: 8443, Interface: "wan", Protocol: "TCP", AddressType: "Static", Family: "IPv4", Mode: "DNAT", ExternalAddress: "203.0.113.10"})
-		c.Options = append(c.Options, mapping.Candidate{Mapping: m, Reservation: "Cooperative"})
-	}
-	return []mapping.Request{{Choices: []mapping.Choice{c}}}
-}
 func TestProbe(t *testing.T) {
 	for _, tc := range []struct{ old, new, reason string }{
 		{"Full", "Full", ""}, {"Full", "Unsupported", "Unsupported"}, {"Full", "CleanupOnly", "CleanupOnly"}, {`"Read","Write"`, `"Read"`, "PermissionDenied"}, {`"TCP"`, `"UDP"`, "UnsupportedProfile"}, {`"revision":"10"`, `"revision":null`, "GatewayUnknown"}, {`"state":"Ready"`, `"state":"Unknown"`, "GatewayUnknown"}, {"batch", "409", "GatewayUnknown"}, {"batch", "missing", ""}, {"batch", "allow", ""},

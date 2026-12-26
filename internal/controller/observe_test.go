@@ -55,3 +55,39 @@ func TestPartialNegative(t *testing.T) {
 		t.Fatal("late success replaced newer failure")
 	}
 }
+
+func TestRiskRequiresCurrentCompleteView(t *testing.T) {
+	rev := "4"
+	off := false
+	complete := gateway.Observation{
+		Header:     gateway.Header{APIVersion: "v1", Revision: &rev},
+		Coverage:   gateway.Coverage{Declarations: true, Runtime: true, Risks: true},
+		Protection: gateway.Protection{Complete: true, EmergencyDisabled: &off, Retiring: &off},
+	}
+	f := mapping.Facts{Revision: rev, Observation: complete}
+	v := responsibility{RiskUnknown: true, Op: &operation{Expected: "3", Revision: "5"}}
+	v.checkRisk(f, true)
+	if !v.risky() {
+		t.Fatal("older observation cleared risk")
+	}
+	v.Op.Revision = "4"
+	v.checkRisk(f, false)
+	if !v.risky() {
+		t.Fatal("stale dependencies cleared risk")
+	}
+	f.Observation.Coverage.Runtime = false
+	v.checkRisk(f, true)
+	if !v.risky() {
+		t.Fatal("partial view cleared risk")
+	}
+	f.Observation = complete
+	v.checkRisk(f, true)
+	if v.risky() {
+		t.Fatal("complete current view could not clear risk")
+	}
+	f.Additional = &gateway.Observation{Risks: []gateway.Risk{{Scope: "Gateway"}}}
+	v.checkRisk(f, true)
+	if !v.risky() {
+		t.Fatal("ignored risk from the other read")
+	}
+}

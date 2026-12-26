@@ -1,6 +1,6 @@
 # External NAT Controller 开发路线图
 
-**2026-12-25 · C1–C3 本地验证完成，M1 静态契约一致性通过，M2 待联验。** [M0 需求与可行性研究](README.md#验证与历史资料)已完成。[OPNsense P1](../opnsense-external-nat/docs/m14-validation.md) 的 0.3.1 至 0.3.4 静态实验沿用 v1-d1 初版 `42d4ef6`，记录提交为 `6ce77d6`。本次 [M1 验收](docs/acceptance.md#m1-静态契约一致性)采用 [v1-d2](docs/gateway-api.md) 和[同版样例](contracts/gateway/v1/examples/README.md)。
+**2026-12-26 · C1–C3（含 C3.8）本地验证完成，M1 静态契约一致性通过，M2 待联验。** [M0 需求与可行性研究](README.md#验证与历史资料)已完成。[OPNsense P1](../opnsense-external-nat/docs/m14-validation.md) 的 0.3.1 至 0.3.4 静态实验沿用 v1-d1 初版 `42d4ef6`，记录提交为 `6ce77d6`。本次 [M1 验收](docs/acceptance.md#m1-静态契约一致性)采用 [v1-d2](docs/gateway-api.md) 和[同版样例](contracts/gateway/v1/examples/README.md)。
 
 **首个可演示结果**　在隔离环境中，应用通过一份 `NATMapping` 将公网 TCP 8443 转发到 Service VIP 的 TCP 443。重复调谐不改规则，删除申请能确认转发已撤销，再交还端点。先用这条路径验证写入和退出，再扩展协议与平台。
 
@@ -59,7 +59,7 @@ C1 限本地单元测试、隔离 envtest 和测试替身。业务调谐、实�
 
 ### C3.8 代码结构与回归整理
 
-C3.7 完成后、C4 开始前，按下表整理现有静态路径。保持 CRD、Gateway API、映射 Secret 格式和写入开放范围不变。保留 C2 只读验证、C3 隔离写入、写前复核、证据持久化顺序和异常停步。每步独立复审、修正、验证并提交，行为修正与代码搬迁分开。
+已完成 C3.8.1–C3.8.6，见[调谐代码导读](docs/c3-design.md#c38-调谐代码导读)和[本地回归结果](docs/acceptance.md#c38-结构整理回归)。保持 CRD、Gateway API、映射 Secret 格式和写入开放范围不变。保留 C2 只读验证、C3 隔离写入、写前复核、证据持久化顺序和异常停步。各步独立复审、验证并提交。
 
 | 步骤 | 范围 | 验收重点 |
 | --- | --- | --- |

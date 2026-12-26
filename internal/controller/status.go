@@ -108,12 +108,14 @@ func (e *Engine) redactDenied(ctx context.Context, b Batch) {
 }
 
 func truth(f mapping.Fact) string { return [...]string{"Unknown", "True", "False"}[f] }
+
 func stamp(t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
 	return t.UTC().Format(time.RFC3339Nano)
 }
+
 func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping.Plan, db inventory, f mapping.Facts, current bool) api.NATMappingStatus {
 	if reason := unavailableReason(r); reason != "" {
 		return unavailableStatus(r.App, reason, db[string(r.App.UID)])
@@ -154,41 +156,59 @@ func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping
 		if ready {
 			decision.Eligible = "True"
 		}
-		prior := v.prior()
-		evidence := mapping.Inspect(prior.Intent, f.Observation, &prior.Evidence)
-		x := api.MappingResult{Index: int32(p.Index), MappingID: m.MappingID, MappingVersion: v.Version, Group: v.Group, Family: m.Family, Mode: m.Mode, Protocol: m.Protocol, ExternalPort: int32(m.ExternalPort), TargetAddress: m.TargetAddress, TargetPort: int32(m.TargetPort), Reason: p.Reason, Eligible: decision.Eligible, ConfigSynced: truth(evidence.Accepted)}
-		if v.Base == "" || v.Version == "" && evidence.Accepted == mapping.Yes {
-			x.ConfigSynced = "Unknown"
-		}
-		for _, h := range v.History {
-			if h.EndpointVersion != v.EndpointVersion {
-				continue
-			}
-			applied, runtime := h.Commit, mapping.Unknown
-			if applied == mapping.Yes && (v.risky() || v.Op != nil && v.Op.Pending || evidence.Uncertain && f.Observation.Revision != nil) {
-				applied = mapping.Unknown
-			}
-			if !h.InvalidatedAt.IsZero() {
-				applied = mapping.No
-				runtime = mapping.No
-			}
-			if v.Phase == "Stopped" || evidence.Accepted == mapping.No {
-				applied = mapping.No
-			}
-			if entry, ok := evidence.Entries[h.EndpointKey]; ok {
-				if entry.Commit == mapping.No {
-					applied = mapping.No
-				}
-				if ready && !v.risky() && !evidence.Uncertain && h.Runtime == mapping.Yes && h.InvalidatedAt.IsZero() && entry.Runtime == mapping.Yes && entry.CheckedAt.Equal(h.CheckedAt) {
-					runtime = mapping.Yes
-				}
-			}
-			x.Endpoints = append(x.Endpoints, api.EndpointResult{Address: h.Address.String(), EndpointVersion: h.EndpointVersion, Eligible: x.Eligible, ConfigSynced: x.ConfigSynced, Applied: truth(applied), RuntimeVerified: truth(runtime), LastAppliedAt: stamp(h.AppliedAt), LastCheckedAt: stamp(h.CheckedAt)})
-		}
-		s.Mappings = append(s.Mappings, x)
+		s.Mappings = append(s.Mappings, v.mappingResult(p, f, *decision))
 	}
 	if len(s.Decisions) == 1 {
 		s.Eligible = s.Decisions[0].Eligible
 	}
 	return s
+}
+
+func (v *responsibility) mappingResult(p mapping.Plan, f mapping.Facts, decision api.Decision) api.MappingResult {
+	m := p.Mapping
+	prior := v.prior()
+	evidence := mapping.Inspect(prior.Intent, f.Observation, &prior.Evidence)
+	x := api.MappingResult{
+		Index: decision.Index, MappingID: m.MappingID, MappingVersion: v.Version, Group: v.Group,
+		Family: m.Family, Mode: m.Mode, Protocol: m.Protocol, ExternalPort: int32(m.ExternalPort),
+		TargetAddress: m.TargetAddress, TargetPort: int32(m.TargetPort),
+		Reason: decision.Reason, Eligible: decision.Eligible, ConfigSynced: truth(evidence.Accepted),
+	}
+	if v.Base == "" || v.Version == "" && evidence.Accepted == mapping.Yes {
+		x.ConfigSynced = "Unknown"
+	}
+	for _, h := range v.History {
+		if h.EndpointVersion != v.EndpointVersion {
+			continue
+		}
+		applied, runtime := h.Commit, mapping.Unknown
+		if applied == mapping.Yes && (v.risky() || v.Op != nil && v.Op.Pending || evidence.Uncertain && f.Observation.Revision != nil) {
+			applied = mapping.Unknown
+		}
+		if !h.InvalidatedAt.IsZero() {
+			applied = mapping.No
+			runtime = mapping.No
+		}
+		if v.Phase == "Stopped" || evidence.Accepted == mapping.No {
+			applied = mapping.No
+		}
+		if entry, ok := evidence.Entries[h.EndpointKey]; ok {
+			if entry.Commit == mapping.No {
+				applied = mapping.No
+			}
+			if decision.Eligible == "True" && !v.risky() && !evidence.Uncertain &&
+				h.Runtime == mapping.Yes && h.InvalidatedAt.IsZero() &&
+				entry.Runtime == mapping.Yes && entry.CheckedAt.Equal(h.CheckedAt) {
+				runtime = mapping.Yes
+			}
+		}
+		x.Endpoints = append(x.Endpoints, api.EndpointResult{
+			Address: h.Address.String(), EndpointVersion: h.EndpointVersion,
+			Eligible: x.Eligible, ConfigSynced: x.ConfigSynced,
+			Applied: truth(applied), RuntimeVerified: truth(runtime),
+			LastAppliedAt: stamp(h.AppliedAt), LastCheckedAt: stamp(h.CheckedAt),
+		})
+	}
+
+	return x
 }

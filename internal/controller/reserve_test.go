@@ -4,75 +4,16 @@ package controller
 
 import (
 	"context"
+	"errors"
+	"testing"
+	"time"
+
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/gateway"
-	"external-nat.clemon.icu/controller/internal/gateway/gatewaytest"
-	"external-nat.clemon.icu/controller/internal/mapping"
-	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"net/http"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"testing"
 )
 
-func fixture(t *testing.T, mode string) (*Engine, *api.NATGateway, *api.NATMapping, inventory, mapping.Plan, *gatewaytest.Device) {
-	return interceptedFixture(t, mode, nil)
-}
-func interceptedFixture(t *testing.T, mode string, intercept func(http.ResponseWriter, *http.Request, http.Handler) bool) (*Engine, *api.NATGateway, *api.NATMapping, inventory, mapping.Plan, *gatewaytest.Device) {
-	_, c := localAPI(t)
-	ctx := t.Context()
-	e := &Engine{Store: &Store{Reader: c, Writer: c, Namespace: "default"}, Client: c}
-	e.writer = &writer{Store: e.Store}
-	run, cancel := context.WithCancel(ctx)
-	done := make(chan error, 1)
-	go func() { done <- e.writer.Start(run) }()
-	t.Cleanup(func() { cancel(); must(t, <-done) })
-	eventually(t, "lease", func() bool {
-		_, leave, err := e.writer.enter(ctx)
-		if err != nil {
-			return false
-		}
-		leave()
-		return true
-	})
-	d := gatewaytest.New()
-	cfg, auth := gatewaytest.TLS(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if req.URL.Path == gateway.Root+"apply" {
-			var live api.NATGateway
-			db, err := e.recover(req.Context())
-			found := false
-			for _, r := range db {
-				for _, v := range r.Entries {
-					if v.Op != nil && v.Op.Pending && c.Get(req.Context(), client.ObjectKey{Name: r.Gateway}, &live) == nil && live.Status.PendingRound == v.Op.Round && v.Op.Term == e.writer.term {
-						found = true
-					}
-				}
-			}
-			if err != nil || !found {
-				t.Error("missing write registration")
-			}
-		}
-		if intercept != nil && intercept(w, req, d) {
-			return
-		}
-		d.ServeHTTP(w, req)
-	}))
-	g := setupDevice(t, c, cfg, auth)
-	must(t, c.Create(ctx, g))
-	must(t, e.mark(ctx, g, true))
-	identity(g)
-	g.Status.ConfirmedBy = "test"
-	must(t, c.Status().Update(ctx, g))
-	a := &api.NATMapping{ObjectMeta: meta.ObjectMeta{Name: "demo", Namespace: "default"}, Spec: api.NATMappingSpec{Gateway: "edge", ServiceRef: api.ServiceReference{Name: "web"}, Mappings: []api.MappingGroup{{}}}}
-	must(t, c.Create(ctx, a))
-	db := inventory{}
-	must(t, e.start(ctx, a, g, db, 1))
-	owner := mapping.Owner{MappingUID: string(a.UID), GatewayUID: string(g.UID), ServiceUID: "web", Class: "test.example/lb", GroupID: g.Status.ExternalIPGroups[0].GroupID}
-	m, err := mapping.Identify(owner, gateway.Mapping{Interface: "wan", Mode: "DNAT", Family: "IPv4", AddressType: "Static", ExternalAddress: "203.0.113.10", TargetAddress: "192.0.2.1", Protocol: "TCP", TargetPort: 443, ExternalPort: 8443})
-	must(t, err)
-	p := mapping.Plan{Action: mapping.Add, PolicyVersion: "1", Candidate: mapping.Candidate{Mapping: m, Owner: owner, Reservation: mode, Group: "public"}}
-	must(t, e.prepare(ctx, db, a, p, func() bool { return true }))
-	return e, g, a, db, p, d
-}
 func TestReserve(t *testing.T) {
 	e, _, a, db, p, d := fixture(t, "Cooperative")
 	ctx := t.Context()
@@ -138,5 +79,73 @@ func TestReserveDeletedBeforeBind(t *testing.T) {
 	}
 	if len(r.Entries) != 0 {
 		t.Fatal("stuck handoff")
+	}
+}
+
+type deniedReserve struct {
+	client.Writer
+	err   error
+	calls int
+}
+
+func (w *deniedReserve) Create(ctx context.Context, o client.Object, opts ...client.CreateOption) error {
+	if _, ok := o.(*api.VIPReservation); ok {
+		w.calls++
+		return w.err
+	}
+	return w.Writer.Create(ctx, o, opts...)
+}
+
+func TestReserveDefinitiveRejection(t *testing.T) {
+	e, _, a, db, p, _ := fixture(t, "Independent")
+	ctx := t.Context()
+	r := db[string(a.UID)]
+	delete(r.Entries, p.Mapping.MappingID)
+	must(t, e.persist(ctx, r))
+	p.Reservation = "Cooperative"
+	w := &deniedReserve{Writer: e.Writer, err: apierrors.NewForbidden(api.GroupVersion.WithResource("vipreservations").GroupResource(), "test", errors.New("no access"))}
+	e.Writer = w
+	prepare := func() error { return e.prepare(ctx, db, a, p, func() bool { return true }) }
+	must(t, prepare())
+	v := r.Entries[p.Mapping.MappingID]
+	if v.Creating || v.RetryAfter.IsZero() {
+		t.Fatal("definitive refusal")
+	}
+	must(t, prepare())
+	if w.calls != 1 {
+		t.Fatal("no backoff")
+	}
+	v.RetryAfter = time.Time{}
+	w.err = context.DeadlineExceeded
+	if prepare() == nil || !v.Creating {
+		t.Fatal("unknown arrival")
+	}
+	must(t, prepare())
+	if w.calls != 2 {
+		t.Fatal("duplicate create")
+	}
+}
+
+func TestRenewDeletionBeforeBind(t *testing.T) {
+	e, _, a, db, p, _ := fixture(t, "Cooperative")
+	ctx := t.Context()
+	r := db[string(a.UID)]
+	v := r.Entries[p.Mapping.MappingID]
+	v.Cleaning = true
+	v.Invalidated = true
+	v.Withdrawn = true
+	v.RenewID = fresh()
+	must(t, e.persist(ctx, r))
+	x, err := e.reservation(ctx, p.Candidate)
+	must(t, err)
+	x.Spec.RequestID = api.Name(v.RenewID)
+	must(t, e.Client.Update(ctx, x))
+	must(t, e.Client.Delete(ctx, x))
+	db, err = e.recover(ctx)
+	must(t, err)
+	must(t, e.refresh(ctx, db))
+	got := db[string(a.UID)].Entries[p.Mapping.MappingID]
+	if got.ReservationGeneration != 3 || got.RequestID != v.RenewID || e.protected(ctx, got) {
+		t.Fatal("unbound renewal")
 	}
 }

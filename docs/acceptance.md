@@ -94,12 +94,19 @@ Controller 正式客户端使用本地 TLS 替身，插件在隔离 OPNsense 来
 
 - [主线测试](../internal/controller/loop_test.go)使用实际 Manager、Webhook、隔离 API Server、合成凭据、本地 TLS 替身及测试代码模拟的 LB 状态。独立模式覆盖等待 Service、8443 → 443、创建回执丢失后重读、竞争者不得抢占、Service 和申请删除。协作模式覆盖错版确认、Reserved、Invalidated、Release 后重启、旧保留未删除时阻止复用，以及新请求重新确认。
 - [提交测试](../internal/controller/submit_test.go)在替身接收 apply 时检查管理轮次和逐项登记。[恢复测试](../internal/controller/journal_test.go)核对历史反证、同名替换、清单损坏和 Lease 丢失。[释放测试](../internal/controller/exit_test.go)核对未确认 Reserve 的交接和资源回收。删除会改变 CRD 对象代次，先记录匹配的 Released，再请求删除。
-- [证据回归](../internal/controller/results_test.go)验证部分观察提供的反证不会被等时成功或更旧的入口版本覆盖。补读前后的两份观察分别保留可关联的反证。已明确拒绝且没有副作用的创建按项等待 30 秒后再重算，遇到核实接纳时清除旧拒绝。
+- [证据回归](../internal/controller/observe_test.go)验证部分观察提供的反证不会被等时成功或更旧的入口版本覆盖。[读回集成测试](../internal/controller/observe_integration_test.go)核对断连时的历史结果和跨版反证。已明确拒绝且没有副作用的创建按项等待 30 秒后再重算，遇到核实接纳时清除旧拒绝。
 - [保留回归](../internal/controller/reserve_test.go)覆盖首个 Reserve 已到达但 UID 尚未写回时发生误删。旧创建是否送达无法核清时保留责任。另以预先登记且可能迟到的 Create 测试纯删除推进版本、重读并排除旧写入者后才能完成撤净。
-- [复审回归](../internal/controller/review_test.go)覆盖 Delete 断连或明确失败后重读同版再删除、创建报文超限时继续处理独立项、超大风险回执、跨版首读和异常补读。验证离线时保留既有风险，完整核清后解除阻塞。另覆盖 Reserve 明确拒绝与送达未知、保留续用或释放时并发删除，以及记录损坏、撤权登记失败和网关缺失时的状态脱敏。
+- [提交](../internal/controller/submit_test.go)和[退出](../internal/controller/exit_test.go)回归覆盖 Delete 断连或明确失败后重读同版再删除、创建报文超限时继续处理独立项、超大风险回执、跨版首读和异常补读。验证离线时保留既有风险，完整核清后解除阻塞。保留和恢复测试另覆盖 Reserve 明确拒绝与送达未知、保留续用或释放时并发删除，以及记录损坏、撤权登记失败和网关缺失时的状态脱敏。
 - [客户端截止时间测试](../internal/gateway/client_test.go)验证网关请求超时从发送前检查结束后开始计算，Lease 核实仍受独立期限和调用方取消约束。
 - 仅隔离测试选择可写网关。普通命令入口没有启用设备写入的参数。Lease 采用独占创建，正常退出先停发并等待在途任务，再按 UID 和版本交还。异常退出留下的 Lease 不自动抢占，未核清的管理轮次继续阻塞全部管理请求。
 - 没有接入已有集群、实际网关或真实 LB，未证明真实转发、地址池互斥或多主隔离。M2 需插件满足 Full、读写权限和静态能力后独立联验。
+
+### C3.8 结构整理回归
+
+2026-12-26 在 Go 1.27.5、envtest 1.37.0 下通过本地回归。原有 Controller 顶层测试全部保留。默认单测覆盖[状态一致性与脱敏](../internal/controller/status_test.go)、[操作回退与撤净](../internal/controller/responsibility_test.go)、[在途记录恢复](../internal/controller/journal_codec_test.go)和[风险核清](../internal/controller/observe_test.go)。[仲裁测试](../internal/mapping/plan_test.go)另验证输入反序、重复申请项、在途占用和备选目标。
+
+- `go build ./...`、`go test -count=1 ./...`、`go vet ./...`、`go vet -tags=integration ./...` 与 `go test -race -count=1 ./...` 通过。
+- `make integration` 通过。另对 `TestClosedLoop`、`TestFlow`、`TestRound`、`TestRecovery` 开启竞态检查并通过。隔离环境见 [envtest 夹具](../internal/controller/envtest_test.go)和[网关夹具](../internal/controller/fixture_test.go)。M2 仍待设备联验。
 
 ## 目标网关接入
 

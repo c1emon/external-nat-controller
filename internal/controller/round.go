@@ -85,12 +85,6 @@ func (e *Engine) finish(ctx context.Context, g *api.NATGateway, c closure) error
 	}
 	return errSync
 }
-func (e *Engine) poll(ctx context.Context, g *api.NATGateway, requests []mapping.Request) (mapping.Facts, error) {
-	return e.readRound(ctx, g, requests, &authVersions{})
-}
-func (e *Engine) readRound(ctx context.Context, g *api.NATGateway, requests []mapping.Request, refs *authVersions) (mapping.Facts, error) {
-	return e.managed(ctx, g, requests, refs, nil)
-}
 
 type onRound func(*gateway.Client, mapping.Facts) error
 

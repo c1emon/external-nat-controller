@@ -4,34 +4,19 @@ package controller
 
 import (
 	"context"
+	"testing"
+
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	check "external-nat.clemon.icu/controller/internal/admission"
-	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/gateway/gatewaytest"
 	"external-nat.clemon.icu/controller/internal/mapping"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
-	"strconv"
-	"testing"
 )
 
-func setupDevice(t *testing.T, c client.Client, cfg gateway.Config, cred gateway.Credentials) *api.NATGateway {
-	return namedDevice(t, c, cfg, cred, "edge", "api")
-}
-func namedDevice(t *testing.T, c client.Client, cfg gateway.Config, cred gateway.Credentials, name, secret string) *api.NATGateway {
-	ctx := t.Context()
-	p := api.GroupVersion.Group + "/"
-	sec := &core.Secret{ObjectMeta: meta.ObjectMeta{Name: secret, Namespace: "default", Annotations: map[string]string{p + "provider": cred.Provider, p + "host": cred.Host, p + "port": strconv.Itoa(int(cred.Port)), p + "ca-ref": cred.CARef}}, Type: core.SecretTypeBasicAuth, StringData: map[string]string{"username": cred.Username, "password": cred.Password}}
-	must(t, c.Create(ctx, sec))
-	must(t, c.Create(ctx, &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: cfg.CARef, Namespace: "default"}, Data: map[string]string{"ca.crt": string(cfg.CAPEM)}}))
-	port := int32(cfg.Port)
-	all := []intstr.IntOrString{intstr.FromString("*")}
-	return &api.NATGateway{ObjectMeta: meta.ObjectMeta{Name: name}, Spec: api.NATGatewaySpec{Provider: cfg.Provider, Host: api.Name(cfg.Host), Port: &port, CARef: api.Name(cfg.CARef), Interface: "wan", CredentialsRef: api.Name(secret), ExternalIPGroups: []api.ExternalIPGroup{{Name: "public", Family: "IPv4", Addresses: []api.Name{"203.0.113.10"}}}, Policies: []api.Policy{{AllowedNamespaces: []api.Name{"*"}, AllowedVIPCIDRs: []api.Name{"*"}, AllowedExternalIPGroups: []string{"public"}, AllowedProtocols: []string{"TCP"}, AllowedModes: []string{"DNAT"}, AllowedExternalPorts: all, AllowedServicePorts: all}}}}
-}
 func TestAccess(t *testing.T) {
 	cfg, c := localAPI(t)
 	ctx := t.Context()

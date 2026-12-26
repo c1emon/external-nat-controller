@@ -76,7 +76,7 @@ func (e *Engine) submit(ctx context.Context, cl *gateway.Client, g *api.NATGatew
 			return nil
 		}
 		for _, d := range f.Observation.Mappings {
-			if d.Mapping.MappingID == id && (fence || mapping.Inspect(v.prior().Intent, f.Observation, nil).Accepted != mapping.Yes) {
+			if d.Mapping.MappingID == id && (fence || mapping.Inspect(v.intent(), f.Observation, nil).Accepted != mapping.Yes) {
 				return nil
 			}
 		}

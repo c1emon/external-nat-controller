@@ -4,23 +4,29 @@ package controller
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"sync/atomic"
+	"testing"
+	"time"
+
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/gateway/gatewaytest"
 	"external-nat.clemon.icu/controller/internal/mapping"
-	"fmt"
-	"net/http"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
-	"sync/atomic"
-	"testing"
-	"time"
 )
+
+func (e *Engine) poll(ctx context.Context, g *api.NATGateway, requests []mapping.Request) (mapping.Facts, error) {
+	return e.managed(ctx, g, requests, &authVersions{}, nil)
+}
 
 type faulty struct {
 	client.Client
 	mode string
 }
+
 type faultWriter struct {
 	client.SubResourceWriter
 	f *faulty
@@ -44,6 +50,7 @@ func (w faultWriter) Update(ctx context.Context, o client.Object, opts ...client
 	}
 	return nil
 }
+
 func TestRound(t *testing.T) {
 	restCfg, c := localAPI(t)
 	ctx := t.Context()

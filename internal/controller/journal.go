@@ -28,6 +28,7 @@ type operation struct {
 }
 
 type responsibility struct {
+	Review                 *cleanupReview `json:",omitempty"`
 	RiskUnknown            bool
 	RetryAfter             time.Time
 	Rejection              string

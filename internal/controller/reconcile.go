@@ -116,6 +116,12 @@ func (c *cycle) reconcile(ctx context.Context, onPlans func(string, []mapping.Pl
 		if c.retry {
 			return 0, errSync
 		}
+		if err := c.cleanupActions(ctx); err != nil {
+			return 0, err
+		}
+		if err := c.finishRetirement(ctx); err != nil {
+			return 0, err
+		}
 		if err := c.exit(ctx, c.input.Facts); err != nil {
 			return 0, err
 		}
@@ -193,6 +199,10 @@ func (c *cycle) resolveGateway(ctx context.Context) error {
 	identity(g)
 	if err := c.save(ctx, g, prev); err != nil {
 		return err
+	}
+	if g.Status.Retired {
+		c.input.Facts.Reason = "Retired"
+		return nil
 	}
 	c.usable, err = endpointAvailable(ctx, c.Reader, g)
 	if err != nil {

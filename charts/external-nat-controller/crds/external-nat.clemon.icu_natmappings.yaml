@@ -129,6 +129,46 @@ spec:
               rule: self.serviceRef == oldSelf.serviceRef && self.gateway == oldSelf.gateway
           status:
             properties:
+              cleanupReviews:
+                items:
+                  properties:
+                    address:
+                      type: string
+                    entryID:
+                      maxLength: 128
+                      minLength: 1
+                      pattern: ^[^*]+$
+                      type: string
+                      x-kubernetes-validations:
+                      - message: ID exceeds 128 bytes
+                        rule: size(bytes(self)) <= 128
+                    incidentID:
+                      maxLength: 128
+                      minLength: 1
+                      pattern: ^[^*]+$
+                      type: string
+                      x-kubernetes-validations:
+                      - message: ID exceeds 128 bytes
+                        rule: size(bytes(self)) <= 128
+                    port:
+                      format: int32
+                      type: integer
+                    target:
+                      type: string
+                    targetPort:
+                      format: int32
+                      type: integer
+                  required:
+                  - address
+                  - entryID
+                  - incidentID
+                  - port
+                  - target
+                  - targetPort
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                maxItems: 4096
+                type: array
               completedDeletion:
                 type: string
               completedUID:

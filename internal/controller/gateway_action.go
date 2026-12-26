@@ -70,6 +70,12 @@ func (e *Engine) action(ctx context.Context, g *api.NATGateway, x *api.NATGatewa
 		if err != nil {
 			return err
 		}
+		if valid && receipt == "" && x.Spec.Action == "Retire" {
+			return e.requestRetirement(ctx, g, x)
+		}
+		if valid && x.Spec.Action == "ConfirmMappingCleanup" && g != nil && e.writer != nil {
+			return e.running(ctx, x, "CheckingCleanup")
+		}
 		if valid && receipt == "" && x.Spec.Action == "ConfirmIsolation" {
 			return e.reject(ctx, x, "StaleIsolation")
 		}
@@ -82,7 +88,7 @@ func (e *Engine) action(ctx context.Context, g *api.NATGateway, x *api.NATGatewa
 		result, reason := "Failed", "UnsupportedFeature"
 		if receipt != "" {
 			result, reason = "Succeeded", receipt
-			if receipt == "ResumeRejected" {
+			if receipt == "ResumeRejected" || receipt == "RetirementBlocked" {
 				result = "Failed"
 			}
 		} else if !valid {

@@ -45,6 +45,7 @@ func (c *cycle) publishRequest(ctx context.Context, r mapping.Request, plans []m
 		}
 	}
 	status := c.results(ctx, r, plans, c.db, c.input.Facts, c.snap.Current)
+	c.publicReviews(&status, r)
 	return c.publishStatus(ctx, a, status)
 }
 

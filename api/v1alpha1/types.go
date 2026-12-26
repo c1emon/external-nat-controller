@@ -24,7 +24,16 @@ type NATMapping struct {
 	Status            NATMappingStatus `json:"status,omitzero"`
 }
 
+type CleanupReview struct {
+	CleanupEntry `json:",inline"`
+	Address      string `json:"address"`
+	Target       string `json:"target"`
+	Port         int32  `json:"port"`
+	TargetPort   int32  `json:"targetPort"`
+}
 type NATMappingStatus struct {
+	// +kubebuilder:validation:MaxItems=4096
+	CleanupReviews     []CleanupReview `json:"cleanupReviews,omitempty"`
 	Mappings           []MappingResult `json:"mappings,omitempty"`
 	Eligible           string          `json:"eligible,omitempty"`
 	StartedUID         string          `json:"startedUID,omitempty"`
@@ -78,6 +87,7 @@ type Isolation struct {
 	ConfirmedBy string   `json:"confirmedBy,omitempty"`
 }
 type NATGatewayStatus struct {
+	RetirementUID      string             `json:"retirementUID,omitempty"`
 	RoundTerm          string             `json:"roundTerm,omitempty"`
 	Isolation          *Isolation         `json:"isolation,omitempty"`
 	Acknowledged       []string           `json:"acknowledged,omitempty"`

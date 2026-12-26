@@ -150,6 +150,9 @@ func (c *cycle) observeEntries(ctx context.Context, f mapping.Facts, plans []map
 			}
 			v.inspect(f.Observation, eligible(q, v, f, plans, c.snap.Current) && c.protected(ctx, v))
 			v.withdraw(f.Observation, c.writer.check(ctx))
+			if v.Review != nil && v.Review.ConfirmedBy == "" && (!v.reviewable() || v.Review.EntryID != v.entryID()) {
+				v.Review = nil
+			}
 			if !v.Withdrawn && (v.Cleaning || v.needsFence()) && !v.deleteDelayed() {
 				remove = v
 			}
@@ -172,7 +175,7 @@ func (c *cycle) exit(ctx context.Context, f mapping.Facts) error {
 			continue
 		}
 		for _, v := range r.Entries {
-			if !v.Withdrawn {
+			if !v.Withdrawn || v.Review != nil && v.Review.ConfirmedBy != "" && !v.Review.Reported {
 				continue
 			}
 			renew := func() bool {

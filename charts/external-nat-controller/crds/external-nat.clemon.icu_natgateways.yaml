@@ -373,6 +373,8 @@ spec:
                 type: string
               retired:
                 type: boolean
+              retirementUID:
+                type: string
               retiring:
                 type: boolean
               revision:

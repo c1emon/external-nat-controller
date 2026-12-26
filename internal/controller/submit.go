@@ -102,7 +102,10 @@ func (e *Engine) submit(ctx context.Context, cl *gateway.Client, g *api.NATGatew
 		}
 		return nil
 	}
-	rollback := v.register(op)
+	review := v.Review
+	v.Review = nil
+	undo := v.register(op)
+	rollback := func() { undo(); v.Review = review }
 	if !recordFits(r, resultReserve) {
 		rollback()
 		return errSync

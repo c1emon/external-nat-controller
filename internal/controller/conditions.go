@@ -12,9 +12,7 @@ import (
 func management(g *api.NATGateway, f mapping.Facts) {
 	s := &g.Status
 	c := f.Capabilities
-	if len(f.Status.Protection.Incidents)+len(f.Observation.Protection.Incidents) > 0 {
-		s.Paused = true
-	}
+	captureIncidents(g, f)
 	s.Reason = f.Reason
 	s.Compatibility = c.Compatibility
 	s.Revision = f.Revision

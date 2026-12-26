@@ -70,12 +70,18 @@ func (e *Engine) action(ctx context.Context, g *api.NATGateway, x *api.NATGatewa
 		if err != nil {
 			return err
 		}
+		if valid && receipt == "" && x.Spec.Action == "Resume" {
+			return e.requestResume(ctx, g, x)
+		}
 		if !adopted && receipt == "" && (s.Phase == "Running" || s.StartedAt != nil || len(s.Entries) > 0) {
 			return nil
 		}
 		result, reason := "Failed", "UnsupportedFeature"
 		if receipt != "" {
 			result, reason = "Succeeded", receipt
+			if receipt == "ResumeRejected" {
+				result = "Failed"
+			}
 		} else if !valid {
 			reason = "InvalidSpec"
 		} else if x.Spec.Action == "Freeze" || x.Spec.Action == "Unfreeze" {
@@ -111,7 +117,11 @@ func (e *Engine) action(ctx context.Context, g *api.NATGateway, x *api.NATGatewa
 			}
 		}
 		now := meta.Now()
-		*s = api.NATGatewayActionStatus{ObservedGeneration: x.Generation, StartedAt: &now, FinishedAt: &now, Phase: "Completed", Result: result, Reason: reason}
+		start := s.StartedAt
+		if start == nil {
+			start = &now
+		}
+		*s = api.NATGatewayActionStatus{ObservedGeneration: x.Generation, StartedAt: start, FinishedAt: &now, Phase: "Completed", Result: result, Reason: reason}
 		for _, entry := range x.Spec.Entries {
 			s.Entries = append(s.Entries, api.ActionEntry{CleanupEntry: entry, Result: result, Reason: reason})
 		}

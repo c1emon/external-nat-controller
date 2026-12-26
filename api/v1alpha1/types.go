@@ -60,7 +60,17 @@ type FreezeControl struct {
 	ConfirmationID string `json:"confirmationID"`
 }
 
+type PauseIncident struct {
+	ID        string `json:"id"`
+	EventID   string `json:"eventID,omitempty"`
+	Reason    string `json:"reason"`
+	ActionUID string `json:"actionUID,omitempty"`
+	Expected  string `json:"expected,omitempty"`
+	Term      string `json:"term,omitempty"`
+}
+
 type NATGatewayStatus struct {
+	Incidents          []PauseIncident    `json:"incidents,omitempty"`
 	FreezeControls     []FreezeControl    `json:"freezeControls,omitempty"`
 	ActionReceipt      string             `json:"actionReceipt,omitempty"`
 	Conditions         []metav1.Condition `json:"conditions,omitempty"`

@@ -49,6 +49,11 @@ func (c *cycle) local(ctx context.Context) error {
 
 func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) error {
 	g := c.batch.Gateway
+	prev := g.DeepCopy().Status
+	captureIncidents(g, f)
+	if err := c.save(ctx, g, prev); err != nil {
+		return err
+	}
 	if f.InvalidatedRead || !c.writeCurrent(ctx) || !c.sameRecords(ctx, c.db) {
 		if err := c.retainNegatives(ctx, f); err != nil {
 			return err
@@ -69,6 +74,9 @@ func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) er
 	check := func() bool { return c.writeCurrent(ctx) }
 	if remove != nil {
 		return c.send(ctx, cl, g, nil, remove, f, check)
+	}
+	if g.Status.Paused {
+		return c.resume(ctx, cl, f)
 	}
 	if !clearView(f.Observation) {
 		return nil

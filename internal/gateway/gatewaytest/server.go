@@ -21,6 +21,8 @@ import (
 const maxMappings = 64
 
 type Device struct {
+	incidents               []g.Incident
+	dropResume              bool
 	mu                      sync.Mutex
 	revision                int
 	declarations            map[string]g.Declaration
@@ -99,7 +101,7 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	method := "GET"
-	if path == "apply" || path == "check" || path == "interfaces" {
+	if path == "resume" || path == "apply" || path == "check" || path == "interfaces" {
 		method = "POST"
 	}
 	if r.Method != method {
@@ -118,12 +120,25 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	rev := strconv.Itoa(d.revision)
 	switch path {
+	case "resume":
+		var in g.ResumeRequest
+		if g.Decode(body, &in, true) != nil || in.ExpectedRevision != rev {
+			fail(409, "RevisionConflict")
+			return
+		}
+		d.incidents = slices.DeleteFunc(d.incidents, func(i g.Incident) bool { return i.EventID == in.EventID })
+		d.next()
+		if d.dropResume {
+			d.dropResume = false
+			panic(http.ErrAbortHandler)
+		}
+		send(200, g.ResumeResult{Header: d.header(), Protection: d.protection(), EventID: in.EventID, Outcome: "Resolved"})
 	case "capabilities":
 		send(200, g.Capabilities{Header: d.header(), PluginVersion: "test", PlatformVersion: "test", Compatibility: "Full", Permissions: []string{"Read", "Write"},
 			Profiles: []g.Profile{{Family: "IPv4", Mode: "DNAT", Protocol: "TCP", AddressType: "Static"}},
 			Limits:   g.Limits{MaxMappings: maxMappings, MaxEndpoints: maxMappings, MaxBatch: 64, MaxRequestBytes: maxBytes}})
 	case "status":
-		send(200, g.Status{Header: d.header(), ChangeToken: ptr("s" + rev), Health: "Ready", Limits: g.Limits{MaxMappings: maxMappings, MaxEndpoints: maxMappings, MaxBatch: 64, MaxRequestBytes: maxBytes}, Protection: g.Protection{Complete: true, EmergencyDisabled: ptr(false), Retiring: ptr(false)}})
+		send(200, g.Status{Header: d.header(), ChangeToken: ptr("s" + rev), Health: "Ready", Limits: g.Limits{MaxMappings: maxMappings, MaxEndpoints: maxMappings, MaxBatch: 64, MaxRequestBytes: maxBytes}, Protection: d.protection()})
 	case "interfaces":
 		var in g.InterfaceRequest
 		if g.Decode(body, &in, true) != nil {
@@ -187,7 +202,7 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		out := g.Observation{Header: d.header(), ChangeToken: ptr("s" + rev),
 			Coverage:   g.Coverage{Declarations: true, Runtime: true, Risks: true},
-			Protection: g.Protection{Complete: true, EmergencyDisabled: ptr(false), Retiring: ptr(false)}}
+			Protection: d.protection()}
 		if d.partial {
 			out.ChangeToken = nil
 			out.Coverage.Declarations = false

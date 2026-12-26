@@ -1,0 +1,195 @@
+package controller
+
+import (
+	"context"
+	"reflect"
+	"time"
+
+	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	"external-nat.clemon.icu/controller/internal/mapping"
+)
+
+// Build the public failure from scratch. A missing Service is a wait on
+// first use, but a confirmed loss while its old entry is being cleaned up.
+func unavailableStatus(a *api.NATMapping, reason string, rec *record) api.NATMappingStatus {
+	s := api.NATMappingStatus{ObservedGeneration: a.Generation, Reason: reason, Eligible: "Unknown"}
+	switch reason {
+	case "ReferenceDenied", "NotLoadBalancer", "Withdrawn", "Cleaning":
+		s.Eligible = "False"
+	case "WaitingService":
+		if rec != nil {
+			for _, v := range rec.Entries {
+				if v.Cleaning {
+					s.Eligible = "False"
+					break
+				}
+			}
+		}
+	}
+	if a.DeletionTimestamp != nil {
+		s.Eligible = "False"
+	}
+	return s
+}
+
+// Only start and completion may change the journal binding. Keep the
+// original object (including its resource version) on a failed write.
+func (e *Engine) publishStatus(ctx context.Context, a *api.NATMapping, s api.NATMappingStatus) error {
+	s.StartedUID = a.Status.StartedUID
+	s.StartBinding = a.Status.StartBinding
+	s.CompletedUID = a.Status.CompletedUID
+	s.CompletedDeletion = a.Status.CompletedDeletion
+	if reflect.DeepEqual(s, a.Status) {
+		return nil
+	}
+	next := a.DeepCopy()
+	next.Status = s
+	if err := e.Client.Status().Update(ctx, next); err != nil {
+		return err
+	}
+	*a = *next
+	return nil
+}
+
+func unavailableReason(r mapping.Request) string {
+	if r.Reason == "" && r.App.DeletionTimestamp != nil {
+		return "Withdrawn"
+	}
+	return r.Reason
+}
+
+// Best effort before any management request. A failed status update must
+// never discard the cleanup decision or postpone an independently safe delete.
+func (c *cycle) invalidate(ctx context.Context) {
+	for _, q := range c.input.Requests {
+		a := q.App
+		if len(a.Status.Mappings) == 0 && len(a.Status.Decisions) == 0 {
+			continue
+		}
+		reason := unavailableReason(q)
+		if rec := c.db[string(a.UID)]; rec != nil && reason == "" {
+			for _, m := range a.Status.Mappings {
+				if v := rec.Entries[m.MappingID]; v != nil && v.Cleaning {
+					reason = "Cleaning"
+					break
+				}
+			}
+		}
+		if reason == "" {
+			continue
+		}
+		_ = c.publishStatus(ctx, a, unavailableStatus(a, reason, c.db[string(a.UID)]))
+	}
+}
+
+// A broken journal must block effects, but cannot justify publishing a
+// previously authorized target. Read only the committed policy, never the
+// candidate, and update status with the live object's UID and RV.
+func (e *Engine) redactDenied(ctx context.Context, b Batch) {
+	p := e.Read(ctx).Policy
+	var apps api.NATMappingList
+	if e.Reader.List(ctx, &apps) != nil {
+		return
+	}
+	for i := range apps.Items {
+		a := &apps.Items[i]
+		if b.Name != "" && string(a.Spec.Gateway) != b.Name {
+			continue
+		}
+		if p.Reference(a.Namespace, target(a).Namespace) {
+			continue
+		}
+		reason := "ReferenceDenied"
+		if p == nil {
+			reason = "PolicyUnknown"
+		}
+		_ = e.publishStatus(ctx, a, unavailableStatus(a, reason, nil))
+	}
+}
+
+func truth(f mapping.Fact) string { return [...]string{"Unknown", "True", "False"}[f] }
+func stamp(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339Nano)
+}
+func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping.Plan, db inventory, f mapping.Facts, current bool) api.NATMappingStatus {
+	if reason := unavailableReason(r); reason != "" {
+		return unavailableStatus(r.App, reason, db[string(r.App.UID)])
+	}
+	s := mapping.Public(r, plans)
+	s.Eligible = "Unknown"
+	i := 0
+	for _, p := range plans {
+		if p.Index < 0 || p.Owner.MappingUID != string(r.App.UID) {
+			continue
+		}
+		decision := &s.Decisions[i]
+		i++
+		decision.Eligible = "Unknown"
+		if p.Reason == "Conflict" || p.Reason == "Denied" || p.Reason == "Withdrawn" {
+			decision.Eligible = "False"
+			continue
+		}
+		rec := db[p.Owner.MappingUID]
+		if rec == nil {
+			continue
+		}
+		m := p.Mapping
+		v := rec.Entries[m.MappingID]
+		if v == nil {
+			continue
+		}
+		if v.Cleaning || v.Invalidated {
+			decision.Eligible = "False"
+			decision.Reason = "Cleaning"
+			continue
+		}
+		if v.Rejection != "" {
+			decision.Reason = v.Rejection
+			decision.Eligible = "False"
+			continue
+		}
+		ready := eligible(r, v, f, plans, current) && e.protected(ctx, v)
+		if ready {
+			decision.Eligible = "True"
+		}
+		prior := v.prior()
+		evidence := mapping.Inspect(prior.Intent, f.Observation, &prior.Evidence)
+		x := api.MappingResult{Index: int32(p.Index), MappingID: m.MappingID, MappingVersion: v.Version, Group: v.Group, Family: m.Family, Mode: m.Mode, Protocol: m.Protocol, ExternalPort: int32(m.ExternalPort), TargetAddress: m.TargetAddress, TargetPort: int32(m.TargetPort), Reason: p.Reason, Eligible: decision.Eligible, ConfigSynced: truth(evidence.Accepted)}
+		if v.Base == "" || v.Version == "" && evidence.Accepted == mapping.Yes {
+			x.ConfigSynced = "Unknown"
+		}
+		for _, h := range v.History {
+			if h.EndpointVersion != v.EndpointVersion {
+				continue
+			}
+			applied, runtime := h.Commit, mapping.Unknown
+			if applied == mapping.Yes && (v.risky() || v.Op != nil && v.Op.Pending || evidence.Uncertain && f.Observation.Revision != nil) {
+				applied = mapping.Unknown
+			}
+			if !h.InvalidatedAt.IsZero() {
+				applied = mapping.No
+				runtime = mapping.No
+			}
+			if v.Phase == "Stopped" || evidence.Accepted == mapping.No {
+				applied = mapping.No
+			}
+			if entry, ok := evidence.Entries[h.EndpointKey]; ok {
+				if entry.Commit == mapping.No {
+					applied = mapping.No
+				}
+				if ready && !v.risky() && !evidence.Uncertain && h.Runtime == mapping.Yes && h.InvalidatedAt.IsZero() && entry.Runtime == mapping.Yes && entry.CheckedAt.Equal(h.CheckedAt) {
+					runtime = mapping.Yes
+				}
+			}
+			x.Endpoints = append(x.Endpoints, api.EndpointResult{Address: h.Address.String(), EndpointVersion: h.EndpointVersion, Eligible: x.Eligible, ConfigSynced: x.ConfigSynced, Applied: truth(applied), RuntimeVerified: truth(runtime), LastAppliedAt: stamp(h.AppliedAt), LastCheckedAt: stamp(h.CheckedAt)})
+		}
+		s.Mappings = append(s.Mappings, x)
+	}
+	if len(s.Decisions) == 1 {
+		s.Eligible = s.Decisions[0].Eligible
+	}
+	return s
+}

@@ -3,7 +3,6 @@ package controller
 import (
 	"bytes"
 	"context"
-	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/mapping"
 	"time"
@@ -89,95 +88,6 @@ func (v *responsibility) negative(o gateway.Observation) {
 			v.EndpointVersion = h.EndpointVersion
 		}
 	}
-}
-func truth(f mapping.Fact) string { return [...]string{"Unknown", "True", "False"}[f] }
-func stamp(t time.Time) string {
-	if t.IsZero() {
-		return ""
-	}
-	return t.UTC().Format(time.RFC3339Nano)
-}
-func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping.Plan, db inventory, f mapping.Facts, current bool) api.NATMappingStatus {
-	s := mapping.Public(r, plans)
-	s.Eligible = "Unknown"
-	if r.Reason != "" {
-		if r.Reason == "ReferenceDenied" || r.Reason == "NotLoadBalancer" {
-			s.Eligible = "False"
-		}
-		return s
-	}
-	i := 0
-	for _, p := range plans {
-		if p.Index < 0 || p.Owner.MappingUID != string(r.App.UID) {
-			continue
-		}
-		decision := &s.Decisions[i]
-		i++
-		decision.Eligible = "Unknown"
-		if p.Reason == "Conflict" || p.Reason == "Denied" || p.Reason == "Withdrawn" {
-			decision.Eligible = "False"
-			continue
-		}
-		rec := db[p.Owner.MappingUID]
-		if rec == nil {
-			continue
-		}
-		m := p.Mapping
-		v := rec.Entries[m.MappingID]
-		if v == nil {
-			continue
-		}
-		if v.Cleaning || v.Invalidated {
-			decision.Eligible = "False"
-			decision.Reason = "Cleaning"
-			continue
-		}
-		if v.Rejection != "" {
-			decision.Reason = v.Rejection
-			decision.Eligible = "False"
-			continue
-		}
-		ready := eligible(r, v, f, plans, current) && e.protected(ctx, v)
-		if ready {
-			decision.Eligible = "True"
-		}
-		prior := v.prior()
-		evidence := mapping.Inspect(prior.Intent, f.Observation, &prior.Evidence)
-		x := api.MappingResult{Index: int32(p.Index), MappingID: m.MappingID, MappingVersion: v.Version, Group: v.Group, Family: m.Family, Mode: m.Mode, Protocol: m.Protocol, ExternalPort: int32(m.ExternalPort), TargetAddress: m.TargetAddress, TargetPort: int32(m.TargetPort), Reason: p.Reason, Eligible: decision.Eligible, ConfigSynced: truth(evidence.Accepted)}
-		if v.Base == "" || v.Version == "" && evidence.Accepted == mapping.Yes {
-			x.ConfigSynced = "Unknown"
-		}
-		for _, h := range v.History {
-			if h.EndpointVersion != v.EndpointVersion {
-				continue
-			}
-			applied, runtime := h.Commit, mapping.Unknown
-			if applied == mapping.Yes && (v.risky() || v.Op != nil && v.Op.Pending || evidence.Uncertain && f.Observation.Revision != nil) {
-				applied = mapping.Unknown
-			}
-			if !h.InvalidatedAt.IsZero() {
-				applied = mapping.No
-				runtime = mapping.No
-			}
-			if v.Phase == "Stopped" || evidence.Accepted == mapping.No {
-				applied = mapping.No
-			}
-			if entry, ok := evidence.Entries[h.EndpointKey]; ok {
-				if entry.Commit == mapping.No {
-					applied = mapping.No
-				}
-				if ready && !v.risky() && !evidence.Uncertain && h.Runtime == mapping.Yes && h.InvalidatedAt.IsZero() && entry.Runtime == mapping.Yes && entry.CheckedAt.Equal(h.CheckedAt) {
-					runtime = mapping.Yes
-				}
-			}
-			x.Endpoints = append(x.Endpoints, api.EndpointResult{Address: h.Address.String(), EndpointVersion: h.EndpointVersion, Eligible: x.Eligible, ConfigSynced: x.ConfigSynced, Applied: truth(applied), RuntimeVerified: truth(runtime), LastAppliedAt: stamp(h.AppliedAt), LastCheckedAt: stamp(h.CheckedAt)})
-		}
-		s.Mappings = append(s.Mappings, x)
-	}
-	if len(s.Decisions) == 1 {
-		s.Eligible = s.Decisions[0].Eligible
-	}
-	return s
 }
 func eligible(r mapping.Request, v *responsibility, f mapping.Facts, plans []mapping.Plan, current bool) bool {
 	if !current || r.OverLimit || v.Op != nil && v.Op.Pending {

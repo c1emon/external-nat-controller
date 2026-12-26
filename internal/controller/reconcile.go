@@ -11,7 +11,6 @@ import (
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"net/http"
-	"reflect"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
@@ -288,15 +287,8 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (after time.Du
 			}
 			status = e.results(ctx, r, plans, db, in.Facts, snap.Current)
 		}
-		status.StartedUID = r.App.Status.StartedUID
-		status.StartBinding = r.App.Status.StartBinding
-		status.CompletedUID = r.App.Status.CompletedUID
-		status.CompletedDeletion = r.App.Status.CompletedDeletion
-		if !reflect.DeepEqual(status, r.App.Status) {
-			r.App.Status = status
-			if err := e.Client.Status().Update(ctx, r.App); err != nil {
-				return 0, err
-			}
+		if err := e.publishStatus(ctx, r.App, status); err != nil {
+			return 0, err
 		}
 	}
 	if o.OnPlans != nil {
@@ -354,38 +346,4 @@ func (e *Engine) current(ctx context.Context, b Batch, in mapping.Input, s Snaps
 		}
 	}
 	return true
-}
-
-// A broken journal must block effects, but cannot justify publishing a
-// previously authorized target. Read only the committed policy, never the
-// candidate, and update status with the live object's UID and RV.
-func (e *Engine) redactDenied(ctx context.Context, b Batch) {
-	p := e.Read(ctx).Policy
-	var apps api.NATMappingList
-	if e.Reader.List(ctx, &apps) != nil {
-		return
-	}
-	for i := range apps.Items {
-		a := &apps.Items[i]
-		if b.Name != "" && string(a.Spec.Gateway) != b.Name {
-			continue
-		}
-		if p.Reference(a.Namespace, target(a).Namespace) {
-			continue
-		}
-		s := a.Status
-		s.Mappings = nil
-		s.Decisions = nil
-		s.ObservedGeneration = a.Generation
-		s.Reason = "ReferenceDenied"
-		s.Eligible = "False"
-		if p == nil {
-			s.Reason = "PolicyUnknown"
-			s.Eligible = "Unknown"
-		}
-		if !reflect.DeepEqual(a.Status, s) {
-			a.Status = s
-			_ = e.Client.Status().Update(ctx, a)
-		}
-	}
 }

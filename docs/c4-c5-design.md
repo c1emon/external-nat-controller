@@ -32,7 +32,7 @@
 
 ## LB 与联合验收边界
 
-本地 incus-lb-controller 源码检索未见 VIPReservation。隔离测试只模拟 LB 的 status 写入。接入方只处理自身类名，按原 Service UID、完整端点和分配记录持久互斥，拒绝其他 UID 抢占。按对象 UID、generation、requestID 和 intent 条件回写，Invalidated 不能被迟到 Reserved 覆盖。删除 Service 或误删保留不能主动解锁，显式 Release 完成后可幂等补写 Released。独立模式预留由管理员保证。
+C4/C5 基线采用旧 VIPReservation，隔离测试只模拟 LB 的 status 写入。新版 VIPReservationClaim 由 LB 维护，NAT [接入设计](claim-design.md)与[验收计划](acceptance.md#新版-claim-验收计划)尚待实施。接入方只处理自身类名，按原 Service UID、完整端点和分配记录持久互斥，拒绝其他 UID 抢占。按对象 UID、generation、requestID 和 intent 条件回写，Invalidated 不能被迟到 Reserved 覆盖。删除 Service 或误删保留不能主动解锁，显式 Release 完成后可幂等补写 Released。独立模式预留由管理员保证。
 
 正式 M3 在两个阶段复审通过后另行联验。沿用隔离控制面、隔离 OPNsense 和新 TCP 连接，逐项记录设备停撤、旧请求屏障、最后引用及恢复结果。实际 LB 删除、重启、再分配互斥另验。未取得这些证据前不标记 M3 通过，禁止接触生产网关和已有业务集群。
 

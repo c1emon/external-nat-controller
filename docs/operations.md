@@ -19,7 +19,7 @@
 
 **首版同时提供 Helm Chart 和原生 Kubernetes YAML。** 仓库只维护一套 Chart 模板。每次发布从同版本 Chart 按默认配置渲染原生 YAML，供 `kubectl apply` 或 GitOps 使用。需要自定义配置时，可通过 Helm values 调整。
 
-主 Chart 的 `crds/` 目录统一维护 `NATGateway`、`NATMapping`、`NATGatewayAction` 和 `VIPReservation` 四个 CRD。每次发布从该目录生成独立的 `crds.yaml`。RBAC、策略 ConfigMap、Deployment、准入 Service 和 `ValidatingWebhookConfiguration` 由 Chart 模板渲染。
+按[新版接入设计](claim-design.md)，主 Chart 的 `crds/` 目录统一维护 `NATGateway`、`NATMapping` 和 `NATGatewayAction` 三个自有 CRD。每次发布从该目录生成独立的 `crds.yaml`。RBAC、策略 ConfigMap、Deployment、准入 Service 和 `ValidatingWebhookConfiguration` 由 Chart 模板渲染。 当前代码尚未切换。协作所需的 Claim CRD、准入策略和 Binding 由 LB 提供，集群管理员统一维护。先完成[切换核查](claim-design.md#切换与待协调)，NAT 不覆盖或卸载共享资源。
 
 - **Helm 首次安装**时，由主 Chart [自动安装缺失的 CRD](https://helm.sh/docs/chart_best_practices/custom_resource_definitions/)，跳过已有的 CRD。
 - **原生 YAML 首次安装**时，先执行 `kubectl apply -f crds.yaml`，再应用同版本的控制器清单。
@@ -55,7 +55,7 @@ CRD Schema 处理类型、必填项、枚举、数值和长度约束。简单 CE
 - 创建或变更 `NATMapping`、`NATGateway`、`NATGatewayAction` 的 `spec` 时，服务端拒绝其中的未知字段，包括嵌套对象和列表项中的拼写错误及设备参数。不得先裁剪再按省略处理。此规则不限制网关 API 响应的可选扩展字段。
 - 创建、更新及 Patch 后仍存在的显式 null 不得触发地址、端口、协议、地址组或冻结范围的默认值。真正删除字段时按省略处理。见[准入实现参考](implementation-notes.md#准入与状态保护)。
 - Webhook 启用前可能已有存量对象。调谐首次使用上述资源的每版 `spec` 前，复用原始字段校验。校验失败时报告错误，不据此新增、扩大开放或执行管理操作。保留既有清理责任，独立确认的撤权和删除仍须处理。
-- 独立保护 `NATMapping`、`NATGateway` 和 `VIPReservation` 上的控制器专用 Finalizer。按 API Server 认证的控制器身份放行其仅维护自身 Finalizer 的更新，无需调用外部 Webhook。其他身份增删该标记须被准入拒绝，覆盖创建时预置、单独修改元数据及随 `spec` 一并提交的变更。控制器创建带该标记的保留资源时仍须核对身份。普通删除请求按各资源的删除规则处理。仅允许控制器管理保留资源的写入任期、待释放标记和申请启动标记。
+- 保护 `NATMapping` 和 `NATGateway` 上的控制器专用 Finalizer。按 API Server 认证身份只允许控制器维护自己的标记，拒绝其他身份预置、单独修改或随 `spec` 一起改动。保护申请启动标记和控制器内部元数据。NAT 的 Webhook 不处理 `VIPReservationClaim`，共享准入按申请者和当前回执约束 Claim 的创建、更新及删除。
 - `NATGatewayAction.spec` 创建后不可变。仅允许控制器写入操作状态。对 `DELETE` 核对持久化终态和结束时间，未完成或无法核实时拒绝。已完成的记录允许获授权者手动删除，也可按保留期清理。此检查不阻止状态写回。对 `CREATE` 强制执行[操作容量预检](api.md#管理员操作资源)，按受支持的存储限制和最坏结果大小保留余量。未终态时对增加体积的元数据更新复算剩余写回空间，超限时拒绝更新。仅写入状态不再进行创建准入。
 - 校验无外部副作用，支持 dry-run。受保护请求采用 `failurePolicy: Fail`。校验端点不可达、查询失败或无法确认清理状态时拒绝相应请求并说明原因。准入不执行网关操作。
 - 跨对象检查存在并发窗口。核对网关 UID 及当前组身份或 Firewall 范围。新建、修改或重建前再次核对网关未进入删除、接入配置未变、冻结边界未被绕过且引用仍有效。并发删除或替换时停止新增并保留旧身份用于清理。首次操作前须在网关上持久化清理用的 Finalizer，确保并发删除时未决操作仍有清理依据。只有旧操作已核清、自有入口清理完成且实际网关退避已结束后才移除。该保护与拒绝删除的准入检查各自生效。
@@ -127,11 +127,11 @@ vpn-public   edge      vpn       0/0         1         Pending          -
 
 列出详情前先遵守[引用拒绝时的披露限制](api.md#授权规则)，不得通过计数或展开推测被拒绝的目标。遇到[容量超限](api.md#展开数量与存储容量)，汇总、`--expand`、JSON 和 YAML 都须标明结果不完整、已列出数量及未展开数量或下界。只展示已保存条目和超限摘要，不生成虚构的失败项。
 
-**`reservation list` 按 `VIPReservation` 每个资源一行**，展示资源名称、目标 Service UID、VIP、协议、Service 端口和当前保留状态。`reservation describe` 展示指定资源的保留或释放请求、负载均衡控制器的确认结果及等待或失败原因。
+**`reservation list` 按本消费者的 `VIPReservationClaim` 每份申请一行**，展示资源名称、目标 Service UID、VIP、协议、Service 端口和当前保留状态。`reservation describe` 展示指定资源的保留或释放请求、负载均衡控制器的确认结果及等待或失败原因。
 
-**External NAT Controller 仅在引用获准时按 VIP、协议和 Service 端口将关联的保留状态同步到 `NATMapping.status`。** 协作模式下记录关联的 `VIPReservation` 名称、当前保留状态及与本申请相关的等待或失败原因，区分等待确认、已保留和等待释放。共享保留状态变化时，更新各关联映射，不披露其他申请的详情。独立模式下的条目标明无需协作保留。
+**External NAT Controller 仅在引用获准时按 VIP、协议和 Service 端口将关联的保留状态同步到 `NATMapping.status`。** 协作模式下记录关联的 `VIPReservationClaim` 名称、当前保留状态及与本申请相关的等待或失败原因，区分等待确认、已保留和等待释放。共享保留状态变化时，更新各关联映射，不披露其他申请的详情。独立模式下的条目标明无需协作保留。
 
-`mapping describe` 直接读取目标 `NATMapping` 及其 `status`，不请求集群级 `VIPReservation` 或 `NATGateway`。业务用户只需有权读取对应命名空间内的该映射，无需集群级权限。`reservation list` 和 `reservation describe` 分别要求对集群级 `VIPReservation` 的 `list` 和 `get` 权限。
+`mapping describe` 直接读取目标 `NATMapping` 及其 `status`，不请求集群级 `VIPReservationClaim` 或 `NATGateway`。业务用户只需有权读取对应命名空间内的该映射，无需集群级权限。`reservation list` 和 `reservation describe` 分别要求对集群级 `VIPReservationClaim` 的 `list` 和 `get` 权限。
 
 基础查询支持 `-o json` 和 `-o yaml`。两种格式均可与 `mapping list --expand` 组合，保留相应视图的数据粒度。结构化结果写入标准输出，诊断信息写入标准错误，便于脚本解析。
 

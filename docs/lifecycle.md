@@ -94,7 +94,7 @@ Controller 在同一网关跨命名空间按协议、外端口和静态地址、
 
 ## 设备状态持久化
 
-**每个启动外部操作的 `NATMapping` 仅维护一份内部 Secret，作为该申请的权威操作记录。** 控制器在自己的命名空间按申请 UID 创建并核对该 Secret，重名申请不共用记录。业务用户不读取它。策略快照、网关认证及 `VIPReservation` 各自独立，`NATMapping.status` 仅提供获准披露的结果和最小生命周期标记。
+**每个启动外部操作的 `NATMapping` 仅维护一份内部 Secret，作为该申请的权威操作记录。** 控制器在自己的命名空间按申请 UID 创建并核对该 Secret，重名申请不共用记录。业务用户不读取它。策略快照、网关认证及 [协作 Claim](vip-reservation.md) 各自独立，`NATMapping.status` 仅提供获准披露的结果和最小生命周期标记。
 
 逐项保存 mappingId、原身份、逻辑授权参数、操作 ID、任期、baseRevision、mappingVersion、实际地址及 endpointVersion、可信提交结果、已知副作用与风险。分离凭据。空地址、停止、未决及清理中的声明始终按逻辑身份跟踪，包含离线期间可能开放的入口。不得只删除 Controller 见过的地址。
 

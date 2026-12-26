@@ -1,12 +1,12 @@
 # External NAT Controller 首版需求基线
 
-**2026-12-25 修订。** 首版统一采用网关插件。Controller 负责业务决策，插件负责持续执行。两端遵循 [Gateway API v1-d2](gateway-api.md) 及[同版样例](../contracts/gateway/v1/examples/README.md)。
+**2026-12-26 修订。** 首版统一采用网关插件。Controller 负责业务决策，插件负责持续执行。两端遵循 [Gateway API v1-d2](gateway-api.md) 及[同版样例](../contracts/gateway/v1/examples/README.md)。
 
 ## 基线范围
 
 - 本文及[资源与策略](api.md)、[公网地址组](external-addresses.md)、[映射生命周期](lifecycle.md)、[端点保留](vip-reservation.md)、[网关适配与入口状态](gateway-adapter-design.md)、[OPNsense 插件接入契约](opnsense.md)和[部署与运维](operations.md)共同规定首版功能、对外行为、职责边界和交付范围。
 - [验收场景](acceptance.md)规定核心验收、代表性异常和扩展回归。实际网关须按接入范围确认，[隔离实验](gateway-api-validation.md)只记录已有证据。
-- 四种 Kubernetes 资源使用 `external-nat.clemon.icu/v1alpha1`。[C1](../ROADMAP.md#c1-基础框架拆分) 定义完整首版 Spec，Status 随阶段完善。尚未实现的功能明确报告 `UnsupportedFeature`，不静默降级。已确定的字段和对外行为以[资源契约](api.md)为准，[工程基线](implementation-notes.md#c1-工程基线)之外的候选实现可按实际验证调整。
+- [新协议](claim-design.md)下三种 NAT 资源使用 `external-nat.clemon.icu/v1alpha1`。协作时消费 LB 提供的 `incus-lb.clemon.icu/v1alpha1` 的 `VIPReservationClaim`。[C1](../ROADMAP.md#c1-基础框架拆分) 定义完整首版 Spec，Status 随阶段完善。尚未实现的功能明确报告 `UnsupportedFeature`，不静默降级。已确定的字段和对外行为以[资源契约](api.md)为准，[工程基线](implementation-notes.md#c1-工程基线)之外的候选实现可按实际验证调整。
 
 影响契约的后续变更须同步修订相关条款和验收场景。旧标签和已完成的实验记录保留，不以历史设计建议覆盖现行要求。
 
@@ -24,7 +24,7 @@
   → Pod:8443
 ```
 
-已确定采用独立项目，允许与不同的负载均衡控制器组合使用。控制器读取标准 Service 字段，不要求特定的 `loadBalancerClass`、Incus 注解或 Incus 凭据。它不分配 VIP、不管理负载均衡后端、不修改 DNS，也不接管网关上已有的人工规则。
+已确定采用独立项目，允许与不同的负载均衡控制器组合使用。控制器读取标准 Service 字段，不要求特定的 `loadBalancerClass`、Incus 注解或 Incus 凭据。它不分配 VIP、不管理负载均衡后端、不修改 DNS，也不接管网关上已有的人工规则。 当前 Incus 协作接入只支持 `incus-lb.clemon.icu/ovn`，不改变独立模式对其他类名的支持。
 
 **后端就绪状态不参与判断。** 以 Service 声明和已分配的 VIP 为准，不监听 Pod 或 EndpointSlice。应用缩容至零或暂无就绪后端时，不单独改变入口。撤回 VIP 时清理相应旧入口。
 

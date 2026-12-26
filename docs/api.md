@@ -2,22 +2,24 @@
 
 [需求总览](requirements.md) · [验收场景](acceptance.md)
 
-四种自定义资源共用 `apiVersion: external-nat.clemon.icu/v1alpha1`。CRD 自身使用 `apiextensions.k8s.io/v1`，名称为下表的资源复数加 `.external-nat.clemon.icu`。Kubernetes API 与网关插件的 [Gateway API v1](gateway-api.md) 独立版本化。以下是首版对外契约，当前 [CRD](../charts/external-nat-controller/crds) 仅供本地开发验证。
+**以下资源归属与负责方配置为[下一版设计](claim-design.md)。** `2fac573` 的二进制和生成目录仍使用旧 VIPReservation，不可直接套用新配置。
+
+三种 NAT 自有资源共用 `apiVersion: external-nat.clemon.icu/v1alpha1`。CRD 自身使用 `apiextensions.k8s.io/v1`，名称为下表中 NAT 自有资源的复数加 `.external-nat.clemon.icu`。Kubernetes API 与网关插件的 [Gateway API v1](gateway-api.md) 独立版本化。以下是首版对外契约，当前 [CRD](../charts/external-nat-controller/crds) 仅供本地开发验证。
 
 | 资源 | 资源复数 | 作用域 | 声明与结果 |
 | --- | --- | --- | --- |
 | `NATMapping` | `natmappings` | 应用命名空间 | 应用声明 Service、网关和映射组。控制器写入[申请结果](#映射结果与汇总) |
 | `NATGateway` | `natgateways` | 集群 | 管理员指定接入点、地址组和授权。控制器报告[网关状态](#网关状态)、能力、接入确认、冻结及异常 |
-| `VIPReservation` | `vipreservations` | 集群 | External NAT Controller 声明端点归属与保留或释放意图。负载均衡控制器写入[保留结果](vip-reservation.md#确认有效性与故障处理) |
+| `VIPReservationClaim` | `vipreservationclaims` | 集群 | LB 维护的外部 API `incus-lb.clemon.icu/v1alpha1`。NAT 仅管理自身显式申请，LB 写入[保留结果](vip-reservation.md#确认有效性与故障处理) |
 | `NATGatewayAction` | `natgatewayactions` | 集群 | 管理员通过 CLI 提交一次操作，控制器记录[执行阶段和结果](#操作状态) |
 
-四种资源均启用独立的 [status 子资源](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#status-subresource)。只有 External NAT Controller 能写 `NATMapping/status`、`NATGateway/status` 和 `NATGatewayAction/status`。仅获准的负载均衡控制器能写 `VIPReservation/status`。主资源写权限不包含状态写权限，普通更新或 GitOps 同步不能覆盖状态。
+四种资源均启用独立的 [status 子资源](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#status-subresource)。只有 External NAT Controller 能写 `NATMapping/status`、`NATGateway/status` 和 `NATGatewayAction/status`。仅获准的负载均衡控制器能写 `VIPReservationClaim/status`。主资源写权限不包含状态写权限，普通更新或 GitOps 同步不能覆盖状态。
 
 C1 定义完整首版 `spec`，按开发阶段补齐 `status`。Schema 接受声明不保证当前构建能执行它。调谐时对尚未实现的功能明确报告 `UnsupportedFeature`，禁止忽略限制、降级替换或执行依赖该功能的变更。独立项按[故障处理](requirements.md#故障处理)判断。
 
 ## 策略 ConfigMap
 
-管理员在控制器命名空间维护一份策略配置。以下为候选结构，示例的跨命名空间规则允许后文的 `network-system/web-public` 引用 `production/web`。示例中未指定类名的 Service 由支持协作协议的默认负载均衡控制器负责。仅对由管理员保证端点不提前复用的 `example.org/reserved` 使用独立模式。
+管理员在控制器命名空间维护一份策略配置。以下为候选结构，示例的跨命名空间规则允许后文的 `network-system/web-public` 引用 `production/web`。示例仅为指定的 Incus 类启用协作，未设置类名时无适用规则。仅对由管理员保证端点不提前复用的 `example.org/reserved` 使用独立模式。
 
 ```yaml
 apiVersion: v1
@@ -34,12 +36,18 @@ data:
     vipReservation:
       byClass:
         example.org/reserved: Independent
-      default: Cooperative
+        incus-lb.clemon.icu/ovn: Cooperative
+      deployments:
+        - class: incus-lb.clemon.icu/ovn
+          allowedVIPCIDRs: ["192.0.2.0/24"]
+          watchNamespaces: ["production"]
     maxMappingsPerResource: 256
     actionRetention: 168h
 ```
 
 同命名空间引用无需跨命名空间规则。跨命名空间引用须由同一条规则同时允许来源和目标，任一侧可显式写 `["*"]`。默认地址选择仅在映射组未显式选址时使用。类名匹配优先于默认规则，缺少两者时不得自动进入独立模式。策略失效时见[快照恢复](lifecycle.md#策略-configmap-更新与恢复)。操作保留期默认 7 天。
+
+`deployments` 按 LB 实际部署填写，匹配目标 Service 所在命名空间。协作创建前须恰好匹配一个[负责方](claim-design.md#身份与负责方)。无类名和未匹配类名即使通过默认规则选中协作，也不能据此将目标归给 Incus。
 
 ## 应用如何申请公网入口
 

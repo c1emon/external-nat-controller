@@ -106,7 +106,11 @@ Controller 正式客户端使用本地 TLS 替身，插件在隔离 OPNsense 来
 2026-12-26 在 Go 1.27.5、envtest 1.37.0 下通过本地回归。原有 Controller 顶层测试全部保留。默认单测覆盖[状态一致性与脱敏](../internal/controller/status_test.go)、[操作回退与撤净](../internal/controller/responsibility_test.go)、[在途记录恢复](../internal/controller/journal_codec_test.go)和[风险核清](../internal/controller/observe_test.go)。[仲裁测试](../internal/mapping/plan_test.go)另验证输入反序、重复申请项、在途占用和备选目标。
 
 - `go build ./...`、`go test -count=1 ./...`、`go vet ./...`、`go vet -tags=integration ./...` 与 `go test -race -count=1 ./...` 通过。
-- `make integration` 通过。另对 `TestClosedLoop`、`TestFlow`、`TestRound`、`TestRecovery` 开启竞态检查并通过。隔离环境见 [envtest 夹具](../internal/controller/envtest_test.go)和[网关夹具](../internal/controller/fixture_test.go)。M2 仍待设备联验。
+- `make integration` 通过。另对 `TestClosedLoop`、`TestFlow`、`TestRound`、`TestRecovery` 开启竞态检查并通过。隔离环境见 [envtest 夹具](../internal/controller/envtest_test.go)和[网关夹具](../internal/controller/fixture_test.go)。后续 M2 设备联验单独记录。
+
+## M2 静态 IPv4 隔离联验
+
+2026-12-26 通过[五阶段联验](m2.md)。使用独立 Kubernetes 控制面、单副本 Controller 与 OPNsense 26.7 CE amd64 上的 0.6.7 最终包。实测 TCP 新连接、竞争与撤销、交接和 Service 先删除时的保护。VIP 为手工预留的 VNET 端点，Service 状态由实验管理员写入。无真实 LB 分配、业务集群或生产资格结论。普通命令仍未开放设备写入。
 
 ## 目标网关接入
 

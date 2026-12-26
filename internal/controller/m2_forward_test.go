@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"os/exec"
 	"strings"
 	"syscall"
@@ -149,7 +150,7 @@ func dialM2(t *testing.T, addr, want string) {
 	t.Helper()
 	conn, err := net.DialTimeout("tcp4", addr, 1500*time.Millisecond)
 	if err != nil {
-		if want == "" && (errors.Is(err, syscall.ECONNREFUSED) || timedOut(err)) {
+		if want == "" && (errors.Is(err, syscall.ECONNREFUSED) || os.IsTimeout(err)) {
 			return
 		}
 		t.Fatal(err)
@@ -165,7 +166,6 @@ func dialM2(t *testing.T, addr, want string) {
 		t.Fatal("wrong backend")
 	}
 }
-func timedOut(err error) bool { var e net.Error; return errors.As(err, &e) && e.Timeout() }
 
 func (l *labM2) gone(o client.Object) {
 	l.Helper()
@@ -186,10 +186,17 @@ func (l *labM2) withdraw(x endpointM2) {
 	l.gone(&core.Secret{ObjectMeta: labObject(prefix + string(x.app.UID))})
 }
 func (l *labM2) forward(stage string) {
+	l.pf("")
+	l.traffic("")
+	dialM2(l.T, vipA+":443", "")
+	dialM2(l.T, vipB+":443", "")
 	x := l.apply("a", vipA, "A")
 	l.verified(x)
-	if stage == "handoff" {
+	if stage == "handoff" || stage == "full" {
 		x = l.compete(x)
+		if stage == "full" {
+			x = l.serviceFirst(x)
+		}
 	}
 	l.withdraw(x)
 	l.empty()

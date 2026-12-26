@@ -39,14 +39,14 @@ type labM2 struct {
 
 func TestM2(t *testing.T) {
 	stage := os.Getenv("ENAT_M2")
-	if stage != "access" && stage != "forward" && stage != "handoff" {
+	switch stage {
+	case "":
 		t.Skip("requires the disposable M2 lab")
+	case "access", "forward", "handoff", "full":
+	default:
+		t.Fatal("unknown M2 stage")
 	}
-	links, err := net.Interfaces()
-	must(t, err)
-	if len(links) != 2 || !slices.ContainsFunc(links, func(l net.Interface) bool { return l.Name == "wan0" }) {
-		t.Fatal("unexpected lab network")
-	}
+	requireM2Network(t)
 	cfg, c := localAPI(t)
 	l := &labM2{T: t, ctx: t.Context(), k: c}
 	g := l.gateway()
@@ -193,5 +193,32 @@ func readLab[T gateway.Status | gateway.Observation](l *labM2, read func(context
 		}
 		l.Log("observer 503, retrying read after", delay)
 		time.Sleep(delay)
+	}
+}
+func requireM2Network(t *testing.T) {
+	t.Helper()
+	links, err := net.Interfaces()
+	must(t, err)
+	link, err := net.InterfaceByName("wan0")
+	must(t, err)
+	addrs, err := link.Addrs()
+	must(t, err)
+	if len(links) != 2 || link.Flags&net.FlagUp == 0 ||
+		!slices.ContainsFunc(links, func(l net.Interface) bool { return l.Name == "lo" && l.Flags&net.FlagLoopback != 0 }) ||
+		!slices.ContainsFunc(addrs, func(a net.Addr) bool { return a.String() == "10.40.0.1/24" }) {
+		t.Fatal("unexpected lab network")
+	}
+	routes, err := os.ReadFile("/proc/net/route")
+	must(t, err)
+	for _, route := range strings.Split(strings.TrimSpace(string(routes)), "\n")[1:] {
+		fields := strings.Fields(route)
+		if len(fields) < 8 || fields[0] != "wan0" || fields[7] == "00000000" {
+			t.Fatal("unexpected route in isolated lab")
+		}
+	}
+	dir, err := os.Lstat("/run/m2")
+	must(t, err)
+	if !dir.IsDir() || dir.Mode().Perm() != 0700 {
+		t.Fatal("unsafe lab directory")
 	}
 }

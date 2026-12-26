@@ -58,6 +58,13 @@ func (l *labM2) compete(x endpointM2) endpointM2 {
 	l.traffic(x.banner)
 	l.Log("M2.4 rival Conflict, incumbent still receives new connections")
 	l.withdraw(x)
+	must(l.T, l.k.Delete(l.ctx, x.service))
+	l.gone(x.service)
+	l.successor(x, y)
+	return y
+}
+
+func (l *labM2) successor(x, y endpointM2) {
 	revision := l.deletionBefore(x, y)
 	l.verified(y)
 	op := l.record(y).Entries[y.app.Status.Mappings[0].MappingID].Op
@@ -65,5 +72,4 @@ func (l *labM2) compete(x endpointM2) endpointM2 {
 		l.Fatal("rival used stale revision")
 	}
 	l.Log("M2.4 withdrawal verified at", revision, "before rival create against", op.Expected)
-	return y
 }

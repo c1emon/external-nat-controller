@@ -1,6 +1,6 @@
 # External NAT Controller 开发路线图
 
-**2026-12-26 · C1–C3（含 C3.8）本地验证完成，M1 静态契约一致性通过，M2 待联验。** [M0 需求与可行性研究](README.md#验证与历史资料)已完成。[OPNsense P1](../opnsense-external-nat/docs/m14-validation.md) 的 0.3.1 至 0.3.4 静态实验沿用 v1-d1 初版 `42d4ef6`，记录提交为 `6ce77d6`。本次 [M1 验收](docs/acceptance.md#m1-静态契约一致性)采用 [v1-d2](docs/gateway-api.md) 和[同版样例](contracts/gateway/v1/examples/README.md)。
+**2026-12-26 · C1–C3（含 C3.8）本地验证完成，M1 静态契约一致性通过，[M2 静态 IPv4 隔离联验](docs/m2.md)通过，M3 待验收。** [M0 需求与可行性研究](README.md#验证与历史资料)已完成。[OPNsense P1](../opnsense-external-nat/docs/m14-validation.md) 的 0.3.1 至 0.3.4 静态实验沿用 v1-d1 初版 `42d4ef6`，记录提交为 `6ce77d6`。本次 [M1 验收](docs/acceptance.md#m1-静态契约一致性)采用 [v1-d2](docs/gateway-api.md) 和[同版样例](contracts/gateway/v1/examples/README.md)。
 
 **首个可演示结果**　在隔离环境中，应用通过一份 `NATMapping` 将公网 TCP 8443 转发到 Service VIP 的 TCP 443。重复调谐不改规则，删除申请能确认转发已撤销，再交还端点。先用这条路径验证写入和退出，再扩展协议与平台。
 
@@ -81,7 +81,7 @@ C1 限本地单元测试、隔离 envtest 和测试替身。业务调谐、实�
 | M4B 跨平台 | C6 | OpenWrt 独立插件 | 同一客户端与样例在两平台得出一致业务结论 |
 | M5 首版交付 | C7 | P7、P8 和 OpenWrt 交付包 | 两种 Controller 部署方式与两平台插件可安装、维护、升级和退役 |
 
-表中列出各节点新增的开发前置，沿用前序成果。M1 通过后验 M2，M2 通过后验 M3。M4A 和 M4B 可并行准备，分别结合 M3 的保护条件验收，互不等待。M5 汇合 M3、M4A 和 M4B。M1 静态分测已通过，M2 至 M5 均未验收。
+表中列出各节点新增的开发前置，沿用前序成果。M1 通过后验 M2，M2 通过后验 M3。M4A 和 M4B 可并行准备，分别结合 M3 的保护条件验收，互不等待。M5 汇合 M3、M4A 和 M4B。M1 静态分测与 M2 隔离联验已通过，M3 至 M5 均未验收。
 
 ## M1 先验证两端契约
 

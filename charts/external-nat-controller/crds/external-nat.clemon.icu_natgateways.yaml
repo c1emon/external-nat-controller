@@ -204,6 +204,8 @@ spec:
             x-kubernetes-preserve-unknown-fields: true
           status:
             properties:
+              actionReceipt:
+                type: string
               allUntil:
                 format: date-time
                 type: string
@@ -285,6 +287,23 @@ spec:
                   required:
                   - groupID
                   - name
+                  type: object
+                type: array
+              freezeControls:
+                items:
+                  properties:
+                    action:
+                      type: string
+                    confirmationID:
+                      type: string
+                    groupID:
+                      type: string
+                    scope:
+                      type: string
+                  required:
+                  - action
+                  - confirmationID
+                  - scope
                   type: object
                 type: array
               frozen:

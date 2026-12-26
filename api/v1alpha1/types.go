@@ -53,7 +53,16 @@ type NATGateway struct {
 	Status            NATGatewayStatus `json:"status,omitzero"`
 }
 
+type FreezeControl struct {
+	Scope          string `json:"scope"`
+	GroupID        string `json:"groupID,omitempty"`
+	Action         string `json:"action"`
+	ConfirmationID string `json:"confirmationID"`
+}
+
 type NATGatewayStatus struct {
+	FreezeControls     []FreezeControl    `json:"freezeControls,omitempty"`
+	ActionReceipt      string             `json:"actionReceipt,omitempty"`
 	Conditions         []metav1.Condition `json:"conditions,omitempty"`
 	Compatibility      string             `json:"compatibility,omitempty"`
 	Revision           string             `json:"revision,omitempty"`

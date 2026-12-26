@@ -27,6 +27,7 @@ func identity(g *api.NATGateway) {
 	if s.GatewayUID != string(g.UID) || s.Connection != connection(g.Spec) {
 		s.GatewayUID = string(g.UID)
 		s.Connection = connection(g.Spec)
+		s.FreezeControls = nil
 		s.ConfirmedBy = ""
 		s.ConfirmationID = fresh()
 	}
@@ -42,6 +43,7 @@ func identity(g *api.NATGateway) {
 		}
 		s.ExternalIPGroups = append(s.ExternalIPGroups, api.GroupIdentity{Name: v.Name, GroupID: id})
 	}
+	freezeControls(g)
 	s.ObservedGeneration = g.Generation
 }
 

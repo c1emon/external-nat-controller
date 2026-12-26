@@ -100,7 +100,7 @@ func TestAccess(t *testing.T) {
 	batch[4].Status.Phase = "Running"
 	must(t, c.Status().Update(ctx, &batch[4]))
 	must(t, e.actions(ctx, g, batch, true))
-	if batch[0].Status.Result != "Succeeded" || batch[1].Status.Result != "Failed" || batch[2].Status.Reason != "UnsupportedFeature" || len(batch[3].Status.Entries) != 1 || completed(batch[4].Status) {
+	if batch[0].Status.Result != "Succeeded" || batch[1].Status.Result != "Failed" || batch[2].Status.Reason != "StaleConfirmation" || len(batch[3].Status.Entries) != 1 || completed(batch[4].Status) {
 		t.Fatal("transition")
 	}
 	prev = g.Status

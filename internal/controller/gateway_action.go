@@ -28,7 +28,7 @@ func (e *Engine) actions(ctx context.Context, g *api.NATGateway, actions []api.N
 }
 
 func (e *Engine) clearMissingAction(ctx context.Context, g *api.NATGateway) error {
-	if g == nil || g.Status.PendingAction == "" || g.Status.PendingAction != g.Status.ConfirmedBy {
+	if g == nil || g.Status.PendingAction == "" || g.Status.PendingAction != g.Status.ConfirmedBy && g.Status.ActionReceipt == "" {
 		return nil
 	}
 	var live api.NATGatewayActionList
@@ -43,6 +43,7 @@ func (e *Engine) clearMissingAction(ctx context.Context, g *api.NATGateway) erro
 	// A completed action may have been deleted before the final status write.
 	prev := g.Status
 	g.Status.PendingAction = ""
+	g.Status.ActionReceipt = ""
 	return e.save(ctx, g, prev)
 }
 
@@ -50,7 +51,11 @@ func (e *Engine) action(ctx context.Context, g *api.NATGateway, x *api.NATGatewa
 	id := string(x.UID)
 	s := &x.Status
 	adopted := g != nil && g.Status.ConfirmedBy == id && x.Spec.Action == "ConfirmCapabilities"
-	if g != nil && g.Status.PendingAction == id && !adopted {
+	receipt := ""
+	if g != nil && g.Status.PendingAction == id {
+		receipt = g.Status.ActionReceipt
+	}
+	if g != nil && g.Status.PendingAction == id && !adopted && receipt == "" {
 		if s.Phase != "Running" && !completed(*s) {
 			s.Phase = "Running"
 			s.Reason = "PendingVerification"
@@ -65,12 +70,27 @@ func (e *Engine) action(ctx context.Context, g *api.NATGateway, x *api.NATGatewa
 		if err != nil {
 			return err
 		}
-		if !adopted && (s.Phase == "Running" || s.StartedAt != nil || len(s.Entries) > 0) {
+		if !adopted && receipt == "" && (s.Phase == "Running" || s.StartedAt != nil || len(s.Entries) > 0) {
 			return nil
 		}
 		result, reason := "Failed", "UnsupportedFeature"
-		if !valid {
+		if receipt != "" {
+			result, reason = "Succeeded", receipt
+		} else if !valid {
 			reason = "InvalidSpec"
+		} else if x.Spec.Action == "Freeze" || x.Spec.Action == "Unfreeze" {
+			reason = "StaleConfirmation"
+			if g != nil && g.DeletionTimestamp == nil && !g.Status.Retired && !g.Status.Retiring && g.Status.PendingAction == "" && g.Status.GatewayUID == string(g.UID) {
+				prev := g.DeepCopy().Status
+				if changeFreeze(g, x.Spec) {
+					result, reason = "Succeeded", x.Spec.Action
+					g.Status.PendingAction = id
+					g.Status.ActionReceipt = reason
+					if err := e.save(ctx, g, prev); err != nil {
+						return err
+					}
+				}
+			}
 		} else if x.Spec.Action == "ConfirmCapabilities" {
 			reason = "StaleConfirmation"
 			if !adopted && usable && g != nil && g.DeletionTimestamp == nil &&
@@ -99,9 +119,10 @@ func (e *Engine) action(ctx context.Context, g *api.NATGateway, x *api.NATGatewa
 			return err
 		}
 	}
-	if adopted && g.Status.PendingAction == id {
+	if g != nil && g.Status.PendingAction == id && (adopted || g.Status.ActionReceipt != "") {
 		prev := g.Status
 		g.Status.PendingAction = ""
+		g.Status.ActionReceipt = ""
 		if err := e.save(ctx, g, prev); err != nil {
 			return err
 		}

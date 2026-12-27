@@ -46,10 +46,7 @@ func TestClaimAdmission(t *testing.T) {
 	cfg, admin := localAPIAt(t, "", true)
 	setup, err := client.New(cfg, client.Options{})
 	must(t, err)
-	dir := os.Getenv("LB_CLAIMS_DIR")
-	if dir == "" {
-		dir = "../../../incus-lb-controller/config/claims"
-	}
+	dir := lbClaimsDir(t)
 	const policy = "claims.incus-lb.clemon.icu"
 	installClaimManifest(t, setup, filepath.Join(dir, "admission.yaml"))
 	patch, err := os.ReadFile(filepath.Join(dir, "../examples/consumer-patch.yaml"))

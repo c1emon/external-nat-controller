@@ -62,7 +62,7 @@ func (e *Engine) handoffReservation(ctx context.Context, db inventory, r *record
 		}
 		if releasing(x) && releaseID(x) != "" && x.Annotations[termKey] != e.writer.term {
 			x.Annotations[termKey] = e.writer.term
-			return e.tryClaimUpdate(ctx, x)
+			return e.tryClaimUpdate(ctx, x, "takeover")
 		}
 		if x.Annotations[termKey] != e.writer.term {
 			return nil
@@ -75,7 +75,7 @@ func (e *Engine) handoffReservation(ctx context.Context, db inventory, r *record
 			if !releasing(x) {
 				x.Annotations[purpose] = r.Gateway
 				x.Annotations[releaseKey] = string(x.UID) + "/" + v.RequestID + "/" + fresh()
-				return e.tryClaimUpdate(ctx, x)
+				return e.tryClaimUpdate(ctx, x, "mark-release")
 			}
 			id := releaseID(x)
 			if id == "" || x.Annotations[purpose] != r.Gateway {
@@ -87,7 +87,7 @@ func (e *Engine) handoffReservation(ctx context.Context, db inventory, r *record
 			}
 			x.Spec.Intent = "Release"
 			x.Spec.RequestID = id
-			if err := e.tryClaimUpdate(ctx, x); err != nil {
+			if err := e.tryClaimUpdate(ctx, x, "release"); err != nil {
 				return err
 			}
 			x, err = e.lookupClaim(ctx, v.Candidate)

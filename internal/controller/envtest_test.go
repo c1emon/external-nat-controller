@@ -113,16 +113,26 @@ func localAPI(t *testing.T) (*rest.Config, client.Client) {
 	return localAPIAt(t, "", false)
 }
 
+// Read the LB checkout directly. Never install a second copy of its CRD in the NAT chart.
+func lbClaimsDir(t *testing.T) string {
+	t.Helper()
+	dir := os.Getenv("LB_CLAIMS_DIR")
+	if dir == "" {
+		dir = "../../../incus-lb-controller/config/claims"
+	}
+	path := filepath.Join(dir, "crd", "claim.yaml")
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("missing LB Claim CRD at %s; set LB_CLAIMS_DIR to the matching config/claims directory", path)
+	}
+	return dir
+}
+
 func localAPIAt(t *testing.T, advertiseAddress string, claims bool) (*rest.Config, client.Client) {
 	t.Helper()
 	local := false
 	env := &envtest.Environment{UseExistingCluster: &local, CRDDirectoryPaths: []string{"../../charts/external-nat-controller/crds"}, ErrorIfCRDPathMissing: true}
 	if claims {
-		dir := os.Getenv("LB_CLAIMS_DIR")
-		if dir == "" {
-			dir = "../../../incus-lb-controller/config/claims"
-		}
-		env.CRDDirectoryPaths = append(env.CRDDirectoryPaths, filepath.Join(dir, "crd"))
+		env.CRDDirectoryPaths = append(env.CRDDirectoryPaths, filepath.Join(lbClaimsDir(t), "crd"))
 	}
 	if advertiseAddress != "" {
 		env.ControlPlane.GetAPIServer().Configure().Set("advertise-address", advertiseAddress)

@@ -2,10 +2,12 @@ package controller
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/watch"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -28,16 +30,30 @@ func watchClaims(m ctrl.Manager, synced *atomic.Bool, user string) (<-chan event
 		default:
 		}
 	}
+	var lastFailure string
+	report := func(ctx context.Context, stage string, err error) {
+		failure := stage + "/" + claimFailure(err)
+		if ctx.Err() == nil && failure != lastFailure {
+			slog.Warn("Claim observation unavailable", "failure", failure)
+			lastFailure = failure
+		}
+	}
 	run := func(ctx context.Context) {
 		var list VIPReservationClaimList
-		if c.List(ctx, &list) != nil {
+		if err := c.List(ctx, &list); err != nil {
+			report(ctx, "list", err)
 			return
 		}
 		w, err := c.Watch(ctx, &VIPReservationClaimList{}, &client.ListOptions{Raw: &meta.ListOptions{ResourceVersion: list.ResourceVersion}})
 		if err != nil {
+			report(ctx, "watch", err)
 			return
 		}
 		defer w.Stop()
+		if lastFailure != "" {
+			slog.Info("Claim watch reconnected")
+			lastFailure = ""
+		}
 		synced.Store(true)
 		defer synced.Store(false)
 		wake()
@@ -46,7 +62,11 @@ func watchClaims(m ctrl.Manager, synced *atomic.Bool, user string) (<-chan event
 			case <-ctx.Done():
 				return
 			case ev, ok := <-w.ResultChan():
-				if !ok || ev.Type == watch.Error {
+				if !ok {
+					return
+				}
+				if ev.Type == watch.Error {
+					report(ctx, "stream", apierrors.FromObject(ev.Object))
 					return
 				}
 				if x, ok := ev.Object.(*VIPReservationClaim); ok && (strings.HasPrefix(x.Name, claimPrefix) || x.Spec.Requester == user) {

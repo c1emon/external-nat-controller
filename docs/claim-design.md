@@ -1,6 +1,6 @@
 # External NAT 接入 VIPReservationClaim
 
-**接入基线。** NAT 从 `2fac573` 切换到 LB `08623d9` 的公开协议。复核至 `854c9e4`，API、CRD、共享准入与消费者示例未变。LB 新增的未决操作和 NodePort 复用核实由 LB 侧处理。验证范围见[隔离结果](acceptance.md#claim-隔离验证结果)。
+**接入基线。** NAT 从 `2fac573` 切换到 LB `08623d9` 的公开协议。复核至 `d6e442e`，Claim API、CRD 和消费者补丁未变。共享准入收紧了 LB 自有清理标记的名称要求，未改变 NAT 消费者规则。LB 新增的未决操作和 NodePort 复用核实由 LB 侧处理。验证范围见[隔离结果](acceptance.md#claim-隔离验证结果)。
 
 ## 代码入口
 
@@ -76,6 +76,8 @@ vipReservation:
 即使没有映射日志，网关级风险也通过 NATGateway 的 status.claimDrainBlocked 保留至同版本完整无风险观察，未落盘的本任期观察同样参与撤权判断。责任日志单独保存有界的风险目标集合，按原有设备版本门槛核清，避免网关索引先清空后丢失归属。集合超过明细上限时按范围未知处理。
 
 **监听与进度。** 借鉴 LB 的 `claim_watch.go`，启用时单独启动可重试的 List/Watch，独立于 [Setup](../internal/controller/runtime.go) 的基础缓存同步和 webhook 就绪检查。首次同步、切主、重连及定时巡检触发全局核对，状态或元数据变化也入队。自有事件唤醒相关网关及全局收尾，可先沿用广播。事件只是提示，写前用 APIReader 直读。不能把 NoMatch、资源路由 404、Forbidden、超时或缓存空集解释为按名不存在。无法区分时直列核实。只在成功同步且事实可核实时允许相关新增。监听失效时仍按原记录直读，核实 Invalidated 后登记并撤销。单份 Claim 的任期、待释放标记或 Release 更新失败只阻塞相关端点，保留原记录并重读。写入者任期或 Secret 版本无法核实时仍终止本轮。
+
+每轮[失效扫描](../internal/controller/claim_refresh.go)对同名 Claim 共用一次不可变的直读结果，读取失败也只影响本轮。逐项核对责任身份并持久化，任期接管只尝试一次。结果不跨轮次复用，开放、换号、释放和删除仍分别直读。状态、权限及接管核实不依赖写入响应。
 
 复用 [process](../internal/controller/reconcile.go) 中当前会提前返回的空 Batch，在恢复记录、核实任期后执行已交接 Release 的全局收尾并定时重排。即使没有网关和业务对象也要触发。该路径不发设备操作，不创建新保留，不因 `purpose` 指向的网关被删除或未在设备写入白名单就跳过。自有孤立 Reserve 或标记不全的对象只阻塞并告警，不能凭空清单推断可释放。
 

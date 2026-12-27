@@ -103,7 +103,7 @@ func (e *Engine) prepareReservation(ctx context.Context, db inventory, a *api.NA
 			return errSync
 		}
 	}
-	return e.bindClaim(ctx, r, v, x)
+	return e.bindClaim(ctx, r, v, &claimObservation{claim: x})
 }
 
 func (e *Engine) canUseReservation(ctx context.Context, v *responsibility) bool {
@@ -151,6 +151,11 @@ func (e *Engine) reservationReason(ctx context.Context, v *responsibility, write
 	if x.DeletionTimestamp != nil && (write || v.Version == "") {
 		return "ClaimDeleting"
 	}
+	return reserveReceiptReason(x)
+}
+
+// Project only allowlisted public reasons after the caller verifies identity.
+func reserveReceiptReason(x *VIPReservationClaim) string {
 	switch {
 	case claimConfirmed(x, "Reserved"):
 		return ""

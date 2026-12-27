@@ -94,21 +94,21 @@ func (e *Engine) lookupClaim(ctx context.Context, c mapping.Candidate) (*VIPRese
 	if !e.watchReady() {
 		return nil, errSync
 	}
-	return e.readClaim(ctx, c)
+	return e.readClaim(ctx, endpointName(c))
 }
 
 // A failed watch must not hide a readable invalidation. Only refreshClaims may
 // bypass the watch barrier, never admission, renewal or release.
-func (e *Engine) readClaim(ctx context.Context, c mapping.Candidate) (*VIPReservationClaim, error) {
+func (e *Engine) readClaim(ctx context.Context, name string) (*VIPReservationClaim, error) {
 	if !e.ClaimAccess {
 		return nil, errSync
 	}
 	var x VIPReservationClaim
-	err := e.Reader.Get(ctx, client.ObjectKey{Name: endpointName(c)}, &x)
+	err := e.Reader.Get(ctx, client.ObjectKey{Name: name}, &x)
 	if errors.IsNotFound(err) {
 		// A missing resource route can also be a 404.
 		var list VIPReservationClaimList
-		if e.Reader.List(ctx, &list, client.MatchingFields{"metadata.name": endpointName(c)}) != nil || len(list.Items) != 0 {
+		if e.Reader.List(ctx, &list, client.MatchingFields{"metadata.name": name}) != nil || len(list.Items) != 0 {
 			return nil, errSync
 		}
 		return nil, nil
@@ -121,15 +121,31 @@ func (e *Engine) readClaim(ctx context.Context, c mapping.Candidate) (*VIPReserv
 
 // A nil result only means the writer can continue. Never authorize an
 // effect from this call. Require a fresh read of the requested change.
-func (e *Engine) tryClaimUpdate(ctx context.Context, x *VIPReservationClaim) error {
+func (e *Engine) tryClaimUpdate(ctx context.Context, x *VIPReservationClaim, operation string) error {
 	if !e.writer.check(ctx) {
 		return errSync
 	}
 	if err := e.Writer.Update(ctx, x.DeepCopy()); err != nil {
-		slog.Warn("Claim update requires verification", "claim", x.Name)
+		slog.Warn("Claim update requires verification", "claim", x.Name, "operation", operation, "failure", claimFailure(err))
 		if !e.writer.check(ctx) {
 			return errSync
 		}
 	}
 	return nil
+}
+
+// Do not expose admission messages or API response bodies.
+func claimFailure(err error) string {
+	switch {
+	case errors.IsForbidden(err), errors.IsUnauthorized(err):
+		return "access-denied"
+	case errors.IsConflict(err):
+		return "conflict"
+	case errors.IsInvalid(err):
+		return "invalid"
+	case errors.IsNotFound(err):
+		return "not-found"
+	default:
+		return "unavailable"
+	}
 }

@@ -3,29 +3,13 @@
 package controller
 
 import (
-	"context"
-	"errors"
 	"testing"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/mapping"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
-
-type deniedClaimUpdates struct {
-	client.Writer
-	attempts int
-}
-
-func (w *deniedClaimUpdates) Update(ctx context.Context, obj client.Object, opts ...client.UpdateOption) error {
-	if x, ok := obj.(*VIPReservationClaim); ok {
-		w.attempts++
-		return apierrors.NewForbidden(claimGV.WithResource("vipreservationclaims").GroupResource(), x.Name, errors.New("denied"))
-	}
-	return w.Writer.Update(ctx, obj, opts...)
-}
 
 // The current gateway has both a live mapping and a never-dispatched
 // reservation. Neither metadata failure may prevent deleting the live rule.

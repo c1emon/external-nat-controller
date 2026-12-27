@@ -3,7 +3,6 @@
 package controller
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -14,26 +13,6 @@ import (
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
-
-// Inject stale or inconsistent reads without asking the API server to
-// mutate immutable fields or allowing a test to write them to the fixture.
-type claimReadFault struct {
-	client.Reader
-	change func(*VIPReservationClaim)
-}
-
-func (f claimReadFault) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
-	if err := f.Reader.Get(ctx, key, obj, opts...); err != nil {
-		return err
-	}
-	if x, ok := obj.(*VIPReservationClaim); ok {
-		if f.change == nil {
-			return context.DeadlineExceeded
-		}
-		f.change(x)
-	}
-	return nil
-}
 
 func TestClaimReserveIdentity(t *testing.T) {
 	e, _, a, db, p, _ := fixture(t, "Cooperative")
@@ -261,9 +240,30 @@ func TestClaimInvalidationRecovery(t *testing.T) {
 	}
 	signal(isolated, "Reserved")
 	signal(shared, "Reserved")
+	// Two gateways share one Claim. Only the observation is shared and
+	// an attempted takeover never substitutes for a live authorization.
+	visits := map[string]int{}
+	denied := &deniedClaimUpdates{Writer: e.Writer}
+	probe := withTestWriter(e, denied)
+	probe.Reader = claimReadFault{e.Reader, func(x *VIPReservationClaim) {
+		visits[x.Name]++
+		if string(x.UID) == shared.ReservationUID && visits[x.Name] <= 2 {
+			x.Annotations[termKey] = "prior"
+		}
+	}}
+	for n := 1; n <= 2; n++ {
+		must(t, probe.refreshClaims(ctx, db))
+		if visits[endpointName(shared.Candidate)] != n || visits[endpointName(isolated.Candidate)] != n || denied.attempts != n {
+			t.Fatal("expected one read per unique endpoint and one takeover attempt per scan", visits, denied.attempts)
+		}
+	}
+	signal(shared, "Unknown")
+	if probe.canUseReservation(ctx, first) || visits[endpointName(first.Candidate)] != 3 {
+		t.Fatal("a prior scan replaced a live authorization read")
+	}
 	// Stop immediately after the first bind in refresh. Recovery must
 	// propagate the durable observation even if the Claim API is now down.
-	must(t, e.bindClaim(ctx, r, first, signal(first, "Invalidated")))
+	must(t, e.bindClaim(ctx, r, first, &claimObservation{claim: signal(first, "Invalidated")}))
 	db, err := e.recover(ctx)
 	must(t, err)
 	if !db[r.AppUID].Entries[first.Mapping.MappingID].Invalidated || db[string(b.UID)].Entries[shared.Mapping.MappingID].Invalidated {

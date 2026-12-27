@@ -5,23 +5,37 @@ import (
 	"log/slog"
 )
 
+// One immutable read per endpoint for this scan only. Never use this
+// observation to authorize device writes, renewal, release or deletion.
+type claimObservation struct {
+	claim             *VIPReservationClaim
+	takeoverAttempted bool
+}
+
 func (e *Engine) refreshClaims(ctx context.Context, db inventory) error {
 	type request struct {
 		uid, id    string
 		generation int64
 	}
 	invalid := map[request]bool{}
+	observations := map[string]*claimObservation{}
 	for _, r := range db {
 		for _, v := range r.Entries {
 			if v.Reservation != "Cooperative" {
 				continue
 			}
-			x, err := e.readClaim(ctx, v.Candidate)
-			if err == nil && x == nil && v.Creating {
-				slog.Warn("Claim creation unresolved; verify original request before recovery", "claim", endpointName(v.Candidate))
+			name := endpointName(v.Candidate)
+			obs := observations[name]
+			if obs == nil {
+				x, err := e.readClaim(ctx, name)
+				obs = &claimObservation{claim: x}
+				observations[name] = obs
+				if err == nil && x == nil && v.Creating {
+					slog.Warn("Claim creation unresolved; verify original request before recovery", "claim", name)
+				}
 			}
-			if x != nil && err == nil {
-				if err = e.bindClaim(ctx, r, v, x); err != nil {
+			if obs.claim != nil {
+				if err := e.bindClaim(ctx, r, v, obs); err != nil {
 					return err
 				}
 			}
@@ -47,7 +61,8 @@ func (e *Engine) refreshClaims(ctx context.Context, db inventory) error {
 	return nil
 }
 
-func (e *Engine) bindClaim(ctx context.Context, r *record, v *responsibility, x *VIPReservationClaim) error {
+func (e *Engine) bindClaim(ctx context.Context, r *record, v *responsibility, obs *claimObservation) error {
+	x := obs.claim
 	if !e.ownsClaim(x) || v.Requester != e.Controller || !x.hasOnlyNATFinalizer() || !e.claimReady(ctx, inventory{r.AppUID: r}) {
 		return nil
 	}
@@ -65,9 +80,11 @@ func (e *Engine) bindClaim(ctx context.Context, r *record, v *responsibility, x 
 			return err
 		}
 	}
-	if e.watchReady() && x.Annotations[termKey] != e.writer.term && x.Annotations[termKey] != "" {
-		x.Annotations[termKey] = e.writer.term
-		return e.tryClaimUpdate(ctx, x)
+	if !obs.takeoverAttempted && e.watchReady() && x.Annotations[termKey] != e.writer.term {
+		obs.takeoverAttempted = true
+		next := x.DeepCopy()
+		next.Annotations[termKey] = e.writer.term
+		return e.tryClaimUpdate(ctx, next, "takeover")
 	}
 	return nil
 }
@@ -94,7 +111,7 @@ func (e *Engine) renewClaim(ctx context.Context, r *record, v *responsibility, c
 			return errSync
 		}
 		x.Spec.RequestID = v.RenewID
-		if err := e.tryClaimUpdate(ctx, x); err != nil {
+		if err := e.tryClaimUpdate(ctx, x, "renew"); err != nil {
 			return err
 		}
 		x, err = e.lookupClaim(ctx, v.Candidate)

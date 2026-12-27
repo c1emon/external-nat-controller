@@ -3,33 +3,14 @@
 package controller
 
 import (
-	"context"
 	"testing"
 
 	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/mapping"
 	core "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
-
-// A removed API route returns 404 on both the item and collection URLs.
-type missingClaimRoute struct{ client.Reader }
-
-func (r missingClaimRoute) Get(ctx context.Context, key client.ObjectKey, o client.Object, opts ...client.GetOption) error {
-	if _, ok := o.(*VIPReservationClaim); ok {
-		return apierrors.NewNotFound(claimGV.WithResource("vipreservationclaims").GroupResource(), key.Name)
-	}
-	return r.Reader.Get(ctx, key, o, opts...)
-}
-
-func (r missingClaimRoute) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
-	if _, ok := list.(*VIPReservationClaimList); ok {
-		return apierrors.NewNotFound(claimGV.WithResource("vipreservationclaims").GroupResource(), "")
-	}
-	return r.Reader.List(ctx, list, opts...)
-}
 
 func mixedIndependentPlan(t *testing.T, e *Engine, p mapping.Plan) mapping.Plan {
 	t.Helper()

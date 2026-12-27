@@ -193,4 +193,4 @@ func (e *Engine) claimsDrained(ctx context.Context, db inventory) (bool, error) 
 	}
 	return true, nil
 }
-func (e *Engine) watchReady() bool { return !e.EnforceClaims || e.claimSynced.Load() }
+func (e *Engine) watchReady() bool { return e.claimSynced.Load() }

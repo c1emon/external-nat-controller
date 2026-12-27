@@ -202,7 +202,7 @@ func (e *Engine) finishClaim(ctx context.Context, db inventory, original *VIPRes
 			!confirmed(&x, "Released") || len(x.Finalizers) > 0 && (len(x.Finalizers) != 1 || !protectedObject(&x)) {
 			return nil
 		}
-		if e.EnforceClaims && e.Read(ctx).claimRequester != e.Controller || !e.claimReady(ctx, db) || !e.sameRecords(ctx, db) {
+		if e.Read(ctx).claimRequester != e.Controller || !e.claimReady(ctx, db) || !e.sameRecords(ctx, db) {
 			return errSync
 		}
 		clear, err := e.gatewayRisksClear(ctx, endpointFilter(x.Name))

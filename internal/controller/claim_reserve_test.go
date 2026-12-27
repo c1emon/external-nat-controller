@@ -37,13 +37,13 @@ func (f claimReadFault) Get(ctx context.Context, key client.ObjectKey, obj clien
 
 func TestClaimReserveIdentity(t *testing.T) {
 	e, _, a, db, p, _ := fixture(t, "Cooperative")
-	e = claimSweepEngine(e, e.Writer)
+	e = withTestWriter(e, e.Writer)
 	ctx := t.Context()
 	v := db[string(a.UID)].Entries[p.Mapping.MappingID]
 	x, err := e.reservation(ctx, p.Candidate)
 	must(t, err)
 	x.Status = VIPReservationClaimStatus{Result: "Reserved", Reason: "Active", RequestID: v.RequestID, ObservedGeneration: x.Generation}
-	must(t, e.Client.Status().Update(ctx, x))
+	must(t, fixtureAdmin(e).Status().Update(ctx, x))
 	if !e.protected(ctx, v) {
 		t.Fatal("valid receipt rejected")
 	}
@@ -87,7 +87,7 @@ func TestClaimReserveRenewReceipt(t *testing.T) {
 	receipt := func(result, reason, request string, generation int64) {
 		t.Helper()
 		x.Status = VIPReservationClaimStatus{Result: result, Reason: reason, RequestID: request, ObservedGeneration: generation}
-		must(t, e.Client.Status().Update(ctx, x))
+		must(t, fixtureAdmin(e).Status().Update(ctx, x))
 	}
 	for _, reason := range []string{"PreviouslyReserved", "ReserveUnverified", "ReserveHistoryUnknown", "ReleaseInProgress", "Other"} {
 		receipt("Unknown", reason, id, x.Generation)
@@ -123,13 +123,9 @@ func TestClaimReserveRenewReceipt(t *testing.T) {
 		}
 	}
 	receipt("Invalidated", "", id, x.Generation)
-	var cm core.ConfigMap
-	must(t, e.Reader.Get(ctx, client.ObjectKey{Namespace: e.Namespace, Name: SnapshotName}, &cm))
-	cm.Data[claimRequesterKey] = e.Controller
-	must(t, e.Client.Update(ctx, &cm))
 	denied := &deniedClaimUpdates{Writer: e.Writer}
-	engine := claimSweepEngine(e, denied)
-	engine.EnforceClaims = true
+	engine := withTestWriter(e, denied)
+	engine.claimSynced.Store(false)
 	// Exercise a full handoff decision after withdrawal, while GET is
 	// available but the watch is not synchronized.
 	must(t, engine.handoff(ctx, db, r, v, gateway.Observation{}, current))
@@ -183,7 +179,7 @@ func TestClaimReserveOwnerScope(t *testing.T) {
 	}
 	v := db[string(a.UID)].Entries[p.Mapping.MappingID]
 	x.Status = VIPReservationClaimStatus{RequestID: v.RequestID, ObservedGeneration: x.Generation, Result: "Reserved"}
-	must(t, e.Client.Status().Update(ctx, x))
+	must(t, fixtureAdmin(e).Status().Update(ctx, x))
 	if !e.protected(ctx, v) {
 		t.Fatal("valid scoped reservation")
 	}
@@ -195,7 +191,7 @@ func TestClaimReserveOwnerScope(t *testing.T) {
 
 func TestClaimDiagnostics(t *testing.T) {
 	e, g, a, db, p, _ := fixture(t, "Cooperative")
-	e = claimSweepEngine(e, e.Writer)
+	e = withTestWriter(e, e.Writer)
 	ctx := t.Context()
 	x, err := e.reservation(ctx, p.Candidate)
 	must(t, err)
@@ -213,7 +209,7 @@ func TestClaimDiagnostics(t *testing.T) {
 	e.Reader = reader
 	for reason, want := range map[string]string{"AllocationMismatch": "ClaimRejectedAllocationMismatch", "not-public": "ClaimRejected"} {
 		x.Status = VIPReservationClaimStatus{RequestID: x.Spec.RequestID, ObservedGeneration: x.Generation, Result: "Rejected", Reason: reason}
-		must(t, e.Client.Status().Update(ctx, x))
+		must(t, fixtureAdmin(e).Status().Update(ctx, x))
 		check(db, want, "False")
 	}
 }
@@ -260,7 +256,7 @@ func TestClaimInvalidationRecovery(t *testing.T) {
 		x, err := e.reservation(ctx, v.Candidate)
 		must(t, err)
 		x.Status = VIPReservationClaimStatus{RequestID: v.RequestID, ObservedGeneration: x.Generation, Result: result}
-		must(t, e.Client.Status().Update(ctx, x))
+		must(t, fixtureAdmin(e).Status().Update(ctx, x))
 		return x
 	}
 	signal(isolated, "Reserved")
@@ -273,7 +269,7 @@ func TestClaimInvalidationRecovery(t *testing.T) {
 	if !db[r.AppUID].Entries[first.Mapping.MappingID].Invalidated || db[string(b.UID)].Entries[shared.Mapping.MappingID].Invalidated {
 		t.Fatal("expected only the first journal to record invalidation")
 	}
-	restarted := claimSweepEngine(e, e.Writer)
+	restarted := withTestWriter(e, e.Writer)
 	restarted.Reader = claimReadFault{Reader: e.Reader}
 	must(t, restarted.refresh(ctx, db))
 	db, err = e.recover(ctx)

@@ -39,7 +39,7 @@ func TestClaimDeniedUpdateAllowsDeviceCleanup(t *testing.T) {
 			x, err := e.reservation(ctx, p.Candidate)
 			must(t, err)
 			x.Status = VIPReservationClaimStatus{RequestID: x.Spec.RequestID, ObservedGeneration: x.Generation, Result: "Reserved"}
-			must(t, e.Client.Status().Update(ctx, x))
+			must(t, fixtureAdmin(e).Status().Update(ctx, x))
 			current := func() bool { return true }
 			_, err = e.managed(ctx, g, nil, &authVersions{}, func(cl *gateway.Client, f mapping.Facts) error {
 				return e.submit(ctx, cl, g, db, a, active, f, current)
@@ -62,7 +62,7 @@ func TestClaimDeniedUpdateAllowsDeviceCleanup(t *testing.T) {
 				x.Annotations[termKey] = "old-term"
 				must(t, e.Client.Update(ctx, x))
 				x.Status.Result = "Invalidated"
-				must(t, e.Client.Status().Update(ctx, x))
+				must(t, fixtureAdmin(e).Status().Update(ctx, x))
 			}
 			if stage == "release-spec" {
 				pending.Cleaning = true
@@ -78,7 +78,7 @@ func TestClaimDeniedUpdateAllowsDeviceCleanup(t *testing.T) {
 			}
 			must(t, e.Client.Delete(ctx, a))
 			blocked := &deniedClaimUpdates{Writer: e.Writer}
-			engine := claimSweepEngine(e, blocked)
+			engine := withTestWriter(e, blocked)
 			step := func(controller *Engine) {
 				t.Helper()
 				must(t, e.Client.Get(ctx, client.ObjectKeyFromObject(g), g))

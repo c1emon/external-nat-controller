@@ -32,7 +32,7 @@ func claimStore(marker string) (*Store, client.Client) {
 	source := &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Namespace: "system", Name: PolicyName, UID: "src"}, Data: map[string]string{"policy.yaml": independentPolicy}}
 	seed := &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Namespace: "system", Name: SnapshotName, UID: "saved"}, Data: map[string]string{claimRequesterKey: marker}}
 	c := fake.NewClientBuilder().WithObjects(source, seed).Build()
-	return &Store{Reader: c, Writer: policyIdentity{c}, Namespace: "system", EnforceClaims: true, Controller: policySA}, c
+	return &Store{Reader: c, Writer: policyIdentity{c}, Namespace: "system", Controller: policySA}, c
 }
 
 func TestClaimRequesterTypo(t *testing.T) {

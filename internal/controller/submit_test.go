@@ -15,7 +15,6 @@ import (
 	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/mapping"
 	core "k8s.io/api/core/v1"
-	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -241,7 +240,6 @@ func TestApplyEnvelopeAndRiskBudget(t *testing.T) {
 func TestOversizeSkipsToNext(t *testing.T) {
 	e, g, a, db, p, d := fixture(t, "Independent")
 	ctx := t.Context()
-	must(t, e.Client.Create(ctx, &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Namespace: e.Namespace, Name: PolicyName}, Data: map[string]string{"policy.yaml": "defaultFamilies: [IPv4]\nvipReservation: {default: Independent}"}}))
 	s := e.sync(ctx, func(Snapshot) bool { return true })
 	if !s.Current {
 		t.Fatal("policy")

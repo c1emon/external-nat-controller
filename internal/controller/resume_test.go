@@ -3,7 +3,6 @@
 package controller
 
 import (
-	"context"
 	"testing"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
@@ -19,25 +18,12 @@ func emptyDevice(t *testing.T) (*Engine, *api.NATGateway, *gatewaytest.Device) {
 
 func emptyDeviceWithClaims(t *testing.T, claims bool) (*Engine, *api.NATGateway, *gatewaytest.Device) {
 	t.Helper()
-	_, c := localAPIAt(t, "", claims)
-	ctx := t.Context()
-	e := &Engine{Store: &Store{Reader: c, Writer: c, Namespace: "default"}, Client: c}
+	mode := "Independent"
 	if claims {
-		e.ClaimAccess, e.Controller = true, fixtureController
+		mode = "Cooperative"
 	}
-	e.writer = &writer{Store: e.Store}
-	run, cancel := context.WithCancel(ctx)
-	done := make(chan error, 1)
-	go func() { done <- e.writer.Start(run) }()
-	t.Cleanup(func() { cancel(); must(t, <-done) })
-	eventually(t, "writer", func() bool {
-		_, leave, err := e.writer.enter(ctx)
-		if err != nil {
-			return false
-		}
-		leave()
-		return true
-	})
+	e := fixtureEngine(t, mode)
+	c, ctx := e.Client, t.Context()
 	d := gatewaytest.New()
 	cfg, auth := gatewaytest.TLS(t, d)
 	g := setupDevice(t, c, cfg, auth)

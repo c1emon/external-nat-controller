@@ -62,7 +62,7 @@ func TestClaimHandoffFencesDelayedRemoval(t *testing.T) {
 	// A delegates to B. Hold the actual outgoing A update past its timeout.
 	ra := db[string(a.UID)]
 	w := &delayJournalUpdate{Writer: e.Writer, key: client.ObjectKeyFromObject(ra.secret)}
-	err = claimSweepEngine(e, w).handoff(ctx, db, ra, ra.Entries[p.Mapping.MappingID], gateway.Observation{}, nil)
+	err = withTestWriter(e, w).handoff(ctx, db, ra, ra.Entries[p.Mapping.MappingID], gateway.Observation{}, nil)
 	if !errors.Is(err, errSync) || w.pending == nil {
 		t.Fatal("missing delayed A update")
 	}
@@ -122,7 +122,7 @@ func TestClaimHandoffFencesDelayedAddition(t *testing.T) {
 			q.Mapping, err = mapping.Identify(q.Owner, q.Mapping)
 			must(t, err)
 			w := &delayJournalUpdate{skip: skip, Writer: e.Writer, key: client.ObjectKeyFromObject(db[string(b.UID)].secret)}
-			if claimSweepEngine(e, w).prepare(ctx, db, b, q, func() bool { return true }) == nil || w.pending == nil {
+			if withTestWriter(e, w).prepare(ctx, db, b, q, func() bool { return true }) == nil || w.pending == nil {
 				t.Fatal("no delay")
 			}
 			pending, err := decode(w.pending)

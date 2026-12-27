@@ -16,7 +16,7 @@ func TestClaimDrainRisks(t *testing.T) {
 	if !drained(t, e, nil) {
 		t.Fatal("empty deployment")
 	}
-	broken := claimSweepEngine(e, e.Writer)
+	broken := withTestWriter(e, e.Writer)
 	broken.Reader = missingClaimRoute{e.Reader}
 	if ok, err := broken.claimsDrained(ctx, nil); ok || err == nil {
 		t.Fatal("API failure treated as normal wait")

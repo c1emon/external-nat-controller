@@ -55,7 +55,7 @@ func TestClaimIsolationMissingRoute(t *testing.T) {
 	ctx := t.Context()
 	next := mixedIndependentPlan(t, e, p)
 	p.PolicyVersion = next.PolicyVersion
-	broken := claimSweepEngine(e, e.Writer)
+	broken := withTestWriter(e, e.Writer)
 	broken.Reader = missingClaimRoute{e.Reader}
 	current := func() bool { return true }
 	for _, plan := range []mapping.Plan{p, next} {
@@ -96,7 +96,7 @@ func TestClaimIsolationSharedEndpoint(t *testing.T) {
 		delete(c.Annotations, unstarted) // simulated LB initialization
 		must(t, e.Client.Update(ctx, c))
 		c.Status = VIPReservationClaimStatus{RequestID: c.Spec.RequestID, ObservedGeneration: c.Generation, Result: "Reserved"}
-		must(t, e.Client.Status().Update(ctx, c))
+		must(t, fixtureAdmin(e).Status().Update(ctx, c))
 	}
 	reserved(other)
 	must(t, e.prepare(ctx, db, a, p, current))
@@ -141,7 +141,7 @@ func TestClaimIsolationSharedEndpoint(t *testing.T) {
 	}
 	blocked()
 	x.Status = VIPReservationClaimStatus{RequestID: x.Spec.RequestID, ObservedGeneration: x.Generation, Result: "Released"}
-	must(t, e.Client.Status().Update(ctx, x))
+	must(t, fixtureAdmin(e).Status().Update(ctx, x))
 	must(t, e.mark(ctx, x, false))
 	blocked()
 	must(t, e.released(ctx, db, ""))

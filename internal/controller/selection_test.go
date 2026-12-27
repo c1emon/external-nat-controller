@@ -1,24 +1,16 @@
 package controller
 
 import (
-	"context"
 	"slices"
 	"testing"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/mapping"
 	core "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
-
-type noReservation struct{ client.Reader }
-
-func (noReservation) Get(context.Context, client.ObjectKey, client.Object, ...client.GetOption) error {
-	return apierrors.NewNotFound(claimGV.WithResource("vipreservationclaims").GroupResource(), "missing")
-}
 
 func existingMapping() (*cycle, mapping.Request, *responsibility) {
 	all := []intstr.IntOrString{intstr.FromString("*")}
@@ -58,7 +50,9 @@ func existingMapping() (*cycle, mapping.Request, *responsibility) {
 	r.App.Status = api.NATMappingStatus{StartedUID: "a", StartBinding: "binding", Eligible: "True", Mappings: []api.MappingResult{{MappingID: old.Mapping.MappingID, Eligible: "True"}}}
 	in.Old = db.Prior(g.Name)
 	in.Requests = []mapping.Request{r}
-	return &cycle{Engine: &Engine{Client: statusSink{}, Store: &Store{Reader: noReservation{}}}, db: db, input: in}, r, v
+	snapshot := &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: SnapshotName, Namespace: "default", UID: "snap"}, Data: map[string]string{"source": "committed", "policy.yaml": independentPolicy, claimRequesterKey: noClaims}}
+	reader := fake.NewClientBuilder().WithObjects(snapshot).Build()
+	return &cycle{Engine: &Engine{Client: statusSink{}, Store: &Store{Namespace: "default", Reader: reader}}, db: db, input: in}, r, v
 }
 
 func TestEligibleAfterArbitration(t *testing.T) {

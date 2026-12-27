@@ -38,7 +38,7 @@ func TestRelease(t *testing.T) {
 	must(t, e.complete(ctx, a, db))
 	must(t, e.released(ctx, db, "edge"))
 	x.Status = VIPReservationClaimStatus{ObservedGeneration: x.Generation, RequestID: x.Spec.RequestID, Result: "Released"}
-	must(t, e.Client.Status().Update(ctx, x))
+	must(t, fixtureAdmin(e).Status().Update(ctx, x))
 	for range 3 {
 		must(t, e.released(ctx, db, "edge"))
 	}
@@ -139,7 +139,7 @@ func TestReleaseDeletionBeforeHandoff(t *testing.T) {
 		t.Fatal("fixture")
 	}
 	x.Status = VIPReservationClaimStatus{ObservedGeneration: 2, RequestID: x.Spec.RequestID, Result: "Released"}
-	must(t, e.Client.Status().Update(ctx, x))
+	must(t, fixtureAdmin(e).Status().Update(ctx, x))
 	must(t, e.released(ctx, db, "edge"))
 	x, err = e.reservation(ctx, p.Candidate)
 	must(t, err)
@@ -147,7 +147,7 @@ func TestReleaseDeletionBeforeHandoff(t *testing.T) {
 		t.Fatal("stale LB ack")
 	}
 	x.Status.ObservedGeneration = 3
-	must(t, e.Client.Status().Update(ctx, x))
+	must(t, fixtureAdmin(e).Status().Update(ctx, x))
 	must(t, e.released(ctx, db, "edge"))
 	x, err = e.reservation(ctx, p.Candidate)
 	must(t, err)

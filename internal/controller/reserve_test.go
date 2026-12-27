@@ -28,13 +28,16 @@ func TestReserve(t *testing.T) {
 	if x.Spec.Requester != fixtureController || !x.Spec.RequireAllocated || x.Spec.ReleasePolicy != "Explicit" || x.Annotations["incus-lb.clemon.icu/unstarted"] != "v1" {
 		t.Fatal("missing explicit Claim initialization")
 	}
+	if err := e.Client.Status().Update(ctx, x.DeepCopy()); !apierrors.IsForbidden(err) {
+		t.Fatal("fixture controller must not write LB status", err)
+	}
 	x.Status = VIPReservationClaimStatus{RequestID: v.RequestID, ObservedGeneration: 2, Result: "Reserved"}
-	must(t, e.Client.Status().Update(ctx, x))
+	must(t, fixtureAdmin(e).Status().Update(ctx, x))
 	if e.protected(ctx, v) {
 		t.Fatal("wrong generation")
 	}
 	x.Status.ObservedGeneration = 1
-	must(t, e.Client.Status().Update(ctx, x))
+	must(t, fixtureAdmin(e).Status().Update(ctx, x))
 	if !e.protected(ctx, v) {
 		t.Fatal("missing confirmation")
 	}
@@ -45,7 +48,7 @@ func TestReserve(t *testing.T) {
 		t.Fatal("replacement")
 	}
 	x.Status.Result = "Invalidated"
-	must(t, e.Client.Status().Update(ctx, x))
+	must(t, fixtureAdmin(e).Status().Update(ctx, x))
 	must(t, e.refresh(ctx, db))
 	if !v.Cleaning || e.protected(ctx, v) || len(d.Calls()) > 0 {
 		t.Fatal("invalidation")
@@ -105,7 +108,7 @@ func TestReserveDefinitiveRejection(t *testing.T) {
 	ctx := t.Context()
 	r := db[string(a.UID)]
 	w := &deniedReserve{Writer: e.Writer, err: apierrors.NewForbidden(claimGV.WithResource("vipreservationclaims").GroupResource(), "test", errors.New("no access"))}
-	e.Writer = w
+	e = withTestWriter(e, w)
 	prepare := func() error { return e.prepare(ctx, db, a, p, func() bool { return true }) }
 	must(t, prepare())
 	v := r.Entries[p.Mapping.MappingID]

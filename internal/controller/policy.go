@@ -9,7 +9,6 @@ import (
 	"external-nat.clemon.icu/controller/internal/mapping"
 	auth "k8s.io/api/authentication/v1"
 	core "k8s.io/api/core/v1"
-	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -27,12 +26,12 @@ type Snapshot struct {
 }
 
 type Store struct {
-	Reader                     client.Reader
-	Writer                     client.Writer
-	Namespace                  string
-	Controller                 string
-	ClaimAccess, EnforceClaims bool
-	mu                         sync.Mutex
+	Reader      client.Reader
+	Writer      client.Writer
+	Namespace   string
+	Controller  string
+	ClaimAccess bool
+	mu          sync.Mutex
 }
 
 func (s *Store) Read(ctx context.Context) Snapshot { return s.sync(ctx, nil) }
@@ -47,9 +46,6 @@ func (s *Store) validController() bool {
 // A missing marker is not an independent installation. Only the installer
 // can seed the snapshot, and only a verified drain can restore "none".
 func (s *Store) matchesClaims(requester string, p *mapping.Policy) bool {
-	if !s.EnforceClaims {
-		return true
-	}
 	if s.ClaimAccess && !s.validController() {
 		return false
 	}
@@ -62,9 +58,6 @@ func (s *Store) matchesClaims(requester string, p *mapping.Policy) bool {
 // The source may be absent during cleanup. Current is checked separately
 // for new work. This gate never contacts the optional Claim API.
 func (s *Store) claimReady(ctx context.Context, db inventory) bool {
-	if !s.EnforceClaims {
-		return true
-	}
 	st := s.Read(ctx)
 	if st.Policy == nil || !s.matchesClaims(st.claimRequester, st.Policy) {
 		return false
@@ -91,29 +84,26 @@ func (s *Store) sync(ctx context.Context, guard func(Snapshot) bool) Snapshot {
 	if s.Reader.Get(ctx, key(PolicyName), &src) == nil && src.DeletionTimestamp == nil {
 		out.Source = string(src.UID) + "/" + src.ResourceVersion
 	}
-	err := s.Reader.Get(ctx, key(SnapshotName), &old)
-	if client.IgnoreNotFound(err) != nil || s.EnforceClaims && (err != nil || old.UID == "" || old.ResourceVersion == "") {
+	if s.Reader.Get(ctx, key(SnapshotName), &old) != nil || old.UID == "" || old.ResourceVersion == "" {
 		return out
 	}
-	if err == nil {
-		out.Version = old.ResourceVersion
-		out.Committed = old.Data["source"]
-		if out.Committed != "" {
-			out.Policy = mapping.ParsePolicy(old.Data[file])
-		}
-		// Only a pristine installation seed may lack a committed policy.
-		if s.EnforceClaims && out.Policy == nil && (len(old.Data) != 1 || old.Data[claimRequesterKey] == "") {
-			return out
-		}
-		if old.DeletionTimestamp != nil {
-			return out
-		}
-		out.claimRequester = old.Data[claimRequesterKey]
-		if !s.matchesClaims(out.claimRequester, out.Policy) {
-			return out
-		}
-		out.Current = out.Policy != nil && out.Source == out.Committed && src.Data[file] == old.Data[file]
+	out.Version = old.ResourceVersion
+	out.Committed = old.Data["source"]
+	if out.Committed != "" {
+		out.Policy = mapping.ParsePolicy(old.Data[file])
 	}
+	// Only a pristine installation seed may lack a committed policy.
+	if out.Policy == nil && (len(old.Data) != 1 || old.Data[claimRequesterKey] == "") {
+		return out
+	}
+	if old.DeletionTimestamp != nil {
+		return out
+	}
+	out.claimRequester = old.Data[claimRequesterKey]
+	if !s.matchesClaims(out.claimRequester, out.Policy) {
+		return out
+	}
+	out.Current = out.Policy != nil && out.Source == out.Committed && src.Data[file] == old.Data[file]
 	if guard == nil || out.Current || out.Source == "" {
 		return out
 	}
@@ -122,40 +112,31 @@ func (s *Store) sync(ctx context.Context, guard func(Snapshot) bool) Snapshot {
 		return out
 	}
 	obj := old.DeepCopy()
-	if err != nil {
-		obj.ObjectMeta = meta.ObjectMeta{Name: SnapshotName, Namespace: s.Namespace}
-	}
 	obj.Data = map[string]string{"source": out.Source, file: src.Data[file]}
 	requester := out.claimRequester
-	if s.EnforceClaims {
-		if next.Cooperative() {
-			if !s.ClaimAccess {
+	if next.Cooperative() {
+		if !s.ClaimAccess {
+			return out
+		}
+		// Verify the API client's actual identity before pinning it. A
+		// typo must not require a manual edit to the durable snapshot.
+		if requester == noClaims || out.Policy == nil {
+			var review auth.SelfSubjectReview
+			if s.Writer.Create(ctx, &review) != nil || review.Status.UserInfo.Username != s.Controller {
+				slog.Warn("Cannot verify configured Claim requester against API identity")
 				return out
 			}
-			// Verify the API client's actual identity before pinning it. A
-			// typo must not require a manual edit to the durable snapshot.
-			if requester == noClaims || out.Policy == nil {
-				var review auth.SelfSubjectReview
-				if s.Writer.Create(ctx, &review) != nil || review.Status.UserInfo.Username != s.Controller {
-					slog.Warn("Cannot verify configured Claim requester against API identity")
-					return out
-				}
-			}
-			requester = s.Controller
 		}
-		obj.Data[claimRequesterKey] = requester
+		requester = s.Controller
 	}
-	if err == nil {
-		_ = s.Writer.Update(ctx, obj)
-	} else {
-		_ = s.Writer.Create(ctx, obj)
-	}
+	obj.Data[claimRequesterKey] = requester
+	_ = s.Writer.Update(ctx, obj)
 	var got core.ConfigMap
-	if s.Reader.Get(ctx, key(SnapshotName), &got) != nil || got.DeletionTimestamp != nil || err == nil && got.UID != old.UID {
+	if s.Reader.Get(ctx, key(SnapshotName), &got) != nil || got.DeletionTimestamp != nil || got.UID != old.UID {
 		return Snapshot{Source: out.Source}
 	}
 	if got.Data["source"] == out.Source && got.Data[file] == src.Data[file] &&
-		(!s.EnforceClaims || got.Data[claimRequesterKey] == requester) {
+		got.Data[claimRequesterKey] == requester {
 		return Snapshot{Policy: next, Source: out.Source, Committed: out.Source, Version: got.ResourceVersion, Current: true, claimRequester: requester}
 	}
 	if got.ResourceVersion != old.ResourceVersion {
@@ -167,7 +148,7 @@ func (s *Store) sync(ctx context.Context, guard func(Snapshot) bool) Snapshot {
 // Called from the serialized global sweep. drained must check the complete
 // live Claim inventory, risks, journal versions and writer term before CAS.
 func (s *Store) resetClaims(ctx context.Context, db inventory, drained func(context.Context, inventory) (bool, error)) error {
-	if !s.EnforceClaims || !s.ClaimAccess {
+	if !s.ClaimAccess {
 		return nil
 	}
 	st := s.Read(ctx)

@@ -107,19 +107,20 @@ func TestRecoveryFailureRedacts(t *testing.T) {
 	if strings.Contains(string(raw), db[string(a.UID)].UID) || a.Status.StartBinding == "" {
 		t.Fatal("secret UID in status")
 	}
-	policy := &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Namespace: e.Namespace, Name: SnapshotName}, Data: map[string]string{"source": "fixture", "policy.yaml": "defaultFamilies: [IPv4]"}}
-	must(t, e.Client.Create(ctx, policy))
+	policy := new(core.ConfigMap)
+	must(t, e.Client.Get(ctx, client.ObjectKey{Namespace: e.Namespace, Name: SnapshotName}, policy))
+	policy.Data["source"] = "fixture"
+	policy.Data["policy.yaml"] = "defaultFamilies: [IPv4]"
+	must(t, e.Client.Update(ctx, policy))
 	other := &api.NATMapping{ObjectMeta: meta.ObjectMeta{Name: "cross", Namespace: "default"}, Spec: *a.Spec.DeepCopy()}
 	other.Spec.ServiceRef.Namespace = "other"
 	must(t, e.Client.Create(ctx, other))
 	other.Status.Mappings = []api.MappingResult{{Group: "public", TargetAddress: "192.0.2.10"}}
 	must(t, e.Client.Status().Update(ctx, other))
-	must(t, e.Client.Create(ctx, &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Namespace: e.Namespace, Name: PolicyName}, Data: map[string]string{"policy.yaml": "defaultFamilies: [IPv4]\nvipReservation: {default: Independent}"}}))
-	e.Writer = failedWrite{e.Client, false}
-	if _, err := e.process(ctx, Batch{}, Options{writeGateway: g.Name}); err == nil {
+	failing := withTestWriter(e, failedWrite{e.Writer, false})
+	if _, err := failing.process(ctx, Batch{}, Options{writeGateway: g.Name}); err == nil {
 		t.Fatal("unrecorded revocation")
 	}
-	e.Writer = e.Client
 	must(t, e.Reader.Get(ctx, client.ObjectKeyFromObject(other), other))
 	if other.Status.Reason != "ReferenceDenied" || len(other.Status.Mappings) > 0 || e.Read(ctx).Current {
 		t.Fatal("failed revocation replaced snapshot or exposed target")

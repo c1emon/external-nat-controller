@@ -54,7 +54,7 @@ func (e *Engine) canReserve(ctx context.Context, c mapping.Candidate, service cl
 	if mode == "" {
 		mode = s.Policy.VIP.Default
 	}
-	return mode == "Cooperative" && (!e.EnforceClaims || s.claimRequester == e.Controller)
+	return mode == "Cooperative" && s.claimRequester == e.Controller
 }
 
 func (v *responsibility) requestBound() bool {

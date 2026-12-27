@@ -48,7 +48,7 @@ type Options struct {
 }
 
 func Wire(m ctrl.Manager, o Options) error {
-	e := &Engine{Store: &Store{Reader: m.GetAPIReader(), Writer: m.GetClient(), Namespace: o.Namespace, Controller: o.Controller, ClaimAccess: o.ClaimAccess, EnforceClaims: true}, Client: m.GetClient()}
+	e := &Engine{Store: &Store{Reader: m.GetAPIReader(), Writer: m.GetClient(), Namespace: o.Namespace, Controller: o.Controller, ClaimAccess: o.ClaimAccess}, Client: m.GetClient()}
 	if o.History != nil {
 		e.Risk = func(n string) bool { return len(o.History.Prior(n)) > 0 }
 	} else {

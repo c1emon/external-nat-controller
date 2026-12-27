@@ -17,13 +17,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// Keep the lease renewer on its original client while injecting failed replies.
-func claimSweepEngine(e *Engine, w client.Writer) *Engine {
-	return &Engine{writer: e.writer, Client: e.Client, Store: &Store{
-		Reader: e.Reader, Writer: w, Namespace: e.Namespace, Controller: e.Controller, ClaimAccess: true,
-	}}
-}
-
 type claimExitWriter struct {
 	client.Writer
 	lostRelease bool
@@ -74,7 +67,7 @@ func orphanedRelease(t *testing.T) (*Engine, *VIPReservationClaim) {
 		t.Fatal("release marker alone must not complete handoff")
 	}
 	w := &claimExitWriter{Writer: e.Writer}
-	_ = claimSweepEngine(e, w).handoff(ctx, db, r, v, gateway.Observation{}, nil)
+	_ = withTestWriter(e, w).handoff(ctx, db, r, v, gateway.Observation{}, nil)
 	if !w.lostRelease {
 		t.Fatal("Release did not reach the API server")
 	}
@@ -104,7 +97,7 @@ func orphanedRelease(t *testing.T) (*Engine, *VIPReservationClaim) {
 	delete(x.Annotations, unstarted) // LB initialization
 	must(t, e.Client.Update(ctx, x))
 	x.Status = VIPReservationClaimStatus{ObservedGeneration: x.Generation, RequestID: id, Result: "Released"}
-	must(t, e.Client.Status().Update(ctx, x))
+	must(t, fixtureAdmin(e).Status().Update(ctx, x))
 	return e, x
 }
 
@@ -125,7 +118,7 @@ func TestClaimGlobalRelease(t *testing.T) {
 	ctx := t.Context()
 	e, x := orphanedRelease(t)
 	key := client.ObjectKeyFromObject(x)
-	blocked := claimSweepEngine(e, e.Writer)
+	blocked := withTestWriter(e, e.Writer)
 	blocked.Reader = residualRisk{e.Reader, x.Name}
 	after, err := blocked.process(ctx, Batch{}, Options{})
 	if err != nil || after != 30*time.Second {
@@ -139,18 +132,18 @@ func TestClaimGlobalRelease(t *testing.T) {
 	w := &claimExitWriter{Writer: e.Writer, onDelete: func(*VIPReservationClaim, client.DeleteOptions) error {
 		return errors.New("delete not sent")
 	}}
-	_ = claimSweepEngine(e, w).released(ctx, inventory{}, "")
+	_ = withTestWriter(e, w).released(ctx, inventory{}, "")
 	x = &VIPReservationClaim{}
 	must(t, e.Reader.Get(ctx, key, x))
 	if protectedObject(x) || x.DeletionTimestamp != nil || x.Annotations[unstarted] != "" {
 		t.Fatal("global sweep must remove only its finalizer before deletion")
 	}
 	x.Status.Result = "Unknown"
-	must(t, e.Client.Status().Update(ctx, x))
+	must(t, fixtureAdmin(e).Status().Update(ctx, x))
 	must(t, e.released(ctx, inventory{}, ""))
 	must(t, e.Reader.Get(ctx, key, x))
 	x.Status.Result = "Released"
-	must(t, e.Client.Status().Update(ctx, x))
+	must(t, fixtureAdmin(e).Status().Update(ctx, x))
 	deletes := 0
 	w.onDelete = func(got *VIPReservationClaim, o client.DeleteOptions) error {
 		deletes++
@@ -162,7 +155,7 @@ func TestClaimGlobalRelease(t *testing.T) {
 		must(t, e.Client.Delete(ctx, got, &o))
 		return errors.New("lost delete reply")
 	}
-	_ = claimSweepEngine(e, w).released(ctx, inventory{}, "")
+	_ = withTestWriter(e, w).released(ctx, inventory{}, "")
 	must(t, e.released(ctx, inventory{}, ""))
 	if deletes != 1 || !apierrors.IsNotFound(e.Reader.Get(ctx, key, x)) {
 		t.Fatal("interrupted delete did not converge")
@@ -183,12 +176,12 @@ func TestClaimTerminatingRelease(t *testing.T) {
 		t.Fatal("stale receipt removed the finalizer")
 	}
 	x.Status.ObservedGeneration = x.Generation
-	must(t, e.Client.Status().Update(ctx, x))
+	must(t, fixtureAdmin(e).Status().Update(ctx, x))
 	w := &claimExitWriter{Writer: e.Writer, onDelete: func(*VIPReservationClaim, client.DeleteOptions) error {
 		t.Fatal("terminating Claim received another DELETE")
 		return nil
 	}}
-	must(t, claimSweepEngine(e, w).released(ctx, inventory{}, ""))
+	must(t, withTestWriter(e, w).released(ctx, inventory{}, ""))
 	if !apierrors.IsNotFound(e.Reader.Get(ctx, key, x)) {
 		t.Fatal("current Released did not finish the pending deletion")
 	}
@@ -209,7 +202,7 @@ func TestClaimReleaseSuccessor(t *testing.T) {
 		}
 		return err
 	}}
-	_ = claimSweepEngine(e, w).released(ctx, inventory{}, "")
+	_ = withTestWriter(e, w).released(ctx, inventory{}, "")
 	must(t, e.released(ctx, inventory{}, ""))
 	x = &VIPReservationClaim{}
 	must(t, e.Reader.Get(ctx, client.ObjectKeyFromObject(next), x))

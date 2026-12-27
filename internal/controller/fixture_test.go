@@ -63,17 +63,42 @@ func interceptedFixture(t *testing.T, mode string, intercept func(http.ResponseW
 	return e, g, a, db, p, d
 }
 
-func unpreparedFixture(t *testing.T, mode string, intercept func(http.ResponseWriter, *http.Request, http.Handler) bool) (*Engine, *api.NATGateway, *api.NATMapping, inventory, mapping.Plan, *gatewaytest.Device) {
+// The controller always uses its ServiceAccount. Only explicit test setup
+// and LB simulation may access the separate admin client.
+type fixtureClient struct {
+	client.Client
+	admin client.Client
+}
+
+func fixtureAdmin(e *Engine) client.Client { return e.Client.(fixtureClient).admin }
+
+// Keep the lease renewer on its original client while injecting failed replies.
+func withTestWriter(e *Engine, w client.Writer) *Engine {
+	engine := &Engine{writer: e.writer, Client: e.Client, Store: &Store{
+		Reader: e.Reader, Writer: w, Namespace: e.Namespace, Controller: e.Controller, ClaimAccess: e.ClaimAccess,
+	}}
+	engine.claimSynced.Store(e.claimSynced.Load())
+	return engine
+}
+
+// Direct controller tests use the same snapshot, API identity and lease
+// checks as Wire. Only the stream is simulated after the initial List.
+// TestClosedLoop runs the actual manager and interrupts the real Watch.
+func fixtureEngine(t *testing.T, mode string) *Engine {
 	t.Helper()
-	_, c := localAPIAt(t, "", mode == "Cooperative")
+	claims := mode == "Cooperative"
+	cfg, admin := localAPIAt(t, "", claims)
+	seedSnapshot(t, admin, false)
+	conf := fixtureManagerConfig(t, cfg, claims)
+	controller, err := client.New(conf, client.Options{Scheme: admin.Scheme()})
+	must(t, err)
+	e := &Engine{Store: &Store{Reader: controller, Writer: controller, Namespace: "default", Controller: fixtureController, ClaimAccess: claims}, Client: fixtureClient{controller, admin}}
 	ctx := t.Context()
-	e := &Engine{Store: &Store{Reader: c, Writer: c, Namespace: "default"}, Client: c}
-	if mode == "Cooperative" {
-		e.ClaimAccess, e.Controller = true, fixtureController
-		must(t, c.Create(ctx, &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Namespace: e.Namespace, Name: PolicyName}, Data: map[string]string{"policy.yaml": fixturePolicy(mode)}}))
-		if !e.sync(ctx, func(Snapshot) bool { return true }).Current {
-			t.Fatal("cooperative policy")
-		}
+	must(t, admin.Create(ctx, &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: PolicyName, Namespace: e.Namespace}, Data: map[string]string{"policy.yaml": fixturePolicy(mode)}}))
+	eventually(t, "commit test policy", func() bool { return e.sync(ctx, func(Snapshot) bool { return true }).Current })
+	if claims {
+		must(t, e.Reader.List(ctx, &VIPReservationClaimList{}))
+		e.claimSynced.Store(true)
 	}
 	e.writer = &writer{Store: e.Store}
 	run, cancel := context.WithCancel(ctx)
@@ -88,6 +113,13 @@ func unpreparedFixture(t *testing.T, mode string, intercept func(http.ResponseWr
 		leave()
 		return true
 	})
+	return e
+}
+
+func unpreparedFixture(t *testing.T, mode string, intercept func(http.ResponseWriter, *http.Request, http.Handler) bool) (*Engine, *api.NATGateway, *api.NATMapping, inventory, mapping.Plan, *gatewaytest.Device) {
+	t.Helper()
+	e := fixtureEngine(t, mode)
+	c, ctx := e.Client, t.Context()
 	d := gatewaytest.New()
 	cfg, auth := gatewaytest.TLS(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.URL.Path == gateway.Root+"apply" {

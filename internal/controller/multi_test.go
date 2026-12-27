@@ -17,7 +17,7 @@ import (
 func TestTwoGatewayHandoff(t *testing.T) {
 	e, g, d := emptyDeviceWithClaims(t, true)
 	ctx := t.Context()
-	c := e.Client
+	c := fixtureAdmin(e)
 	must(t, c.Create(ctx, &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "second-team"}}))
 	other := gatewaytest.New()
 	cfg, auth := gatewaytest.TLS(t, other)
@@ -28,14 +28,11 @@ func TestTwoGatewayHandoff(t *testing.T) {
 	identity(h)
 	h.Status.ConfirmedBy = "test"
 	must(t, c.Status().Update(ctx, h))
-	policy := &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Namespace: "default", Name: PolicyName}}
+	policy := new(core.ConfigMap)
+	must(t, c.Get(ctx, client.ObjectKey{Namespace: "default", Name: PolicyName}, policy))
 	mode := func(name string) {
 		policy.Data = map[string]string{"policy.yaml": fixturePolicy(name) + "\ncrossNamespaceRefs:\n  - from: [second-team]\n    to: [default]"}
-		if policy.UID == "" {
-			must(t, c.Create(ctx, policy))
-		} else {
-			must(t, c.Update(ctx, policy))
-		}
+		must(t, c.Update(ctx, policy))
 	}
 	mode("Cooperative")
 	svc := &core.Service{ObjectMeta: meta.ObjectMeta{Namespace: "default", Name: "web"}, Spec: core.ServiceSpec{Type: "LoadBalancer", Ports: []core.ServicePort{{Port: 443}}}}

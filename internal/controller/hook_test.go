@@ -23,6 +23,7 @@ import (
 
 func TestWebhook(t *testing.T) {
 	cfg, c := localAPI(t)
+	seedSnapshot(t, c, false)
 	ctx := t.Context()
 	src := &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: PolicyName, Namespace: "default"}, Data: map[string]string{"policy.yaml": "defaultFamilies: [IPv4]"}}
 	must(t, c.Create(ctx, src))
@@ -50,9 +51,11 @@ func TestWebhook(t *testing.T) {
 	damaged.Data["policy.yaml"] = "bad"
 	must(t, c.Update(ctx, &damaged))
 	s = &Store{Reader: c, Writer: c, Namespace: "default"}
-	if s.Read(ctx).Policy != nil || !s.sync(ctx, guard).Current {
-		t.Fatal("snapshot repair")
+	if s.Read(ctx).Policy != nil || s.sync(ctx, guard).Current {
+		t.Fatal("damaged snapshot was silently replaced")
 	}
+	damaged.Data["policy.yaml"] = src.Data["policy.yaml"]
+	must(t, c.Update(ctx, &damaged))
 	must(t, c.Delete(ctx, src))
 	s = &Store{Reader: c, Writer: c, Namespace: "default"}
 	if x := s.sync(ctx, guard); x.Current || x.Policy.Families[0] != "IPv6" {

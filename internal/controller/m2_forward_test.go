@@ -196,7 +196,7 @@ func (l *labM2) withdraw(x endpointM2) {
 	l.gone(x.app)
 	l.gone(&core.Secret{ObjectMeta: labObject(prefix + string(x.app.UID))})
 }
-func (l *labM2) forward(stage string) {
+func (l *labM2) forward(stage string, restart func()) {
 	l.pf("")
 	l.traffic("")
 	dialM2(l.T, vipA+":443", "")
@@ -205,9 +205,9 @@ func (l *labM2) forward(stage string) {
 	l.verified(x)
 	if stage == "handoff" || stage == "full" {
 		x = l.compete(x)
-		if stage == "full" {
-			x = l.serviceFirst(x)
-		}
+	}
+	if stage == "full" || stage == "recovery" {
+		x = l.serviceFirst(x, restart)
 	}
 	l.withdraw(x)
 	l.empty()

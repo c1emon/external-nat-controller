@@ -5,15 +5,18 @@ package controller
 import (
 	"context"
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/gateway/gatewaytest"
 	core "k8s.io/api/core/v1"
 	errors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/client-go/rest"
 	"net/http"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -43,6 +46,36 @@ func (w watchTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return w.RoundTripper.RoundTrip(req)
 }
 
+// Start successive managers against the same isolated API and journals.
+// The installation client stays separate from the manager identity.
+func startLabManager(t *testing.T, admin, cfg *rest.Config, o Options) func() {
+	t.Helper()
+	var opts envtest.WebhookInstallOptions
+	w := installFor(t, &opts, o.Controller)
+	m, err := NewManager(cfg, o.Namespace, "0", w)
+	must(t, err)
+	must(t, Wire(m, o))
+	run, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- m.Start(run) }()
+	stop := sync.OnceFunc(func() { cancel(); must(t, <-done) })
+	t.Cleanup(stop)
+	must(t, opts.Install(admin))
+	eventually(t, "webhook", func() bool { return w.StartedChecker()(nil) == nil })
+	// The API server may still cache the old webhook endpoint after a
+	// restart. Require the hook's own denial, not just a listening socket.
+	eventually(t, "NAT admission through API server", func() bool {
+		port := intstr.FromInt(8443)
+		probe := &api.NATMapping{
+			ObjectMeta: meta.ObjectMeta{Name: "admission-probe", Namespace: o.Namespace, Finalizers: []string{finalizer}},
+			Spec:       api.NATMappingSpec{Gateway: "edge", ServiceRef: api.ServiceReference{Name: "web"}, Mappings: []api.MappingGroup{{ExternalPorts: &port}}},
+		}
+		err := m.GetClient().Create(run, probe, client.DryRunAll)
+		return err != nil && strings.Contains(err.Error(), "invalid or protected external NAT resource")
+	})
+	return stop
+}
+
 func TestClosedLoop(t *testing.T) {
 	for _, mode := range []string{"Independent", "Cooperative"} {
 		t.Run(mode, func(t *testing.T) {
@@ -63,7 +96,7 @@ func TestClosedLoop(t *testing.T) {
 				controllerCfg.Wrap(func(rt http.RoundTripper) http.RoundTripper { return watchTransport{rt, &fault} })
 			}
 			d := gatewaytest.New()
-			var offline atomic.Bool
+			var offline, loseDelete atomic.Bool
 			var failed atomic.Int32
 			config, auth := gatewaytest.TLS(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if offline.Load() {
@@ -71,29 +104,19 @@ func TestClosedLoop(t *testing.T) {
 					w.WriteHeader(http.StatusServiceUnavailable)
 					return
 				}
+				// Lose a committed deletion response and prevent readback until
+				// the test has inspected the pending operation and Claim.
+				if r.URL.Path == gateway.Root+"apply" && loseDelete.CompareAndSwap(true, false) {
+					offline.Store(true)
+					d.DropNextApply()
+				}
 				d.ServeHTTP(w, r)
 			}))
 			g := setupDevice(t, c, config, auth)
-			var stop func()
-			start := func() {
-				var opts envtest.WebhookInstallOptions
-				w := installFor(t, &opts, fixtureController)
-				m, err := NewManager(controllerCfg, "default", "0", w)
-				must(t, err)
-				must(t, Wire(m, Options{Namespace: "default", Controller: fixtureController, ClaimAccess: claims, writeGateway: "edge"}))
-				run, cancel := context.WithCancel(ctx)
-				done := make(chan error, 1)
-				go func() { done <- m.Start(run) }()
-				stop = func() { cancel(); must(t, <-done) }
-				must(t, opts.Install(cfg))
-				eventually(t, "webhook", func() bool { return w.StartedChecker()(nil) == nil })
+			start := func() func() {
+				return startLabManager(t, cfg, controllerCfg, Options{Namespace: "default", Controller: fixtureController, ClaimAccess: claims, writeGateway: "edge"})
 			}
-			defer func() {
-				if stop != nil {
-					stop()
-				}
-			}()
-			start()
+			stop := start()
 			must(t, c.Create(ctx, &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: PolicyName, Namespace: "default"}, Data: map[string]string{"policy.yaml": fixturePolicy(mode)}}))
 			ext := intstr.FromInt(8443)
 			app := func(n string) *api.NATMapping {
@@ -220,8 +243,7 @@ func TestClosedLoop(t *testing.T) {
 				eventually(t, "release", func() bool { return reserve("Release") })
 				oldUID, oldRequest := x.UID, x.Spec.RequestID
 				stop()
-				stop = nil
-				start()
+				stop = start()
 				eventually(t, "release after restart", func() bool { return reserve("Release") && x.UID == oldUID && x.Spec.RequestID == oldRequest })
 				replacement := app("replacement")
 				must(t, c.Create(ctx, replacement))
@@ -248,6 +270,7 @@ func TestClosedLoop(t *testing.T) {
 				}
 				// Simulate loss of the management path after device acceptance.
 				// A process restart must not turn Service disappearance into Release.
+				activeID := replacement.Status.Mappings[0].MappingID
 				activeUID, activeRequest := x.UID, x.Spec.RequestID
 				offline.Store(true)
 				// Stop between rounds. An unclosed management round requires
@@ -257,12 +280,24 @@ func TestClosedLoop(t *testing.T) {
 					return failed.Load() > 0 && c.Get(ctx, client.ObjectKeyFromObject(g), g) == nil && g.Status.PendingRound == "" && until(g.Status.AllUntil).After(time.Now()) && get(replacement) && replacement.Status.Eligible == "False"
 				})
 				stop()
-				stop = nil
 				before := failed.Load()
 				start()
 				eventually(t, "offline after restart", func() bool { return failed.Load() > before })
 				if count() != 3 || !reserve("Reserve") || x.UID != activeUID || x.Spec.RequestID != activeRequest || !hasNATFinalizer(&x) {
 					t.Fatal("lost protection during outage")
+				}
+				loseDelete.Store(true)
+				offline.Store(false)
+				eventually(t, "delete accepted without response", func() bool {
+					return offline.Load() && count() == 4 && c.Get(ctx, client.ObjectKey{Name: g.Name}, g) == nil && g.Status.PendingRound == ""
+				})
+				var saved core.Secret
+				must(t, c.Get(ctx, client.ObjectKey{Namespace: "default", Name: prefix + string(replacement.UID)}, &saved))
+				r, err := decode(&saved)
+				must(t, err)
+				v := r.Entries[activeID]
+				if v == nil || v.Op == nil || v.Op.Kind != "Delete" || !v.Op.Pending || v.Withdrawn || !reserve("Reserve") || x.UID != activeUID || x.Spec.RequestID != activeRequest || !hasNATFinalizer(&x) {
+					t.Fatal("released before resolving the lost delete response")
 				}
 				offline.Store(false)
 				eventually(t, "verified withdrawal after recovery", func() bool {

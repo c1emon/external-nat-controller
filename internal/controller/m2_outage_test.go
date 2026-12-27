@@ -10,7 +10,7 @@ import (
 
 // Only remove the lab's public trust anchor. The independent observer and
 // WAN remain usable while the controller cannot establish its connection.
-func (l *labM2) serviceFirst(x endpointM2) endpointM2 {
+func (l *labM2) serviceFirst(x endpointM2, restart func()) endpointM2 {
 	id := x.app.Status.Mappings[0].MappingID
 	old := l.record(x)
 	ca := &core.ConfigMap{ObjectMeta: labObject("m2-ca")}
@@ -30,7 +30,16 @@ func (l *labM2) serviceFirst(x endpointM2) endpointM2 {
 		return v != nil && v.Cleaning && !v.Withdrawn && x.app.Status.Reason == "WaitingService" && x.app.Status.Eligible == "False"
 	})
 	must(l.T, l.k.Delete(l.ctx, x.app))
-	y := l.apply("again", vipA, "A")
+	// Create the rival only after the new manager starts. Its Conflict
+	// must be a new decision, not status cached from the previous term.
+	if restart != nil {
+		restart()
+	}
+	vip, banner := vipA, "A"
+	if x.vip == vipA {
+		vip, banner = vipB, "B"
+	}
+	y := l.apply("again", vip, banner)
 	l.conflict(y)
 	l.refresh(x)
 	r := l.record(x)
@@ -40,7 +49,11 @@ func (l *labM2) serviceFirst(x endpointM2) endpointM2 {
 	}
 	l.pf(x.vip)
 	l.traffic(x.banner)
-	l.Log("M2.5 Service removed first, retained finalizer and original VIP, replacement blocked")
+	if restart != nil {
+		l.Log("M3.2 manager restarted offline, new rival blocked, original PF and TCP target retained")
+	} else {
+		l.Log("M2.5 Service removed first, retained finalizer and original VIP, replacement blocked")
+	}
 	l.create(&core.ConfigMap{ObjectMeta: labObject("m2-ca"), Data: ca.Data})
 	l.gone(x.app)
 	l.gone(&core.Secret{ObjectMeta: labObject(prefix + string(x.app.UID))})

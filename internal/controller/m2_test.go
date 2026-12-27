@@ -20,7 +20,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/watch"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/envtest"
 )
 
 const (
@@ -43,7 +42,7 @@ func TestM2(t *testing.T) {
 	switch stage {
 	case "":
 		t.Skip("requires the disposable M2 lab")
-	case "access", "forward", "handoff", "full":
+	case "access", "forward", "handoff", "full", "recovery":
 	default:
 		t.Fatal("unknown M2 stage")
 	}
@@ -54,32 +53,29 @@ func TestM2(t *testing.T) {
 	l := &labM2{T: t, ctx: t.Context(), k: c}
 	g := l.gateway()
 	l.preflight()
-	var opts envtest.WebhookInstallOptions
-	hook := install(t, &opts)
-	m, err := NewManager(cfg, "default", "0", hook)
-	must(t, err)
-	must(t, Wire(m, Options{Namespace: "default", Controller: "admin", writeGateway: g.Name}))
-	ctx, cancel := context.WithCancel(l.ctx)
-	done := make(chan error, 1)
-	go func() { done <- m.Start(ctx) }()
+	start := func() func() {
+		return startLabManager(t, cfg, cfg, Options{Namespace: "default", Controller: "admin", writeGateway: g.Name})
+	}
+	stop := start()
 	defer func() {
-		cancel()
-		must(t, <-done)
+		stop()
 		if t.Failed() {
 			t.Log("keep VIPs isolated, discard the entire lab before retrying")
 		}
 	}()
-	must(t, opts.Install(cfg))
-	eventually(t, "webhook", func() bool { return hook.StartedChecker()(nil) == nil })
 	l.create(&core.ConfigMap{ObjectMeta: labObject(PolicyName), Data: map[string]string{"policy.yaml": "defaultFamilies: [IPv4]\nvipReservation: {default: Independent}"}})
 	l.confirm(g)
 	if stage != "access" {
-		wc, err := client.NewWithWatch(cfg, client.Options{Scheme: m.GetScheme()})
+		wc, err := client.NewWithWatch(cfg, client.Options{Scheme: c.Scheme()})
 		must(t, err)
 		l.events, err = wc.Watch(l.ctx, &core.SecretList{}, client.InNamespace("default"), client.HasLabels{purpose})
 		must(t, err)
 		defer l.events.Stop()
-		l.forward(stage)
+		var restart func()
+		if stage == "recovery" {
+			restart = func() { stop(); stop = start() }
+		}
+		l.forward(stage, restart)
 	} else {
 		l.empty()
 	}

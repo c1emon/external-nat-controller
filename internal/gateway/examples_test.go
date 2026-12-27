@@ -116,6 +116,31 @@ func discover(t *testing.T, c *g.Client) g.Capabilities {
 	return v
 }
 
+func TestStaticPairExample(t *testing.T) {
+	steps := load(t, "static-tcp-udp")
+	pair := decode[g.CheckRequest](t, steps[0].Request.Body, true).Candidates
+	if len(pair) != 2 || pair[0].Protocol != "TCP" || pair[1].Protocol != "UDP" || pair[0].MappingID == pair[1].MappingID {
+		t.Fatal("expected two independent protocols")
+	}
+	tcp := pair[0]
+	tcp.Protocol, tcp.MappingID = "UDP", pair[1].MappingID
+	if tcp != pair[1] || tcp.ExternalPort != 56301 || tcp.TargetPort != 56301 {
+		t.Fatal("different tuples")
+	}
+	both := decode[g.Observation](t, steps[2].Response.Body, false)
+	left := decode[g.Observation](t, steps[5].Response.Body, false)
+	end := decode[g.Observation](t, steps[7].Response.Body, false)
+	if len(both.Mappings) != 2 || both.Mappings[0].Mapping != pair[0] || both.Mappings[1].Mapping != pair[1] ||
+		!reflect.DeepEqual(left.Mappings, both.Mappings[:1]) || len(end.Mappings) != 0 {
+		t.Fatal("independent withdrawal")
+	}
+	for i, id := range map[int]string{4: pair[1].MappingID, 6: pair[0].MappingID} {
+		if !slices.Equal(decode[g.ApplyRequest](t, steps[i].Request.Body, true).Delete, []string{id}) {
+			t.Fatal(i)
+		}
+	}
+}
+
 func TestSharedClient(t *testing.T) {
 	for _, name := range []string{"create-delete", "local-denial", "lost-response"} {
 		t.Run(name, func(t *testing.T) {
@@ -641,7 +666,7 @@ func TestWireExamples(t *testing.T) {
 			}
 		})
 	}
-	if len(files) != 17 || total != 83 {
+	if len(files) != 18 || total != 91 {
 		t.Fatalf("v1-d2 baseline changed: %d scenarios, %d steps", len(files), total)
 	}
 	t.Logf("%d scenarios, %d steps including events", len(files), total)

@@ -1,0 +1,45 @@
+# M3 之后的 Controller 与 OPNsense 插件交接
+
+2026-12-28 · [总路线图](../ROADMAP.md) · [M3 结果](m3.md) · [实验室手册](lab-host.md)
+
+**下一项是让 IPv4 静态 UDP DNAT 走通 Controller、插件、PF 和真实后端。** 用同一地址、同一端口的 TCP 作对照。先复核两仓现有实现，再决定需要修改的字段和代码。M4A 尚未通过验收。
+
+## 从哪个版本接手
+
+| 仓库 | 交接时的工作基线 | 已有证据 |
+| --- | --- | --- |
+| external-nat-controller | `feat/vip-reservation-claims`，M3 提交 `dd0c000`、`8026437`、`97a2875` | C1–C5 本地验证。M3.1 共用 Claim 准入与权限，M3.2 覆盖单网关失联重启，M3.3 两轮同址交接。仍使用实验入口，未交付正式部署包 |
+| opnsense-external-nat | `test/m3-device-preflight`，联测基线 `6f18a42`，记录 `4294f4b` | P4.6，OPNsense 26.7 Nano amd64、0.6.7 最终实验包。已验证能力限单入口 IPv4 TCP 静态 DNAT |
+| incus-lb-controller | 后续使用正式版 `v0.4.0`，提交 `9094364` | 已完成 sea 的四组直接 VIP 迁移。真实 M3 使用 `38d0f24` 和修正后的准入清单。正式版单独通过双栈 TCP/UDP 回显 |
+
+交接时 NAT 的三项 M3 提交尚未推至跟踪分支，插件测试分支未设上游。先在各仓库用 `git status -sb`、`git branch -vv` 和 `git log --oneline main..HEAD` 复核。两仓的 main 都不能单独代表这次联测。插件包身份见[设备基线](lab-host.md#复建临时网关)。相邻仓库缺失时先取得对应版本，勿用最新默认分支替代。
+
+M3 通过的范围是单网关 IPv4 TCP。管理失联时原 Claim 保持保护，Service 退出后 LB 关闭转发，后继申请等待。恢复后先确认设备规则撤净，再按原 Claim UID 核对当前请求和代次的 Released，最后由 B 取得 VIP。两轮均未发现 A 的流量到达 B。第二轮原后端收到一条迟到数据，PF 规则删除后仍可能保留连接状态。**存量连接交给防火墙处理**，本阶段不增加强制断流或固定等待时长。新流误投、原责任未清即释放仍须判失败。真实多副本切主、跨网关交接仍沿用 [M3 余项](../ROADMAP.md#m3让中断和恢复可验证)。
+
+## M4A.1 从哪里改
+
+1. 对照 [Gateway API v1-d2](gateway-api.md)、[共享样例](../contracts/gateway/v1/examples/README.md)和[资源契约](api.md)。先确定同址同号 TCP 与 UDP 的声明、冲突和撤销样例。对只公布 TCP 的设备，UDP 要明确拒绝且无写入，TCP 保持可用。
+2. Controller C6 从 [能力探测](../internal/controller/gateway_probe.go)、[Claim 身份核验](../internal/controller/claim_identity.go)、[写前日志](../internal/controller/journal.go)向业务选择、Service 端口解析和恢复路径核对。按协议区分端点、占用和释放责任。保留原 IPv4 TCP 日志可恢复性。只改准入或能力字段会遗漏重启后的处理。
+3. 插件 P5 从相邻仓库 `net/external-nat/src/opnsense/mvc/app/library/Clemon/ExternalNat/` 的 `StaticProfile.php`、`StaticAllocation.php`、`PfObservation.php` 检查到 PF 生成、回读和清理。语法允许 UDP 不代表设备会转发。先让模拟客户端证明两种协议可分别识别，再按实际实现公布能力。
+4. 先跑两端本地测试，复用[准入与故障回归](m3.md#m31-隔离控制面)。隔离联测分两步：先让 WAN 客户端通过真实 PF 访问固定后端，再接真实 LB 和 Claim。原 [TestM2](../internal/controller/m2_test.go) 只覆盖 TCP，需补 UDP 发送、实收和对应协议的 PF 观察，不能直接把 TCP 结果沿用到 UDP。
+
+**首轮判据**：在实验地址上用同一个 56301 端口同时开放 TCP、UDP。每次使用不同标记，记录外侧请求、实际后端和回包。先撤 UDP，验证新 UDP 不再到达、TCP 继续可用、剩余保护未释放。恢复后反向撤 TCP。最后撤净，复核网关映射、实际入口、PF、风险和 Claim。UDP 超时须结合后端日志与规则回读。保留一例管理失联或丢响应后的恢复，核对不会误撤另一协议。
+
+## 后续分步
+
+下表是实施顺序，正式范围以[联合验收判据](../ROADMAP.md#m4a双栈与动态地址)为准。各步分别记下版本、通过组合和未覆盖项。
+
+| 步骤 | Controller | OPNsense 插件 | 最小联合验证 |
+| --- | --- | --- | --- |
+| M4A.1 | C6 IPv4 UDP | P5 UDP 执行和观察 | 上述同号分协议收发与独立撤销 |
+| M4A.2 | 按族选取 Service VIP 和保护端点 | P5 IPv6 TCP、UDP 同族 DNAT | 双栈四组合，撤掉一族不影响另一族 |
+| M4A.3 | 按 IPv6 目标网段选取模式 | P5 IPv6 Firewall 直连 | 两种模式双向切换，先核清旧入口再开放，未授权目标拒绝 |
+| M4A.4 | 展开端口列表、范围和多地址，限制每份申请逻辑数量 | P5 逐项冲突、双额度与部分成功 | 分别验证 Addresses、Ports、Combined，不能推导混合能力。保留合法共享入口，记录实验额度下的等待与批量成本 |
+| M4A.5 | 提交 Dynamic 声明，不附地址快照 | P6 发现、筛选、稳定期、事件及巡检 | [无地址接纳与跟随](../contracts/gateway/v1/examples/dynamic-follow.json)、离线首次开放、换址、改绑、同址重现和删除竞态 |
+| M4A.6 | 回归 C3–C5 的写入、恢复与保护 | 回归冲突、设备恢复和清理 | 按已公布组合复验，记录未支持组合及失败时仍受保护的入口 |
+
+## 首个业务候选
+
+sea 的 mbox qBittorrent 使用双栈 Local Service，TCP 和 UDP 共用 56301。现网仍由 OPNsense 既有规则负责。实验可复用端口和流量形态，地址、设备与凭据必须独立。生产 PF、Caddy 和现有 VIP 均不作为实验对象。动态 WAN、权限、交接和回退具备证据后再单独评估接管。
+
+本轮暂缓 M4B OpenWrt、P7 界面、P8 正式性能定额和 C7 交付。M4A 仍需验证额度行为。M5 仍要求汇合 M3、M4A、M4B。LB 侧仅在复现具体契约缺口时回到上游处理。

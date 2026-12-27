@@ -51,13 +51,15 @@
 
 创建时固定 `requireAllocated: true` 和 `releasePolicy: Explicit`，写入与认证用户名完全一致的 `spec.requester`、`intent: Reserve`、非空 `requestID` 及唯一 Finalizer `external-nat.clemon.icu/protection`。保留是对原 Service 已分配端点的保护，不再次分配 VIP。`spec.serviceRef`（namespace、name 和非空 UID）、`spec.vip`、`spec.protocol`、`spec.servicePort` 和原类名固定。遇到同名对象必须核对完整端点、原归属和保留资源 UID，禁止按名称接管。原保留完成释放和删除后，新 Service 才能创建同名保留，不能继承旧 UID 的确认。
 
-以下示例中的账号、原 Service UID 和请求 ID 须由部署和实际请求提供。
+仅创建时写入一次初始化注解。LB 条件移除该键，NAT 后续更新均按最新读取保留该键的现状，禁止改删或补发。以下示例中的账号、原 Service UID 和请求 ID 须由部署和实际请求提供。
 
 ```yaml
 apiVersion: incus-lb.clemon.icu/v1alpha1
 kind: VIPReservationClaim
 metadata:
   name: ext-nat-631b71ced4ed8c9c028f48a8467be54f6abaad2f44da2755a7770c6e
+  annotations:
+    incus-lb.clemon.icu/unstarted: v1
   finalizers: [external-nat.clemon.icu/protection]
 spec:
   requester: system:serviceaccount:external-nat-system:external-nat-controller

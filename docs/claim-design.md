@@ -1,12 +1,12 @@
 # External NAT 接入 VIPReservationClaim
 
-**第一阶段设计，尚未实现。** 2026-12-26。NAT 基线为 `feat/c4-c5-recovery@2fac573`。LB 核对到 `feat/vip-reservation-claims@e599600`。本文给出下一步改动和验收条件，现有二进制仍使用旧协议。后续阶段按[验收计划](acceptance.md#新版-claim-验收计划)推进。
+**第一阶段设计，尚未实现。** 2026-12-26。NAT 基线为 `feat/c4-c5-recovery@2fac573`。LB 消费者协议基线更新至 `refactor/vip-protection-state-model@08623d9`。本文给出下一步改动和验收条件，现有二进制仍使用旧协议。后续阶段按[验收计划](acceptance.md#新版-claim-验收计划)推进。
 
 ## 对照结论
 
-以 LB 仓库的 `docs/vip-reservation.md`、`docs/claims.md`、`openspec/changes/add-vip-reservation-claims/{design.md,specs/vip-reservation-claims/spec.md}` 为语义依据。实际接口见该仓库 `api/v1alpha1/types.go`、`config/claims/{crd/claim.yaml,admission.yaml}` 和 `config/examples/{consumer-patch.yaml,consumer-rbac.yaml,preflight.go}`。
+以 LB 仓库的 `docs/vip-reservation.md`、`docs/claims.md`、`openspec/changes/add-vip-reservation-claims/{design.md,specs/vip-reservation-claims/spec.md}` 为语义依据。实际接口见该仓库 `api/v1alpha1/types.go`、`config/claims/{crd/claim.yaml,admission.yaml}` 和 `config/examples/{consumer-patch.yaml,consumer-rbac.yaml}`、`examples/consumer/preflight.go`。
 
-API 和安装材料已在 `2c8025e` 落地，`f4403e8` 增加 Incus 持久记录及条件写入，`8bb57a1` 接入队列。`e599600` 已实现正式分配核实与首次保留。该版本 `internal/controller/claim.go` 的 `reserve` 遇到显式 Release 或删除中的显式申请直接返回。`Unknown / VerificationFailed` 和 `Reserved / Protected` 也说明示例 reason 不可作为回执判据。完整恢复与释放仍需核对 LB 第 5 阶段交付。
+API 和安装材料已在 `2c8025e` 落地，`f4403e8` 增加 Incus 持久记录及条件写入，`8bb57a1` 接入队列。`e599600` 已实现正式分配核实与首次保留。后续已增加显式释放与恢复。08623d9 正在重构内部进度，消费者仍只使用公开回执。
 
 | NAT 现状 | 切换要求 |
 | --- | --- |
@@ -24,9 +24,9 @@ API 和安装材料已在 `2c8025e` 落地，`f4403e8` 增加 Incus 持久记录
 
 ### Go API
 
-优先只导入 `github.com/c1emon/incus-lb-controller/api/v1alpha1`，在 Manager Scheme 调用其 `AddToScheme`。两个仓库均使用 Kubernetes Go 库 v0.37.0 和 controller-runtime v0.25.3。注册类型本身无需访问集群。NAT 不导入 LB 控制器、Incus 客户端或示例包，不在本仓生成或复制 LB 安装材料。
+LB 的 08623d9 尚无本地可见的远端引用。为保持单仓独立构建，先用 controller-runtime 客户端注册一个内部消费类型，仅映射该版本的固定 spec 和公开回执。主资源更新须以新鲜读取的 UID 和版本为条件，保留原元数据，status 子资源由 LB 独占。使用 LB 原始安装材料做隔离契约测试，清单路径由测试入口提供，缺失时明确失败。纯独立测试无需 LB。待模块可独立获取后可直接换用 `github.com/c1emon/incus-lb-controller/api/v1alpha1`，不提交本地 replace 或复制 LB 安装材料。
 
-本地验证可在仓库外用临时 `go.work` 指向两个模块，记录 LB 提交。正式提交必须固定可独立获取的模块版本或提交伪版本，提交 go.mod/go.sum，关闭 workspace 后在无相邻仓库的环境构建、测试。不得提交本地 replace。协作 envtest 由测试入口显式提供同版本的 LB 清单路径，缺失时明确失败，纯独立测试无此依赖。若进入实现时模块仍无法获取，先用内置 dynamic client 和局部字段转换读取同一 GVR，以 LB 原始清单做契约验证。两种实现只选一种，不同时维护两套类型。
+首次创建 Explicit Claim 必须提供 `incus-lb.clemon.icu/unstarted: v1`。LB 初始化后单向移除此键，NAT 更新任期、重新 Reserve、提前 Release 和移除 Finalizer 时一律保留直读时的存在性和值，冲突后重读，禁止补发。此键不能作为确认依据。status.protection、release 和 pendingOperations 只供 LB 内部恢复，不能替代公开回执。切换或回退也要用在用版本清空旧 Explicit 责任，不补注解迁移。
 
 ### 身份与负责方
 
@@ -46,7 +46,7 @@ vipReservation:
       watchNamespaces: ["git"]
 ```
 
-一项代表一个 LB 部署，副本不重复列入。按类名精确相等、规范化 IP 属于任一 CIDR、**目标 Service** 所在 Namespace 在范围内取交集，按部署计数。显式 `watchNamespaces: []` 表示 LB 的全集群范围，要求管理员明确填写，避免遗漏误放宽。CIDR 必填且合法。同类多个部署还应按 LB 约定分别检查 CIDR 和业务 Namespace 不重叠。网关的目标网段授权与 LB 管辖范围分别判断。
+一项代表一个 LB 部署，副本不重复列入。按类名精确相等、规范化 IP 属于任一 CIDR、**目标 Service** 所在 Namespace 在范围内取交集，按部署计数。显式 `watchNamespaces: []` 表示 LB 的全集群范围，要求管理员明确填写，避免遗漏误放宽。CIDR 必填且合法，拒绝 IPv4 映射 IPv6 和带 zone 的 VIP。同类多个部署还应按 LB 约定分别检查 CIDR 和业务 Namespace 不重叠。网关的目标网段授权与 LB 管辖范围分别判断。
 
 保持原来的精确类名优先、默认规则次之。当前消费者只允许上述类名，无类名或其他类选中 Cooperative 也不能代填或回退。创建、共享新增、重新确认及开放前以当前快照重核，缺少唯一负责方则停止并给出配置诊断。解析失败沿用原快照和新增限制。范围漂移不等于撤权或释放，保留原责任，按原目标继续安全撤销、交接和等待原 LB 恢复。删除唯一模式规则仍按已提交策略撤权。
 
@@ -74,14 +74,14 @@ vipReservation:
 ## 端点与回执
 
 1. 以规范化 VIP、大写协议和十进制 Service port 为输入，沿用 SHA-256 前 28 字节小写十六进制。统一经 `endpointName` 生成 `ext-nat-` 键，覆盖 `deviationTarget`、`affectsEndpoint`、`trackUnsafe`、`unresolvedEndpoint`、`share/mode/handoff`、保护和收尾。不得用公网端口替换目标端口。原 `vipr-` 键不做自动转换。NAT 按端点聚合，Incus 当前按整址互斥。
-2. 保留 [start](../internal/controller/start.go) 的 Finalizer、Secret UID、启动绑定与容量检查。[记录](../internal/controller/journal.go)保存原 Service 引用、UID、类名、端点、模式、请求 ID、Claim UID 和代次，补记 requester。协作记录缺乏必要身份不能推断或补认。先写 Reserve ID 和 Creating，再创建带专用 Finalizer、任期和网关线索的 Claim。创建响应未知时同名直读核对原请求及创建上下文。明确拒绝可按原 ID 重试，超时或一次空读不能清除 Creating 或另发新 ID。
+2. 保留 [start](../internal/controller/start.go) 的 Finalizer、Secret UID、启动绑定与容量检查。[记录](../internal/controller/journal.go)保存原 Service 引用、UID、类名、端点、模式、请求 ID、Claim UID 和代次，补记 requester 与本轮最初提交时的 generation。遵循 LB `openspec/changes/refactor-vip-protection-state-model/specs/vip-reservation-claims/spec.md`，仅删除引起的代次变化不改变原始请求代次。测试 A@1、B@2、A@3 不串用旧证据。协作记录缺乏必要身份不能推断或补认。先写 Reserve ID 和 Creating，再创建带专用 Finalizer、任期和网关线索的 Claim。创建响应未知时同名直读核对原请求及创建上下文。明确拒绝可按原 ID 重试，超时或一次空读不能清除 Creating 或另发新 ID。
 3. 拆开固定目标、请求身份、状态回执、操作许可四层判断。先判 `serviceRef != nil`，逐值比较 namespace/name/UID、VIP、协议、端口、原类、requester、`requireAllocated=true` 和 `releasePolicy=Explicit`。再核对名称、非空 UID、意图、非空 ID、当前代次与记录。不同指针指向相同值应通过。所有肯定回执都必须匹配当前 status ID、observedGeneration 和结果。对象因删除改变代次时只可在核实同一 UID、目标与请求后推进记录，再等本代回执。不得将 spec 写入关联中的代次增量当成状态豁免。
 4. 新增和重建要求未删除、唯一正确 Finalizer、本任期已接管、无待释放或未决换号，且当前 Reserve 得到 Reserved。与原 Service、策略、设备判断一起在 [submit](../internal/controller/submit.go) 登记前和发送前复查。已接纳入口只读核对允许误删中的当前有效 Reserved。无后端仍可确认，三个 VIP 进度字段、ingress 或旧成功不能替代回执。没有 TTL。
 5. Pending 等待，Rejected 报告拒绝，Unknown 或不可读保留责任并停止新增和成功核对。四种 Unknown reason 只作诊断。[状态投影](../internal/controller/status.go)对获授权条目输出有限原因，不透传 LB message、其他申请详情或内部记录。明确失效或撤权优先，不能被网关失联和旧成功覆盖。
 
 ### 失效与新一轮 Reserve
 
-按当前 Claim UID 和请求 ID 查遍全局 inventory，核实同一目标与代次。沿用 refresh 将 Invalidated 和 Cleaning 持久化到所有依赖记录。部分失败时由已落盘标记继续传播，阻止旧确认复用，唤醒各网关更新诊断并按原身份撤销。保留未决、偏差和迟到操作，其他端点独立推进。跨网关最后一项退出前不能换号。
+按当前 Claim UID、请求 ID 和原始提交代次查遍全局 inventory，核实同一目标与代次。沿用 refresh 将 Invalidated 和 Cleaning 持久化到所有依赖记录。部分失败时由已落盘标记继续传播，阻止旧确认复用，唤醒各网关更新诊断并按原身份撤销。保留未决、偏差和迟到操作，其他端点独立推进。跨网关最后一项退出前不能换号。
 
 最后一份旧风险已核清、仍有合法协作需求且无模式切换时，直读同一未删除 Reserve，核对当前 Invalidated、ID 和代次，再持久化唯一 RenewID。写前重核相同条件、任期、需求和无待释放，用原资源版本只改 ID。冲突或超时先回读。已提交就绑定新代次并等待新 Reserved，未提交仅在前提仍成立时沿用 RenewID。Unknown、迟到失效或单独的本地失效位不能授权换号。若与删除或撤回交错，先核清换号结果或用条件写排除旧写，再按实际请求交接 Release。已进入 Release 不可回转。
 
@@ -108,15 +108,19 @@ vipReservation:
 
 ## 切换与待协调
 
+全新安装直接安装配套组件。单独升级 NAT 只处理本消费者的旧责任。若 LB 同时升级或回退旧测试协议，按 LB `docs/claims.md` 由其管理员协调所有共享方停新、清空普通和其他消费者在内的全部旧 Claim，完成 Service 退出并停止旧写。独立排除迟到及回滚风险后逐部署和网络执行 LB 只读预检 `--check-cutover --writers-settled`，失败或证据不全禁止切换。NAT 不执行该预检，也不访问 Incus。
+
 1. 停止新增旧协作。在原身份和权限下核清旧 VIPReservation、映射、所有未决、误指及设备风险，按旧协议释放并核验。禁止用删除 CRD、空列表或同名后继替代证明。
 2. 原 LB 完成 Service 退出、绑定及旧归属清理。备妥新类名的 Service 声明、分族地址注解、入口标签及策略。
-3. 安装 LB 的新 CRD、准入与 Binding、LB 控制器，按新类名重建 Service，核实新 UID 与正式分配。验证准入后授权消费者。部署新版 NAT，按新 UID 重新申请并取得当前确认，才可开放。无双读、双写、自动迁移或旧协议回退。回退也须先在当前版本完成清理再换回原声明。
+3. 禁止混跑。安装 LB 的新 CRD、Claim 与 Service 两套准入及 Deny Binding、LB 控制器，按新类名重建 Service，核实新 UID 与正式分配。验证准入后授权消费者。部署新版 NAT，按新 UID 重新申请并取得当前确认，才可开放。无双读、双写、自动迁移或旧协议回退。回退也须先在当前版本完成清理再换回原声明。
+
+**初始化前误删。** LB 08623d9 的 claim_init.go 在初始化前遇删除会报告历史未知，即使转 Release 也可能停在 ReleaseHistoryUnknown。N10 与 N13 叠加时验证 NAT 正常交接并持续等待，禁止自行移除注解或 Finalizer。自动恢复条件待 LB 确认。
 
 **待协调事项。** 未发现必须修改双方协议的冲突。当前消费者不处理默认类，无需拓宽准入。
 
 | 时间 | 双方需落实的输入 | 暂缺时的边界 |
 | --- | --- | --- |
-| 确定构建依赖前 | LB API 可获取的模块版本及同版 CRD、准入和测试清单来源 | 临时工作区可做本地联调，不作为独立构建证据。无法固定版本时按上文选用动态客户端 |
+| 确定构建依赖前 | LB API 可获取的模块版本及同版 CRD、准入和测试清单来源 | 临时工作区可做本地联调，不作为独立构建证据。使用上述内部消费类型 |
 | 实际 LB 接入前 | LB 标明支持显式 Reserve、误删后本代回执、Invalidated、Release 和重启恢复的提交及验证范围 | 仅验证模拟状态和准入，不判 N20 通过 |
 | 隔离部署前 | 统一 NAT ServiceAccount、授权前缀与 Finalizer，核对唯一负责 LB 的类名、VIP CIDR 和业务 Namespace。确认 A、B、旧流和新连接的观测方法 | 未落实身份和范围不发申请，不能区分流量归属不判 M3 通过 |
 

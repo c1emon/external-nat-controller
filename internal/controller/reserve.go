@@ -280,7 +280,10 @@ func (e *Engine) protectionReason(ctx context.Context, v *responsibility, write 
 	if !e.claimReady(ctx, nil) {
 		return "ClaimUnavailable"
 	}
-	if v.Creating || v.RenewID != "" {
+	if v.Creating {
+		return "ClaimCreateUnknown"
+	}
+	if v.RenewID != "" {
 		return "ClaimPending"
 	}
 	x, err := e.reservation(ctx, v.Candidate)
@@ -339,6 +342,9 @@ func (e *Engine) refresh(ctx context.Context, db inventory) error {
 				continue
 			}
 			x, err := e.readClaim(ctx, v.Candidate)
+			if err == nil && x == nil && v.Creating {
+				slog.Warn("Claim creation unresolved; verify original request before recovery", "claim", endpointName(v.Candidate))
+			}
 			if x != nil && err == nil {
 				if err = e.bind(ctx, r, v, x); err != nil {
 					return err

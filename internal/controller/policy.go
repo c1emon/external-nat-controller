@@ -166,7 +166,7 @@ func (s *Store) sync(ctx context.Context, guard func(Snapshot) bool) Snapshot {
 
 // Called from the serialized global sweep. drained must check the complete
 // live Claim inventory, risks, journal versions and writer term before CAS.
-func (s *Store) resetClaims(ctx context.Context, db inventory, drained func(context.Context, inventory) bool) error {
+func (s *Store) resetClaims(ctx context.Context, db inventory, drained func(context.Context, inventory) (bool, error)) error {
 	if !s.EnforceClaims || !s.ClaimAccess {
 		return nil
 	}
@@ -183,19 +183,29 @@ func (s *Store) resetClaims(ctx context.Context, db inventory, drained func(cont
 	}
 	key := client.ObjectKey{Namespace: s.Namespace, Name: SnapshotName}
 	var old core.ConfigMap
-	if s.Reader.Get(ctx, key, &old) != nil || old.ResourceVersion != st.Version || old.Data[claimRequesterKey] != s.Controller {
+	if err := s.Reader.Get(ctx, key, &old); err != nil {
+		return err
+	}
+	if old.ResourceVersion != st.Version {
+		return errChanged
+	}
+	if drained == nil || old.Data[claimRequesterKey] != s.Controller {
 		return errSync
 	}
-	if drained == nil || !drained(ctx, db) {
-		return errSync
+	ready, err := drained(ctx, db)
+	if err != nil || !ready {
+		return err
 	}
 	if latest := s.Read(ctx); !latest.Current || latest.Version != st.Version || latest.Source != st.Source {
-		return errSync
+		return errChanged
 	}
 	old.Data[claimRequesterKey] = noClaims
-	_ = s.Writer.Update(ctx, &old)
+	updateErr := s.Writer.Update(ctx, &old)
 	var got core.ConfigMap
 	if s.Reader.Get(ctx, key, &got) != nil || got.UID != old.UID || got.DeletionTimestamp != nil || got.Data[claimRequesterKey] != noClaims {
+		if updateErr != nil {
+			return updateErr
+		}
 		return errSync
 	}
 	return nil

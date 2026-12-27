@@ -147,7 +147,7 @@ func TestClaimIsolationSharedEndpoint(t *testing.T) {
 	must(t, e.released(ctx, db, ""))
 	must(t, e.prepare(ctx, db, a, next, current))
 	got := db[string(a.UID)].Entries[next.Mapping.MappingID]
-	if got == nil || !e.protected(ctx, got) || !e.claimsDrained(ctx, db) {
+	if got == nil || !e.protected(ctx, got) || !drained(t, e, db) {
 		t.Fatal("other consumer blocked reuse after the NAT Claim disappeared")
 	}
 	var untouched VIPReservationClaim

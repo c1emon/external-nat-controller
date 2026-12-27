@@ -13,17 +13,22 @@ import (
 func TestClaimDrainRisks(t *testing.T) {
 	e, g, _ := emptyDeviceWithClaims(t, true)
 	ctx := t.Context()
-	if !e.claimsDrained(ctx, nil) {
+	if !drained(t, e, nil) {
 		t.Fatal("empty deployment")
+	}
+	broken := claimSweepEngine(e, e.Writer)
+	broken.Reader = missingClaimRoute{e.Reader}
+	if ok, err := broken.claimsDrained(ctx, nil); ok || err == nil {
+		t.Fatal("API failure treated as normal wait")
 	}
 	f := mapping.Facts{Observation: gateway.Observation{Risks: []gateway.Risk{{Scope: "Gateway", Reason: "SaveFailed"}}}}
 	g.Status.PendingRound, g.Status.RoundTerm = fresh(), e.writer.term
 	must(t, e.Client.Status().Update(ctx, g))
-	if e.claimsDrained(ctx, nil) {
+	if drained(t, e, nil) {
 		t.Fatal("gateway probe in flight")
 	}
 	e.closing.Store(g.Status.PendingRound, closure{observed: &f})
-	if e.claimsDrained(ctx, nil) {
+	if drained(t, e, nil) {
 		t.Fatal("unpersisted gateway risk")
 	}
 	e.closing.Delete(g.Status.PendingRound)
@@ -31,7 +36,7 @@ func TestClaimDrainRisks(t *testing.T) {
 	trackUnsafe(g, f)
 	trackUnsafe(g, mapping.Facts{InvalidatedRead: true})
 	must(t, e.Client.Status().Update(ctx, g))
-	if e.claimsDrained(ctx, nil) || !locked(g.Status) {
+	if drained(t, e, nil) || !locked(g.Status) {
 		t.Fatal("unscoped gateway risk without journals")
 	}
 	rev := "3"
@@ -40,13 +45,13 @@ func TestClaimDrainRisks(t *testing.T) {
 		Protection: gateway.Protection{Complete: true},
 	}})
 	must(t, e.Client.Status().Update(ctx, g))
-	if !e.claimsDrained(ctx, nil) {
+	if !drained(t, e, nil) {
 		t.Fatal("verified clean gateway")
 	}
 	for _, key := range []string{"*", "vipr-obsolete", "ext-nat-631b71ced4ed8c9c028f48a8467be54f6abaad2f44da2755a7770c6e"} {
 		g.Status.UnsafeEndpoints = []string{key}
 		must(t, e.Client.Status().Update(ctx, g))
-		if e.claimsDrained(ctx, nil) {
+		if drained(t, e, nil) {
 			t.Fatal("unbounded risk", key)
 		}
 	}
@@ -79,7 +84,7 @@ func TestClaimDrainIndependentRisk(t *testing.T) {
 	must(t, err)
 	r = db[string(a.UID)]
 	v = r.Entries[p.Mapping.MappingID]
-	if !e.claimsDrained(ctx, db) || e.endpointSafe(ctx, key) {
+	if !drained(t, e, db) || e.endpointSafe(ctx, key) {
 		t.Fatal("scoped risk must block reuse but not withdrawal of Claim access")
 	}
 	other := v.Mapping.TargetPort + 1
@@ -96,7 +101,7 @@ func TestClaimDrainIndependentRisk(t *testing.T) {
 	v.Base, v.Version = rev, "4"
 	v.checkRisk(clean, true)
 	must(t, e.persist(ctx, r))
-	if e.claimsDrained(ctx, db) || !affectsEndpoint(v, endpointName(peer)) {
+	if drained(t, e, db) || !affectsEndpoint(v, endpointName(peer)) {
 		t.Fatal("gateway index cleared before journal risk")
 	}
 	if _, ok := db.share(peer); ok {
@@ -105,7 +110,7 @@ func TestClaimDrainIndependentRisk(t *testing.T) {
 	v.Base, v.Version = "", ""
 	v.checkRisk(clean, true)
 	must(t, e.persist(ctx, r))
-	if !e.claimsDrained(ctx, db) || affectsEndpoint(v, endpointName(peer)) {
+	if !drained(t, e, db) || affectsEndpoint(v, endpointName(peer)) {
 		t.Fatal("journal risk failed to clear")
 	}
 	for range 17 {
@@ -120,14 +125,21 @@ func TestClaimDrainIndependentRisk(t *testing.T) {
 	v.Base = rev
 	v.recordReceipt(gateway.Receipt{Risks: []gateway.Risk{{Scope: "Gateway", Reason: "SaveFailed"}}}, nil, time.Now())
 	must(t, e.persist(ctx, r))
-	if e.claimsDrained(ctx, db) {
+	if drained(t, e, db) {
 		t.Fatal("unscoped gateway receipt allowed withdrawal")
 	}
 	v.Risks = nil
 	v.RiskUnknown = true
 	v.checkRisk(f, true)
 	must(t, e.persist(ctx, r))
-	if e.claimsDrained(ctx, db) {
+	if drained(t, e, db) {
 		t.Fatal("unknown risk allowed withdrawal")
 	}
+}
+
+func drained(t *testing.T, e *Engine, db inventory) bool {
+	t.Helper()
+	ok, err := e.claimsDrained(t.Context(), db)
+	must(t, err)
+	return ok
 }

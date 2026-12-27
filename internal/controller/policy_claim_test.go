@@ -96,11 +96,11 @@ func TestClaimPolicyActivationAndExit(t *testing.T) {
 		t.Fatal("mismatched journal requester")
 	}
 	v.Requester = policySA
-	clean := func(context.Context, inventory) bool { return true }
+	clean := func(context.Context, inventory) (bool, error) { return true, nil }
 	if err := s.resetClaims(ctx, db, clean); err != nil || s.Read(ctx).claimRequester != policySA {
 		t.Fatal("cleared marker while journal remained")
 	}
-	if s.resetClaims(ctx, nil, func(context.Context, inventory) bool { return false }) == nil || s.Read(ctx).claimRequester != policySA {
+	if s.resetClaims(ctx, nil, func(context.Context, inventory) (bool, error) { return false, nil }) != nil || s.Read(ctx).claimRequester != policySA {
 		t.Fatal("cleared marker without drain evidence")
 	}
 	if err := s.resetClaims(ctx, nil, clean); err != nil {
@@ -144,9 +144,9 @@ func TestClaimPolicyChangeDuringDrain(t *testing.T) {
 	if !s.sync(ctx, func(Snapshot) bool { return true }).Current {
 		t.Fatal("initial snapshot")
 	}
-	err := s.resetClaims(ctx, nil, func(context.Context, inventory) bool {
+	err := s.resetClaims(ctx, nil, func(context.Context, inventory) (bool, error) {
 		changeClaimConfig(t, c, PolicyName, "policy.yaml", mixedPolicy)
-		return true
+		return true, nil
 	})
 	if err == nil || s.Read(ctx).claimRequester != policySA {
 		t.Fatal("drained across a source change")

@@ -145,19 +145,19 @@ func watchClaims(m ctrl.Manager, synced *atomic.Bool, user string) (<-chan event
 	}))
 }
 
-func (e *Engine) claimsDrained(ctx context.Context, db inventory) bool {
+func (e *Engine) claimsDrained(ctx context.Context, db inventory) (bool, error) {
 	if !e.ClaimAccess || !e.watchReady() {
-		return false
+		return false, nil
 	}
 	independent := map[string]bool{}
 	for _, r := range db {
 		for _, v := range r.Entries {
 			if v.Reservation != "Independent" || v.RiskUnknown {
-				return false
+				return false, nil
 			}
 			for _, risk := range v.Risks {
 				if !scopedRisk(risk) {
-					return false
+					return false, nil
 				}
 			}
 			independent[endpointName(v.Candidate)] = true
@@ -169,21 +169,28 @@ func (e *Engine) claimsDrained(ctx context.Context, db inventory) bool {
 	for _, r := range db {
 		for _, v := range r.Entries {
 			if affectedBy(v, blocks) {
-				return false
+				return false, nil
 			}
 		}
 	}
 	var list VIPReservationClaimList
-	if e.Reader.List(ctx, &list) != nil {
-		return false
+	if err := e.Reader.List(ctx, &list); err != nil {
+		return false, err
 	}
 	for _, x := range list.Items {
 		if strings.HasPrefix(x.Name, claimPrefix) || x.Spec.Requester == e.Controller {
-			return false
+			return false, nil
 		}
 	}
-	return e.gatewayRisksClear(ctx, func(s api.NATGatewayStatus) bool {
+	clear, err := e.gatewayRisksClear(ctx, func(s api.NATGatewayStatus) bool {
 		return s.PendingRound != "" || s.ClaimDrainBlocked || slices.ContainsFunc(s.UnsafeEndpoints, blocks)
-	}) && e.sameRecords(ctx, db) && e.writer.check(ctx)
+	})
+	if err != nil || !clear {
+		return false, err
+	}
+	if !e.sameRecords(ctx, db) || !e.writer.check(ctx) {
+		return false, errSync
+	}
+	return true, nil
 }
 func (e *Engine) watchReady() bool { return !e.EnforceClaims || e.claimSynced.Load() }

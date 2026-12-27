@@ -109,23 +109,24 @@ func unsafeTargets(keys []string, f mapping.Facts) []string {
 }
 
 func (e *Engine) endpointSafe(ctx context.Context, name string) bool {
-	return e.gatewayRisksClear(ctx, endpointFilter(name))
+	clear, err := e.gatewayRisksClear(ctx, endpointFilter(name))
+	return err == nil && clear
 }
 
-func (e *Engine) gatewayRisksClear(ctx context.Context, blocks func(api.NATGatewayStatus) bool) bool {
+func (e *Engine) gatewayRisksClear(ctx context.Context, blocks func(api.NATGatewayStatus) bool) (bool, error) {
 	if e.writer == nil {
-		return true
+		return true, nil
 	}
 	var list api.NATGatewayList
-	if e.Reader.List(ctx, &list) != nil {
-		return false
+	if err := e.Reader.List(ctx, &list); err != nil {
+		return false, err
 	}
 	for _, g := range list.Items {
 		if e.unresolvedRisk(g.Status, blocks) {
-			return false
+			return false, nil
 		}
 	}
-	return true
+	return true, nil
 }
 
 var endpointKey = regexp.MustCompile("^" + claimPrefix + "[0-9a-f]{56}$")

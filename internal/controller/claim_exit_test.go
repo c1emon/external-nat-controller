@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"testing"
+	"time"
 
 	"external-nat.clemon.icu/controller/internal/gateway"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -107,10 +108,33 @@ func orphanedRelease(t *testing.T) (*Engine, *VIPReservationClaim) {
 	return e, x
 }
 
+type residualRisk struct {
+	client.Reader
+	endpoint string
+}
+
+func (r residualRisk) List(ctx context.Context, l client.ObjectList, opts ...client.ListOption) error {
+	if g, ok := l.(*api.NATGatewayList); ok {
+		g.Items = []api.NATGateway{{Status: api.NATGatewayStatus{UnsafeEndpoints: []string{r.endpoint}}}}
+		return nil
+	}
+	return r.Reader.List(ctx, l, opts...)
+}
+
 func TestClaimGlobalRelease(t *testing.T) {
 	ctx := t.Context()
 	e, x := orphanedRelease(t)
 	key := client.ObjectKeyFromObject(x)
+	blocked := claimSweepEngine(e, e.Writer)
+	blocked.Reader = residualRisk{e.Reader, x.Name}
+	after, err := blocked.process(ctx, Batch{}, Options{})
+	if err != nil || after != 30*time.Second {
+		t.Fatal("waiting for device risk should be periodic", after, err)
+	}
+	must(t, e.Reader.Get(ctx, key, x))
+	if !protectedObject(x) {
+		t.Fatal("finalized with outstanding device risk")
+	}
 	// Stop after the finalizer update, before any DELETE reaches the server.
 	w := &claimExitWriter{Writer: e.Writer, onDelete: func(*VIPReservationClaim, client.DeleteOptions) error {
 		return errors.New("delete not sent")

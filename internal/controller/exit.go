@@ -160,8 +160,8 @@ func (e *Engine) released(ctx context.Context, db inventory, name string) error 
 		return errSync
 	}
 	var list VIPReservationClaimList
-	if e.Reader.List(ctx, &list) != nil {
-		return errSync
+	if err := e.Reader.List(ctx, &list); err != nil {
+		return err
 	}
 	var failure error
 next:
@@ -202,7 +202,14 @@ func (e *Engine) finishClaim(ctx context.Context, db inventory, original *VIPRes
 			!confirmed(&x, "Released") || len(x.Finalizers) > 0 && (len(x.Finalizers) != 1 || !protectedObject(&x)) {
 			return nil
 		}
-		if e.EnforceClaims && e.Read(ctx).claimRequester != e.Controller || !e.claimReady(ctx, db) || !e.sameRecords(ctx, db) || !e.endpointSafe(ctx, x.Name) || !e.writer.check(ctx) {
+		if e.EnforceClaims && e.Read(ctx).claimRequester != e.Controller || !e.claimReady(ctx, db) || !e.sameRecords(ctx, db) {
+			return errSync
+		}
+		clear, err := e.gatewayRisksClear(ctx, endpointFilter(x.Name))
+		if err != nil || !clear {
+			return err
+		}
+		if !e.writer.check(ctx) {
 			return errSync
 		}
 		if x.Annotations[termKey] != e.writer.term {

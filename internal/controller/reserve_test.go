@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"external-nat.clemon.icu/controller/internal/gateway"
+	"external-nat.clemon.icu/controller/internal/mapping"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -146,5 +148,43 @@ func TestRenewDeletionBeforeBind(t *testing.T) {
 	got := db[string(a.UID)].Entries[p.Mapping.MappingID]
 	if got.ReservationGeneration != 3 || got.RequestID != v.RenewID || e.protected(ctx, got) {
 		t.Fatal("unbound renewal")
+	}
+}
+
+func TestClaimCreateCrashBeforeDispatch(t *testing.T) {
+	e, g, a, db, p, _ := unpreparedFixture(t, "Cooperative", nil)
+	ctx := t.Context()
+	r := db[string(a.UID)]
+	v := &responsibility{Candidate: p.Candidate, Generation: a.Generation, Policy: p.PolicyVersion, Service: target(a), Requester: e.Controller, Intent: "Reserve", RequestID: fresh(), Creating: true}
+	r.Entries[p.Mapping.MappingID] = v
+	must(t, e.persist(ctx, r))
+	id := v.RequestID
+	// Crash before POST is indistinguishable from a delayed POST on restart.
+	db, err := e.recover(ctx)
+	must(t, err)
+	r = db[string(a.UID)]
+	v = r.Entries[p.Mapping.MappingID]
+	must(t, e.refresh(ctx, db))
+	must(t, e.prepare(ctx, db, a, p, func() bool { return true }))
+	s := e.results(ctx, mapping.Request{App: a, Gateway: g}, []mapping.Plan{p}, db, mapping.Facts{}, true)
+	if len(s.Decisions) != 1 || s.Decisions[0].Reason != "ClaimCreateUnknown" || v.RequestID != id || !v.Creating {
+		t.Fatal("unknown create lost", s.Decisions)
+	}
+	x, err := e.reservation(ctx, p.Candidate)
+	must(t, err)
+	if x != nil {
+		t.Fatal("replayed POST")
+	}
+	v.Cleaning = true
+	v.withdraw(gateway.Observation{}, false)
+	if v.Withdrawn {
+		t.Fatal("lost unresolved creation")
+	}
+	// Only the original, positively correlated request can resolve the ambiguity online.
+	x = &VIPReservationClaim{ObjectMeta: meta.ObjectMeta{Name: endpointName(p.Candidate), Finalizers: []string{finalizer}, Annotations: map[string]string{unstarted: "v1", termKey: e.writer.term, purpose: r.Gateway}}, Spec: v.spec()}
+	must(t, e.Writer.Create(ctx, x))
+	must(t, e.refresh(ctx, db))
+	if v.Creating || !v.matches(x) || !v.Cleaning {
+		t.Fatal("late create did not bind for cleanup")
 	}
 }

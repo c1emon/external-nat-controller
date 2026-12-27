@@ -247,7 +247,7 @@ func setup(m ctrl.Manager, ns string, ready healthz.Checker, e *Engine, run Proc
 			b.Mappings = requests.Items
 			b.Actions = actions.Items
 			after, err := run(ctx, b)
-			if after <= 0 && (g.Name != "" || len(b.Mappings)+len(b.Actions) > 0) {
+			if err == nil && after <= 0 && (g.Name != "" || len(b.Mappings)+len(b.Actions) > 0) {
 				after = 5 * time.Minute
 			}
 			return ctrl.Result{RequeueAfter: after}, err

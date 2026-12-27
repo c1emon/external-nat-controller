@@ -12,6 +12,7 @@ import (
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	check "external-nat.clemon.icu/controller/internal/admission"
 	"external-nat.clemon.icu/controller/internal/mapping"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -92,10 +93,25 @@ func Wire(m ctrl.Manager, o Options) error {
 			}
 			done()
 		}
-		after, err := e.process(ctx, b, o)
-		if err != nil {
-			return 0, errors.New("dependencies changed or unavailable")
-		}
-		return after, nil
+		return schedule(e.process(ctx, b, o))
 	})
+}
+
+var errChanged = errors.New("dependencies changed")
+
+// Keep API response bodies out of the controller log. An error asks
+// controller-runtime to back off and must never carry RequeueAfter.
+func schedule(after time.Duration, err error) (time.Duration, error) {
+	switch {
+	case err == nil:
+		return after, nil
+	case errors.Is(err, errChanged), apierrors.IsConflict(err):
+		return time.Second, nil
+	case apierrors.IsForbidden(err), apierrors.IsUnauthorized(err):
+		return 0, errors.New("Kubernetes access denied")
+	case errors.Is(err, errSync):
+		return 0, errors.New("cannot verify controller state")
+	default:
+		return 0, errors.New("controller operation failed")
+	}
 }

@@ -58,10 +58,15 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (after time.Du
 	}
 	if b.Name == "" {
 		if e.writer != nil && e.ClaimAccess {
-			if err := e.released(ctx, db, ""); err != nil {
-				return 30 * time.Second, err
+			if e.watchReady() {
+				if err := e.released(ctx, db, ""); err != nil {
+					return 0, err
+				}
+				if err := e.resetClaims(ctx, db, e.claimsDrained); err != nil {
+					return 0, err
+				}
 			}
-			return 30 * time.Second, e.resetClaims(ctx, db, e.claimsDrained)
+			return 30 * time.Second, nil
 		}
 		if !snap.Current && snap.Source != "" {
 			return 30 * time.Second, nil

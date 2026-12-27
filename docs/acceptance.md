@@ -157,6 +157,12 @@ Controller 正式客户端使用本地 TLS 替身，插件在隔离 OPNsense 来
 - **实际 LB 接入未执行。** 真实分配、空 LB、NodePort 断开、Incus 写入恢复与地址互斥均无本阶段实测结论。联验前按[切换条件](claim-design.md#切换与待协调)锁定版本与身份，并核实 LB 初始化前误删的处理。
 - **M3 未执行。** N20 仍需在隔离环境检查旧流和新连接的实际归属。不能由本地回执或网关替身推断 B 未收到 A 的流量。
 
+### Claim 故障隔离回归
+
+- [Manager 闭环](../internal/controller/loop_test.go)中断 Claim Watch，保留 GET。验证已开放的映射在失效后撤销，监听恢复前不换号。[设备清理](../internal/controller/claim_cleanup_test.go)分别注入任期接管、待释放登记和 Release 写入被拒及释放标记损坏，检查另一端点实际收到删除，保留未交接责任并在权限恢复或标记修复后继续。[换号](../internal/controller/claim_reserve_test.go)被拒后保持原失效记录及同一待提交 ID，重读后接续。
+- [跨 Secret 更新](../internal/controller/claim_fence_test.go)分别延迟共享准备、引用的新增和移除，验证迟到的准备记录不能开放，迟到的引用增删发生版本冲突，最后一项仍能按原身份交接。
+- [混合模式](../internal/controller/claim_isolation_test.go)检查 API 不可用及只剩 Release 的公开诊断。[身份快照](../internal/controller/policy_claim_test.go)检查错误账号不落盘，纠正配置后可继续。[撤权](../internal/controller/claim_access_test.go)区分已定位的独立风险、无归属和未知风险，保留端点本身的复用限制。覆盖无日志网关、进行中的探测、网关索引先清空和风险明细超限。
+
 ## 目标网关接入
 
 

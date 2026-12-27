@@ -51,7 +51,7 @@ func mixedIndependentPlan(t *testing.T, e *Engine, p mapping.Plan) mapping.Plan 
 }
 
 func TestClaimIsolationMissingRoute(t *testing.T) {
-	e, _, a, db, p, _ := unpreparedFixture(t, "Cooperative", nil)
+	e, g, a, db, p, _ := unpreparedFixture(t, "Cooperative", nil)
 	ctx := t.Context()
 	next := mixedIndependentPlan(t, e, p)
 	p.PolicyVersion = next.PolicyVersion
@@ -60,6 +60,10 @@ func TestClaimIsolationMissingRoute(t *testing.T) {
 	current := func() bool { return true }
 	for _, plan := range []mapping.Plan{p, next} {
 		must(t, broken.prepare(ctx, db, a, plan, current))
+		status := broken.results(ctx, mapping.Request{App: a, Gateway: g}, []mapping.Plan{plan}, db, mapping.Facts{}, true)
+		if len(status.Decisions) != 1 || status.Decisions[0].Reason != "ClaimUnavailable" {
+			t.Fatal("missing API diagnostic", status.Decisions)
+		}
 		if len(db[string(a.UID)].Entries) != 0 {
 			t.Fatalf("%s prepared when the Claim API was unavailable", plan.Reservation)
 		}
@@ -67,13 +71,17 @@ func TestClaimIsolationMissingRoute(t *testing.T) {
 	// A real name miss with a successful empty list must still make progress.
 	must(t, e.prepare(ctx, db, a, next, current))
 	v := db[string(a.UID)].Entries[next.Mapping.MappingID]
+	status := broken.results(ctx, mapping.Request{App: a, Gateway: g}, []mapping.Plan{next}, db, mapping.Facts{}, true)
+	if len(status.Decisions) != 1 || status.Decisions[0].Reason != "ClaimUnavailable" {
+		t.Fatal("existing entry missing diagnostic", status.Decisions)
+	}
 	if v == nil || !e.protected(ctx, v) || broken.protected(ctx, v) {
 		t.Fatal("Independent must distinguish a missing Claim from a missing API")
 	}
 }
 
 func TestClaimIsolationSharedEndpoint(t *testing.T) {
-	e, _, a, db, p, _ := unpreparedFixture(t, "Cooperative", nil)
+	e, g, a, db, p, _ := unpreparedFixture(t, "Cooperative", nil)
 	ctx := t.Context()
 	next := mixedIndependentPlan(t, e, p)
 	p.PolicyVersion = next.PolicyVersion
@@ -121,6 +129,14 @@ func TestClaimIsolationSharedEndpoint(t *testing.T) {
 		must(t, e.prepare(ctx, db, a, next, current))
 		if len(db[string(a.UID)].Entries) != 0 || e.protected(ctx, &responsibility{Candidate: next.Candidate}) {
 			t.Fatal("Independent bypassed an outstanding Release")
+		}
+		status := e.results(ctx, mapping.Request{App: a, Gateway: g}, []mapping.Plan{next}, db, mapping.Facts{}, true)
+		if len(status.Decisions) != 1 {
+			t.Fatal("missing mode decision")
+		}
+		d := status.Decisions[0]
+		if d.Reason != "ReservationModeChangePending" || d.ReservationMode != "Cooperative" || d.DesiredMode != "Independent" {
+			t.Fatal("missing prior mode", d)
 		}
 	}
 	blocked()

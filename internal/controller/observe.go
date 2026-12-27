@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"slices"
+
 	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/mapping"
 )
@@ -25,6 +27,19 @@ func (v *responsibility) checkRisk(f mapping.Facts, current bool) {
 	o := f.Observation
 	if f.InvalidatedRead || observedRisk(o) || f.Additional != nil && observedRisk(*f.Additional) {
 		v.expireReview()
+		// A gateway may clear its index before this journal is current.
+		// Preserve the device barrier even when every deviation is scoped.
+		// Never downgrade uncertainty from a prior round or receipt.
+		keys := unsafeTargets(slices.Clone(v.ScopedRisk), f)
+		if !boundedDetail(keys) {
+			v.Unscoped = true
+		} else {
+			v.ScopedRisk = keys
+			if len(keys) > 0 && current && !f.InvalidatedRead && scopedObservation(o, f.Revision) &&
+				(f.Additional == nil || scopedObservation(*f.Additional, f.Revision)) {
+				return
+			}
+		}
 		v.RiskUnknown = true
 		return
 	}
@@ -42,6 +57,7 @@ func (v *responsibility) checkRisk(f mapping.Facts, current bool) {
 	}
 	v.Unscoped = false
 	v.RiskUnknown = false
+	v.ScopedRisk = nil
 	v.Risks = nil
 }
 

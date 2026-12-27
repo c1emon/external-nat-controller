@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"time"
 
@@ -78,6 +79,15 @@ func (e *Engine) reservation(ctx context.Context, c mapping.Candidate) (*VIPRese
 	if !e.watchReady() {
 		return nil, errSync
 	}
+	return e.readClaim(ctx, c)
+}
+
+// A failed watch must not hide a readable invalidation. Only refresh may
+// bypass the watch barrier, never admission, renewal or release.
+func (e *Engine) readClaim(ctx context.Context, c mapping.Candidate) (*VIPReservationClaim, error) {
+	if !e.ClaimAccess {
+		return nil, errSync
+	}
 	var x VIPReservationClaim
 	err := e.Reader.Get(ctx, client.ObjectKey{Name: endpointName(c)}, &x)
 	if errors.IsNotFound(err) {
@@ -92,6 +102,21 @@ func (e *Engine) reservation(ctx context.Context, c mapping.Candidate) (*VIPRese
 		return nil, errSync
 	}
 	return &x, nil
+}
+
+// A nil result only means the writer can continue. Never authorize an
+// effect from this call. Require a fresh read of the requested change.
+func (e *Engine) tryClaimUpdate(ctx context.Context, x *VIPReservationClaim) error {
+	if !e.writer.check(ctx) {
+		return errSync
+	}
+	if err := e.Writer.Update(ctx, x.DeepCopy()); err != nil {
+		slog.Warn("Claim update requires verification", "claim", x.Name)
+		if !e.writer.check(ctx) {
+			return errSync
+		}
+	}
+	return nil
 }
 
 // Called under the single writer's serialization. Never wait for LB status.
@@ -124,6 +149,18 @@ func (e *Engine) prepare(ctx context.Context, db inventory, a *api.NATMapping, p
 				v.RequestID = ref.RequestID
 				v.ReservationUID = ref.ReservationUID
 				v.ReservationGeneration = ref.ReservationGeneration
+				if ref.Owner.MappingUID != r.AppUID {
+					// A late first write is inert. A late second write can be
+					// fenced by changing the receiving Secret's version.
+					r.Join = endpointName(p.Candidate) + "/" + fresh()
+					if err = e.persist(ctx, r); err != nil {
+						return err
+					}
+					r.Join = ""
+					if !current() || !e.writer.check(ctx) {
+						return errSync
+					}
+				}
 			} else if x != nil {
 				return nil
 			}
@@ -218,9 +255,9 @@ func (e *Engine) bind(ctx context.Context, r *record, v *responsibility, x *VIPR
 			return err
 		}
 	}
-	if x.Annotations[termKey] != e.writer.term && x.Annotations[termKey] != "" && e.writer.check(ctx) {
+	if e.watchReady() && x.Annotations[termKey] != e.writer.term && x.Annotations[termKey] != "" {
 		x.Annotations[termKey] = e.writer.term
-		return e.Writer.Update(ctx, x)
+		return e.tryClaimUpdate(ctx, x)
 	}
 	return nil
 }
@@ -301,7 +338,7 @@ func (e *Engine) refresh(ctx context.Context, db inventory) error {
 			if v.Reservation != "Cooperative" {
 				continue
 			}
-			x, err := e.reservation(ctx, v.Candidate)
+			x, err := e.readClaim(ctx, v.Candidate)
 			if x != nil && err == nil {
 				if err = e.bind(ctx, r, v, x); err != nil {
 					return err
@@ -346,16 +383,21 @@ func (e *Engine) renew(ctx context.Context, r *record, v *responsibility, curren
 				return err
 			}
 		}
-		if !current() || !e.writer.check(ctx) {
+		if !current() {
 			return errSync
 		}
 		x.Spec.RequestID = v.RenewID
-		_ = e.Writer.Update(ctx, x)
+		if err := e.tryClaimUpdate(ctx, x); err != nil {
+			return err
+		}
 		x, err = e.reservation(ctx, v.Candidate)
 	}
 	spec := v.spec()
 	spec.RequestID = v.RenewID
 	if err != nil || !e.owns(x) || releasing(x) || len(x.Finalizers) != 1 || v.RenewID == "" || !spec.equal(x.Spec) || string(x.UID) != v.ReservationUID || !protectedObject(x) || !v.nextGeneration(x) {
+		return nil
+	}
+	if !e.writer.check(ctx) {
 		return errSync
 	}
 	v.renewed(x)

@@ -47,6 +47,22 @@ func (e *Engine) handoff(ctx context.Context, db inventory, r *record, v *respon
 		}
 	}
 	if !shared && v.Reservation == "Cooperative" {
+		// A receiving journal might still have an in-flight addition.
+		// Cancel it before marking Release or changing the Reserve ID.
+		for _, receiver := range db {
+			if strings.HasPrefix(receiver.Join, endpointName(v.Candidate)+"/") {
+				if !e.writer.check(ctx) {
+					return errSync
+				}
+				receiver.Join = ""
+				if err := e.persist(ctx, receiver); err != nil {
+					return err
+				}
+			}
+		}
+		if !e.sameRecords(ctx, db) {
+			return errSync
+		}
 		x, err := e.reservation(ctx, v.Candidate)
 		if err == nil && x == nil && v.ReservationUID == "" && v.Op == nil {
 			delete(r.Entries, v.Mapping.MappingID)
@@ -58,9 +74,9 @@ func (e *Engine) handoff(ctx context.Context, db inventory, r *record, v *respon
 		if x.Spec.Intent == "Release" && !v.handedOff(x, r.Gateway) || x.Spec.Intent == "Reserve" && !v.matches(x) {
 			return nil
 		}
-		if releasing(x) && releaseID(x) != "" && x.Annotations[termKey] != e.writer.term && e.writer.check(ctx) {
+		if releasing(x) && releaseID(x) != "" && x.Annotations[termKey] != e.writer.term {
 			x.Annotations[termKey] = e.writer.term
-			return e.Writer.Update(ctx, x)
+			return e.tryClaimUpdate(ctx, x)
 		}
 		if x.Annotations[termKey] != e.writer.term {
 			return nil
@@ -73,21 +89,24 @@ func (e *Engine) handoff(ctx context.Context, db inventory, r *record, v *respon
 			if !releasing(x) {
 				x.Annotations[purpose] = r.Gateway
 				x.Annotations[releaseKey] = string(x.UID) + "/" + v.RequestID + "/" + fresh()
-				if !e.writer.check(ctx) {
-					return errSync
-				}
-				return e.Writer.Update(ctx, x)
+				return e.tryClaimUpdate(ctx, x)
 			}
 			id := releaseID(x)
-			if id == "" || x.Annotations[purpose] != r.Gateway || !e.sameRecords(ctx, db) || !e.writer.check(ctx) {
+			if id == "" || x.Annotations[purpose] != r.Gateway {
+				slog.Warn("Invalid Claim release marker; retaining journal", "claim", x.Name)
+				return nil
+			}
+			if !e.sameRecords(ctx, db) {
 				return errSync
 			}
 			x.Spec.Intent = "Release"
 			x.Spec.RequestID = id
-			_ = e.Writer.Update(ctx, x)
+			if err := e.tryClaimUpdate(ctx, x); err != nil {
+				return err
+			}
 			x, err = e.reservation(ctx, v.Candidate)
 			if err != nil || x == nil {
-				return errSync
+				return nil
 			}
 		}
 		if !e.owns(x) || x.Annotations[termKey] != e.writer.term || !v.handedOff(x, r.Gateway) {

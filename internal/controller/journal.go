@@ -31,6 +31,7 @@ type responsibility struct {
 	Unscoped               bool           `json:",omitempty"`
 	Review                 *cleanupReview `json:",omitempty"`
 	RiskUnknown            bool
+	ScopedRisk             []string `json:",omitempty"`
 	RetryAfter             time.Time
 	Rejection              string
 	Phase, EndpointVersion string
@@ -54,6 +55,7 @@ type responsibility struct {
 }
 
 type journal struct {
+	Join                                         string `json:",omitempty"`
 	Deletion                                     string
 	Format                                       int
 	UID, AppUID, Gateway, GatewayUID, Connection string

@@ -2,9 +2,12 @@ package controller
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	api "external-nat.clemon.icu/controller/api/v1alpha1"
 
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -146,9 +149,26 @@ func (e *Engine) claimsDrained(ctx context.Context, db inventory) bool {
 	if !e.ClaimAccess || !e.watchReady() {
 		return false
 	}
+	independent := map[string]bool{}
 	for _, r := range db {
 		for _, v := range r.Entries {
-			if v.Reservation == "Cooperative" || v.RiskUnknown || affectsEndpoint(v, "*") {
+			if v.Reservation != "Independent" || v.RiskUnknown {
+				return false
+			}
+			for _, risk := range v.Risks {
+				if !scopedRisk(risk) {
+					return false
+				}
+			}
+			independent[endpointName(v.Candidate)] = true
+		}
+	}
+	// Only a risk positively scoped to an independent journal may remain.
+	// It still blocks normal endpoint reuse.
+	blocks := func(k string) bool { return !independent[k] }
+	for _, r := range db {
+		for _, v := range r.Entries {
+			if affectedBy(v, blocks) {
 				return false
 			}
 		}
@@ -162,6 +182,8 @@ func (e *Engine) claimsDrained(ctx context.Context, db inventory) bool {
 			return false
 		}
 	}
-	return e.endpointSafe(ctx, "*") && e.sameRecords(ctx, db) && e.writer.check(ctx)
+	return e.gatewayRisksClear(ctx, func(s api.NATGatewayStatus) bool {
+		return s.PendingRound != "" || s.ClaimDrainBlocked || slices.ContainsFunc(s.UnsafeEndpoints, blocks)
+	}) && e.sameRecords(ctx, db) && e.writer.check(ctx)
 }
 func (e *Engine) watchReady() bool { return !e.EnforceClaims || e.claimSynced.Load() }

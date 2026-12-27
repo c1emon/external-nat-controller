@@ -200,11 +200,15 @@ func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping
 		}
 		m := p.Mapping
 		if rec == nil || rec.Entries[m.MappingID] == nil {
-			if p.Action == mapping.Add && p.Reservation == "Cooperative" && decision.DesiredMode == "" && p.Reason != "Denied" {
-				if !e.canReserve(ctx, p.Candidate, target(r.App)) {
+			if p.Action == mapping.Add && (p.Reservation == "Cooperative" || p.Reservation == "Independent" && e.ClaimAccess) && decision.DesiredMode == "" && p.Reason != "Denied" {
+				if p.Reservation == "Cooperative" && !e.canReserve(ctx, p.Candidate, target(r.App)) {
 					decision.Reason = "ClaimOwnerUnknown"
 				} else if x, err := e.reservation(ctx, p.Candidate); err != nil {
 					decision.Reason = "ClaimUnavailable"
+				} else if x != nil && p.Reservation == "Independent" && e.owns(x) {
+					decision.ReservationMode = "Cooperative"
+					decision.DesiredMode = "Independent"
+					decision.Reason = "ReservationModeChangePending"
 				} else if x != nil {
 					if ref, ok := db.share(p.Candidate); !ok || ref == nil || !e.owns(x) || !ref.matches(x) {
 						decision.Reason = "ClaimConflict"
@@ -233,7 +237,7 @@ func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping
 			decision.Eligible = "True"
 		}
 		v.projectReason(decision, f)
-		if v.Reservation == "Cooperative" && reason != "" && decision.DesiredMode == "" && p.Reason != "Denied" {
+		if (v.Reservation == "Cooperative" || e.ClaimAccess && strings.HasPrefix(reason, "Claim")) && reason != "" && decision.DesiredMode == "" && p.Reason != "Denied" {
 			decision.Reason = reason
 			if strings.HasPrefix(reason, "ClaimRejected") || reason == "ClaimInvalidated" {
 				decision.Eligible = "False"

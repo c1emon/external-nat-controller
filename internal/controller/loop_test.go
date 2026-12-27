@@ -13,21 +13,50 @@ import (
 	"net/http"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+// Interrupt only the Claim stream. Direct GET and LIST remain available.
+type claimWatchFault struct {
+	blocked, denied atomic.Bool
+	stream          atomic.Pointer[context.CancelFunc]
+}
+
+type watchTransport struct {
+	http.RoundTripper
+	*claimWatchFault
+}
+
+func (w watchTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(req.URL.Path, "/vipreservationclaims") && req.URL.Query().Get("watch") == "true" {
+		if w.blocked.Load() {
+			w.denied.Store(true)
+			return nil, context.Canceled
+		}
+		ctx, cancel := context.WithCancel(req.Context())
+		w.stream.Store(&cancel)
+		req = req.Clone(ctx)
+	}
+	return w.RoundTripper.RoundTrip(req)
+}
 
 func TestClosedLoop(t *testing.T) {
 	for _, mode := range []string{"Independent", "Cooperative"} {
 		t.Run(mode, func(t *testing.T) {
 			claims := mode == "Cooperative"
 			cfg, c := localAPIAt(t, "", claims)
-			seedSnapshot(t, c, claims)
+			seedSnapshot(t, c, false)
 			ctx := t.Context()
 			cfg.QPS = 500
 			cfg.Burst = 500
 			controllerCfg := fixtureManagerConfig(t, cfg, claims)
+			var fault claimWatchFault
+			if claims {
+				controllerCfg.Wrap(func(rt http.RoundTripper) http.RoundTripper { return watchTransport{rt, &fault} })
+			}
 			d := gatewaytest.New()
 			var offline atomic.Bool
 			var failed atomic.Int32
@@ -150,7 +179,22 @@ func TestClosedLoop(t *testing.T) {
 					t.Fatal("replayed")
 				}
 				oldRequest := x.Spec.RequestID
+				fault.blocked.Store(true)
+				cancel := fault.stream.Load()
+				if cancel == nil {
+					t.Fatal("no active Claim stream")
+				}
+				(*cancel)()
+				eventually(t, "Claim watch down", fault.denied.Load)
+				if !reserve("Reserve") {
+					t.Fatal("lost reservation")
+				}
 				signal("Invalidated", 0)
+				eventually(t, "withdraw through direct GET", func() bool { return count() == 2 })
+				if !reserve("Reserve") || x.Spec.RequestID != oldRequest {
+					t.Fatal("renewal without watch")
+				}
+				fault.blocked.Store(false)
 				eventually(t, "invalidation withdraws without app deletion", func() bool { return count() == 2 && reserve("Reserve") && x.Spec.RequestID != oldRequest })
 			}
 			if mode == "Independent" && count() != 1 {

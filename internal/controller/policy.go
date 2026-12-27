@@ -2,10 +2,12 @@ package controller
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"sync"
 
 	"external-nat.clemon.icu/controller/internal/mapping"
+	auth "k8s.io/api/authentication/v1"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -129,6 +131,15 @@ func (s *Store) sync(ctx context.Context, guard func(Snapshot) bool) Snapshot {
 		if next.Cooperative() {
 			if !s.ClaimAccess {
 				return out
+			}
+			// Verify the API client's actual identity before pinning it. A
+			// typo must not require a manual edit to the durable snapshot.
+			if requester == noClaims || out.Policy == nil {
+				var review auth.SelfSubjectReview
+				if s.Writer.Create(ctx, &review) != nil || review.Status.UserInfo.Username != s.Controller {
+					slog.Warn("Cannot verify configured Claim requester against API identity")
+					return out
+				}
 			}
 			requester = s.Controller
 		}

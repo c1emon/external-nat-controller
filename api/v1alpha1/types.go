@@ -89,6 +89,7 @@ type Isolation struct {
 type NATGatewayStatus struct {
 	RetirementScope    []string           `json:"retirementScope,omitempty"`
 	UnsafeEndpoints    []string           `json:"unsafeEndpoints,omitempty"`
+	ClaimDrainBlocked  bool               `json:"claimDrainBlocked,omitempty"`
 	RetirementUID      string             `json:"retirementUID,omitempty"`
 	RoundTerm          string             `json:"roundTerm,omitempty"`
 	Isolation          *Isolation         `json:"isolation,omitempty"`

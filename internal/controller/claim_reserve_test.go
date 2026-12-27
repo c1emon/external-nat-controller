@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/mapping"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -122,8 +123,31 @@ func TestClaimReserveRenewReceipt(t *testing.T) {
 		}
 	}
 	receipt("Invalidated", "", id, x.Generation)
+	var cm core.ConfigMap
+	must(t, e.Reader.Get(ctx, client.ObjectKey{Namespace: e.Namespace, Name: SnapshotName}, &cm))
+	cm.Data[claimRequesterKey] = e.Controller
+	must(t, e.Client.Update(ctx, &cm))
+	denied := &deniedClaimUpdates{Writer: e.Writer}
+	engine := claimSweepEngine(e, denied)
+	engine.EnforceClaims = true
+	// Exercise a full handoff decision after withdrawal, while GET is
+	// available but the watch is not synchronized.
+	must(t, engine.handoff(ctx, db, r, v, gateway.Observation{}, current))
+	if denied.attempts != 0 || v.RenewID != "" {
+		t.Fatal("started renewal before watch synchronization")
+	}
+	engine.claimSynced.Store(true)
+	must(t, engine.handoff(ctx, db, r, v, gateway.Observation{}, current))
+	retry := v.RenewID
+	if denied.attempts != 1 || retry == "" || !v.Invalidated || v.RequestID != id {
+		t.Fatal("lost renewal after rejected update")
+	}
+	db, err = e.recover(ctx)
+	must(t, err)
+	r = db[string(a.UID)]
+	v = r.Entries[p.Mapping.MappingID]
 	must(t, e.renew(ctx, r, v, current))
-	if v.RequestID == id || v.Invalidated || e.protected(ctx, v) {
+	if v.RequestID != retry || v.RequestID == id || v.Invalidated || e.protected(ctx, v) {
 		t.Fatal("renewal must start a fresh unconfirmed request")
 	}
 }

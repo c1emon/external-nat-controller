@@ -20,13 +20,43 @@ func deviationTarget(d gateway.Deviation) string {
 	return endpointName(mapping.Candidate{Mapping: gateway.Mapping{TargetAddress: *d.TargetAddress, TargetPort: *d.TargetPort, Protocol: *d.Protocol}})
 }
 
+func scopedRisk(r gateway.Risk) bool {
+	if r.Scope != "Mappings" || len(r.MappingIDs) == 0 || len(r.Deviations) == 0 {
+		return false
+	}
+	return !slices.ContainsFunc(r.Deviations, func(d gateway.Deviation) bool { return !endpointKey.MatchString(deviationTarget(d)) })
+}
+
+func scopedObservation(o gateway.Observation, revision string) bool {
+	if o.Revision == nil || *o.Revision != revision || !gateway.ValidVersion(revision) || !mapping.CompleteCoverage(o.Coverage) || !o.Protection.Complete {
+		return false
+	}
+	for _, r := range o.Risks {
+		if !scopedRisk(r) {
+			return false
+		}
+	}
+	for _, m := range o.Mappings {
+		for _, d := range m.Deviations {
+			if deviationTarget(d) == "*" {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func affectsEndpoint(v *responsibility, name string) bool {
-	if v.Unscoped {
+	return affectedBy(v, func(k string) bool { return name == "*" || k == "*" || k == name })
+}
+
+func affectedBy(v *responsibility, blocks func(string) bool) bool {
+	if v.Unscoped || slices.ContainsFunc(v.ScopedRisk, blocks) {
 		return true
 	}
 	matches := func(d gateway.Deviation) bool {
 		k := deviationTarget(d)
-		return k != "" && (name == "*" || k == "*" || k == name)
+		return k != "" && blocks(k)
 	}
 	if slices.ContainsFunc(v.Deviations, matches) {
 		return true
@@ -44,7 +74,18 @@ func trackUnsafe(g *api.NATGateway, f mapping.Facts) {
 	var keys []string
 	if f.InvalidatedRead || !clearView(f.Observation) || f.Observation.Revision == nil || *f.Observation.Revision != f.Revision {
 		keys = slices.Clone(g.Status.UnsafeEndpoints)
+	} else if gateway.ValidVersion(f.Revision) {
+		g.Status.ClaimDrainBlocked = false
 	}
+	for _, o := range []*gateway.Observation{&f.Observation, f.Additional} {
+		if o != nil && slices.ContainsFunc(o.Risks, func(r gateway.Risk) bool { return !scopedRisk(r) }) {
+			g.Status.ClaimDrainBlocked = true
+		}
+	}
+	g.Status.UnsafeEndpoints = unsafeTargets(keys, f)
+}
+
+func unsafeTargets(keys []string, f mapping.Facts) []string {
 	add := func(ds []gateway.Deviation) {
 		for _, d := range ds {
 			if k := deviationTarget(d); k != "" {
@@ -64,10 +105,14 @@ func trackUnsafe(g *api.NATGateway, f mapping.Facts) {
 		}
 	}
 	slices.Sort(keys)
-	g.Status.UnsafeEndpoints = slices.Compact(keys)
+	return slices.Compact(keys)
 }
 
 func (e *Engine) endpointSafe(ctx context.Context, name string) bool {
+	return e.gatewayRisksClear(ctx, endpointFilter(name))
+}
+
+func (e *Engine) gatewayRisksClear(ctx context.Context, blocks func(api.NATGatewayStatus) bool) bool {
 	if e.writer == nil {
 		return true
 	}
@@ -76,7 +121,7 @@ func (e *Engine) endpointSafe(ctx context.Context, name string) bool {
 		return false
 	}
 	for _, g := range list.Items {
-		if e.unresolvedEndpoint(g.Status, name) {
+		if e.unresolvedRisk(g.Status, blocks) {
 			return false
 		}
 	}
@@ -85,9 +130,19 @@ func (e *Engine) endpointSafe(ctx context.Context, name string) bool {
 
 var endpointKey = regexp.MustCompile("^" + claimPrefix + "[0-9a-f]{56}$")
 
+func endpointFilter(name string) func(api.NATGatewayStatus) bool {
+	return func(s api.NATGatewayStatus) bool {
+		return slices.ContainsFunc(s.UnsafeEndpoints, func(k string) bool { return name == "*" || k == name || !endpointKey.MatchString(k) })
+	}
+}
+
+func (e *Engine) unresolvedEndpoint(s api.NATGatewayStatus, name string) bool {
+	return e.unresolvedRisk(s, endpointFilter(name))
+}
+
 // During a failed status CAS the most recent negative observation
 // may only exist in the pending closure. Across terms its scope is lost.
-func (e *Engine) unresolvedEndpoint(s api.NATGatewayStatus, name string) bool {
+func (e *Engine) unresolvedRisk(s api.NATGatewayStatus, blocks func(api.NATGatewayStatus) bool) bool {
 	if s.PendingRound != "" {
 		if s.RoundTerm != e.writer.term {
 			return true
@@ -96,13 +151,13 @@ func (e *Engine) unresolvedEndpoint(s api.NATGatewayStatus, name string) bool {
 			if f := raw.(closure).observed; f != nil {
 				pending := api.NATGateway{Status: s}
 				trackUnsafe(&pending, *f)
-				if name == "*" && len(pending.Status.UnsafeEndpoints) > 0 || slices.Contains(pending.Status.UnsafeEndpoints, "*") || slices.Contains(pending.Status.UnsafeEndpoints, name) {
+				if blocks(pending.Status) {
 					return true
 				}
 			}
 		}
 	}
-	return slices.ContainsFunc(s.UnsafeEndpoints, func(k string) bool { return name == "*" || k == name || !endpointKey.MatchString(k) })
+	return blocks(s)
 }
 func (v *responsibility) unusedIndependent(s Snapshot) bool {
 	if !s.Current || s.Policy == nil || v.Reservation != "Independent" || v.Op != nil || v.Base != "" || v.Version != "" || v.risky() {

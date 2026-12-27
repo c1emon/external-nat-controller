@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"external-nat.clemon.icu/controller/internal/mapping"
+	auth "k8s.io/api/authentication/v1"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -17,11 +18,36 @@ const (
 	mixedPolicy       = "defaultFamilies: [IPv4]\nvipReservation: {default: Independent, byClass: {incus-lb.clemon.icu/ovn: Cooperative}}"
 )
 
+type policyIdentity struct{ client.Writer }
+
+func (w policyIdentity) Create(ctx context.Context, obj client.Object, opts ...client.CreateOption) error {
+	if review, ok := obj.(*auth.SelfSubjectReview); ok {
+		review.Status.UserInfo.Username = policySA
+		return nil
+	}
+	return w.Writer.Create(ctx, obj, opts...)
+}
+
 func claimStore(marker string) (*Store, client.Client) {
 	source := &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Namespace: "system", Name: PolicyName, UID: "src"}, Data: map[string]string{"policy.yaml": independentPolicy}}
 	seed := &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Namespace: "system", Name: SnapshotName, UID: "saved"}, Data: map[string]string{claimRequesterKey: marker}}
 	c := fake.NewClientBuilder().WithObjects(source, seed).Build()
-	return &Store{Reader: c, Writer: c, Namespace: "system", EnforceClaims: true, Controller: policySA}, c
+	return &Store{Reader: c, Writer: policyIdentity{c}, Namespace: "system", EnforceClaims: true, Controller: policySA}, c
+}
+
+func TestClaimRequesterTypo(t *testing.T) {
+	s, c := claimStore(noClaims)
+	s.ClaimAccess = true
+	s.Controller = policySA + "-typo"
+	changeClaimConfig(t, c, PolicyName, "policy.yaml", mixedPolicy)
+	commit := func() Snapshot { return s.sync(t.Context(), func(Snapshot) bool { return true }) }
+	if commit().Current || s.Read(t.Context()).claimRequester != noClaims {
+		t.Fatal("persisted unverified requester")
+	}
+	s.Controller = policySA
+	if st := commit(); !st.Current || st.claimRequester != policySA {
+		t.Fatal("correction could not activate cooperation")
+	}
 }
 
 func changeClaimConfig(t *testing.T, c client.Client, name, key, value string) {

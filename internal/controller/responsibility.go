@@ -40,7 +40,7 @@ func (v *responsibility) withdraw(o gateway.Observation, exclusive bool) {
 }
 
 func (v *responsibility) risky() bool {
-	return v.Unscoped || v.RiskUnknown || len(v.Risks) > 0 || unresolved(v.Deviations)
+	return v.Unscoped || v.RiskUnknown || len(v.ScopedRisk) > 0 || len(v.Risks) > 0 || unresolved(v.Deviations)
 }
 
 // Bound growth after write-ahead registration: two version strings, one

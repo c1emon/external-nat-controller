@@ -13,6 +13,7 @@ import (
 	"time"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	auth "k8s.io/api/authentication/v1"
 	coord "k8s.io/api/coordination/v1"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -59,6 +60,9 @@ func Endpoint(s api.NATGatewaySpec) string {
 }
 func NewManager(cfg *rest.Config, ns, probe string, w webhook.Server) (ctrl.Manager, error) {
 	s := runtime.NewScheme()
+	if err := auth.AddToScheme(s); err != nil {
+		return nil, err
+	}
 	s.AddKnownTypes(claimGV, &VIPReservationClaim{}, &VIPReservationClaimList{})
 	meta.AddToGroupVersion(s, claimGV)
 	if err := api.AddToScheme(s); err != nil {

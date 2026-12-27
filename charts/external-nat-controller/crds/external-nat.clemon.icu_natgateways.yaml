@@ -213,6 +213,8 @@ spec:
               allUntil:
                 format: date-time
                 type: string
+              claimDrainBlocked:
+                type: boolean
               compatibility:
                 type: string
               conditions:

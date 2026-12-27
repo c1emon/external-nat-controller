@@ -20,10 +20,15 @@ type delayJournalUpdate struct {
 	client.Writer
 	key     client.ObjectKey
 	pending *core.Secret
+	skip    int
 }
 
 func (w *delayJournalUpdate) Update(ctx context.Context, obj client.Object, opts ...client.UpdateOption) error {
 	if s, ok := obj.(*core.Secret); ok && client.ObjectKeyFromObject(s) == w.key {
+		if w.skip > 0 {
+			w.skip--
+			return w.Writer.Update(ctx, obj, opts...)
+		}
 		w.pending = s.DeepCopy()
 		return context.DeadlineExceeded
 	}
@@ -91,5 +96,63 @@ func TestClaimHandoffFencesDelayedRemoval(t *testing.T) {
 	must(t, err)
 	if len(ra.Entries) != 0 || after == nil || after.UID != x.UID || !v.handedOff(after, g.Name) {
 		t.Fatal("last reference did not hand off to Release")
+	}
+}
+
+func TestClaimHandoffFencesDelayedAddition(t *testing.T) {
+	for skip, stage := range []string{"preparation", "reference"} {
+		t.Run(stage, func(t *testing.T) {
+			e, g, a, db, p, _ := fixture(t, "Cooperative")
+			ctx := t.Context()
+			h := &api.NATGateway{ObjectMeta: meta.ObjectMeta{Name: "other"}, Spec: g.Spec}
+			h.Spec.Host = "other.invalid"
+			must(t, e.Client.Create(ctx, h))
+			must(t, e.mark(ctx, h, true))
+			identity(h)
+			must(t, e.Client.Status().Update(ctx, h))
+			b := &api.NATMapping{ObjectMeta: meta.ObjectMeta{Name: "second", Namespace: a.Namespace}, Spec: a.Spec}
+			b.Spec.Gateway = api.Name(h.Name)
+			must(t, e.Client.Create(ctx, b))
+			must(t, e.start(ctx, b, h, db, 2))
+
+			q := p
+			q.Owner.MappingUID, q.Owner.GatewayUID, q.Owner.GroupID = string(b.UID), string(h.UID), h.Status.ExternalIPGroups[0].GroupID
+			q.Mapping.ExternalPort++
+			var err error
+			q.Mapping, err = mapping.Identify(q.Owner, q.Mapping)
+			must(t, err)
+			w := &delayJournalUpdate{skip: skip, Writer: e.Writer, key: client.ObjectKeyFromObject(db[string(b.UID)].secret)}
+			if claimSweepEngine(e, w).prepare(ctx, db, b, q, func() bool { return true }) == nil || w.pending == nil {
+				t.Fatal("no delay")
+			}
+			pending, err := decode(w.pending)
+			must(t, err)
+			if len(pending.Entries) != skip || (pending.Join != "") != (skip == 0) {
+				t.Fatal("unexpected stage of shared journal write")
+			}
+			db, err = e.recover(ctx)
+			must(t, err)
+			r := db[string(a.UID)]
+			v := r.Entries[p.Mapping.MappingID]
+			v.Cleaning = true
+			v.withdraw(gateway.Observation{}, true)
+			must(t, e.persist(ctx, r))
+			must(t, e.handoff(ctx, db, r, v, gateway.Observation{}, nil))
+			if skip == 0 {
+				// A late preparation can land but has no reference or dispatch authority.
+				must(t, e.Client.Update(ctx, w.pending))
+			} else if err := e.Client.Update(ctx, w.pending); !apierrors.IsConflict(err) {
+				t.Fatalf("late addition was not fenced: %v", err)
+			}
+			db, err = e.recover(ctx)
+			must(t, err)
+			r = db[string(a.UID)]
+			must(t, e.handoff(ctx, db, r, r.Entries[p.Mapping.MappingID], gateway.Observation{}, nil))
+			x, err := e.reservation(ctx, p.Candidate)
+			must(t, err)
+			if len(r.Entries) != 0 || len(db[string(b.UID)].Entries) != 0 || x == nil || !v.handedOff(x, g.Name) {
+				t.Fatal("original gateway did not finish release")
+			}
+		})
 	}
 }

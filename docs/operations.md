@@ -406,3 +406,9 @@ entry-02  incident-102  已拒绝，异常已过期
 全新部署且确认无历史责任时，在控制器命名空间仅首次创建配置快照，例如 `kubectl -n external-nat-system create configmap external-nat-policy-snapshot --from-literal=claimRequester=none`。该快照后续由控制器独占更新。已有环境先按[切换要求](claim-design.md#切换与待协调)核清旧责任，保留原快照和撤权依据，仅在核清后按原版本初始化字段。禁止用这一命令修复丢失的历史。
 
 纯独立部署默认关闭 Claim 访问。需要协作时先按 LB 同版说明验证消费者补丁、策略及 Deny Binding，再按实际身份单独应用[最小授权示例](../config/examples/claim-consumer.yaml)，启用 `--claim-access --controller-user=system:serviceaccount:external-nat-system:external-nat-controller`。所有副本共用同一身份和[策略](api.md#策略-configmap)。保持访问直至旧申请、风险和交接全部核清，确认快照 claimRequester 已回到 none 后再关闭开关并撤销专用授权。授权不包含 LB 的状态、CRD、准入和批量删除。正常命令不开放设备写入。
+
+首次启用协作时，控制器通过 `authentication.k8s.io/v1` 的 `SelfSubjectReview` 核实当前客户端用户名。部署前以实际身份执行 `kubectl auth whoami`，核对用户名与配置，确保允许创建 `selfsubjectreviews`。若核验失败，先修复身份或自检权限，再等待控制器重试。纯独立部署无需此项检查。
+
+已绑定的快照不会随参数变更自动换人。旧快照中的身份若有误，先停止新增并隔离旧写入者。能恢复原身份时，用原身份和权限清理至标记回到 `none`。原身份无法恢复时，管理员须核对所有历史身份、Claim、映射 Secret、未决操作与设备风险。仅在已证明无遗留责任且策略为全独立后，按原 UID 和 resourceVersion 条件修复快照中的 `claimRequester` 为 `none`，保留其他字段。发生冲突须重新核查。无法证明时保持阻塞，不删除快照或强制解除保护。
+
+升级本版本前先更新 NATGateway CRD，确认 status.claimDrainBlocked 字段可持久化。该字段记录没有目标明细等无法归属的网关风险，阻止撤销 Claim 权限和删除或迁移网关。旧版运行期间没有记录的风险需在撤权前逐网关完成有效的完整观察。不要手工清空风险标记。

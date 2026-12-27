@@ -139,7 +139,7 @@ func (l *labM2) preflight() {
 	m := gateway.Mapping{MappingID: "probe-a", Interface: "wan", Family: "IPv4", Mode: "DNAT", Protocol: "TCP", AddressType: "Static", ExternalAddress: wan, ExternalPort: 8443, TargetAddress: vipA, TargetPort: 443}
 	f := probe(l.ctx, l.device, []mapping.Request{{Choices: []mapping.Choice{{Options: []mapping.Candidate{{Mapping: m}}}}}})
 	cap := f.Capabilities
-	if f.Reason != "" || cap.PluginVersion != "0.6.7" || cap.PlatformVersion != "26.7" || cap.Compatibility != "Full" || !profile(cap) || !slices.Equal(cap.Permissions, []string{"Read", "Write"}) || !f.Available[wan] || f.Decisions[m.MappingID] != "Allow" || cap.Limits.MaxEndpoints != 1 || cap.Limits.MaxMappings != 1 {
+	if f.Reason != "" || cap.PluginVersion != "0.6.7" || cap.PlatformVersion != "26.7" || cap.Compatibility != "Full" || !cap.Supports(m) || !slices.Equal(cap.Permissions, []string{"Read", "Write"}) || !f.Available[wan] || f.Decisions[m.MappingID] != "Allow" || cap.Limits.MaxEndpoints != 1 || cap.Limits.MaxMappings != 1 {
 		l.Log("health", f.Status.Health, "protected", gatewayProtectionActive(f.Status.Protection), gatewayProtectionActive(f.Observation.Protection), "coverage", f.Observation.Coverage)
 		l.Fatalf("preflight reason=%q compatibility=%q available=%v decision=%q", f.Reason, cap.Compatibility, f.Available[wan], f.Decisions[m.MappingID])
 	}

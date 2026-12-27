@@ -107,7 +107,7 @@ func (j journal) valid() bool {
 		}
 		m, err := mapping.Identify(v.Owner, v.Mapping)
 		if err != nil || id != m.MappingID || id != v.Mapping.MappingID ||
-			m.Mode != "DNAT" || m.Family != "IPv4" || m.Protocol != "TCP" || m.AddressType != "Static" {
+			m.Mode != "DNAT" || m.Family != "IPv4" || (m.Protocol != "TCP" && m.Protocol != "UDP") || m.AddressType != "Static" {
 			return false
 		}
 		if v.Version != "" && (!gateway.ValidVersion(v.Base) || !gateway.ValidVersion(v.Version) || gateway.Compare(v.Version, v.Base) <= 0) ||

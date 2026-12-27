@@ -30,6 +30,14 @@ func Compare(a, b string) int {
 func textOK(s string) bool {
 	return s != "" && utf8.ValidString(s) && strings.IndexFunc(s, unicode.IsControl) < 0
 }
+
+func (p Profile) Matches(m Mapping) bool {
+	return p.Family == m.Family && p.Protocol == m.Protocol && p.Mode == m.Mode && p.AddressType == m.AddressType
+}
+
+func (c Capabilities) Supports(m Mapping) bool {
+	return slices.ContainsFunc(c.Profiles, func(p Profile) bool { return p.Matches(m) })
+}
 func ip(s, family string) bool {
 	a, e := netip.ParseAddr(s)
 	return e == nil && a.Zone() == "" && !a.Is4In6() && a.Is4() == (family == "IPv4")

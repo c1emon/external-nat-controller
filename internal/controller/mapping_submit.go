@@ -54,6 +54,9 @@ func (e *Engine) submit(ctx context.Context, cl *gateway.Client, g *api.NATGatew
 	op := &operation{ID: fresh(), Term: e.writer.term, Round: g.Status.PendingRound, Expected: f.Revision, Pending: true}
 	previous := v.Op
 	if create {
+		if !f.Capabilities.Supports(v.Mapping) {
+			return nil
+		}
 		restore := v.Version != ""
 		if restore && (!v.restorable(f) || previous.RetryAfter.After(time.Now())) {
 			return nil

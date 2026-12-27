@@ -30,7 +30,7 @@ func shareSupported(a, b Candidate, c gateway.Capabilities) bool {
 		kind = "Addresses"
 	}
 	for _, p := range c.Profiles {
-		if p.Family == "IPv4" && p.Protocol == "TCP" && p.Mode == "DNAT" && p.AddressType == "Static" && slices.Contains(p.MultipleExternalEntries, kind) {
+		if p.Matches(x) && p.Matches(y) && slices.Contains(p.MultipleExternalEntries, kind) {
 			return true
 		}
 	}
@@ -83,7 +83,7 @@ func (in Input) uncertainConflict(v Candidate) bool {
 			return true
 		}
 		for _, g := range r.App.Spec.Mappings {
-			if len(g.Protocols) > 0 && !slices.Contains(g.Protocols, "TCP") {
+			if len(g.Protocols) > 0 && !slices.Contains(g.Protocols, api.Protocol(m.Protocol)) {
 				continue
 			}
 			if len(g.Families) > 0 && !slices.Contains(g.Families, "IPv4") {
@@ -93,7 +93,7 @@ func (in Input) uncertainConflict(v Candidate) bool {
 			if group.Name == "" {
 				continue
 			}
-			a := Access{Namespace: r.App.Namespace, Protocol: "TCP", Mode: "DNAT", Group: string(group.Name)}
+			a := Access{Namespace: r.App.Namespace, Protocol: m.Protocol, Mode: "DNAT", Group: string(group.Name)}
 			if g.ServicePorts != nil {
 				if n, p, _ := Ports(g.ServicePorts.String()); n == 1 {
 					a.Service = p

@@ -19,7 +19,7 @@ func (v *responsibility) claimSpec() VIPReservationClaimSpec {
 
 func (s VIPReservationClaimSpec) validTarget() bool {
 	ip, err := netip.ParseAddr(s.VIP)
-	return err == nil && ip.Is4() && ip.String() == s.VIP && s.Protocol == "TCP" && s.ServicePort > 0 && s.ServicePort <= 65535 &&
+	return err == nil && ip.Is4() && ip.String() == s.VIP && (s.Protocol == "TCP" || s.Protocol == "UDP") && s.ServicePort > 0 && s.ServicePort <= 65535 &&
 		s.LoadBalancerClass == mapping.IncusClass && s.RequireAllocated && s.ReleasePolicy == "Explicit" &&
 		s.ServiceRef != nil && s.ServiceRef.Namespace != "" && s.ServiceRef.Name != "" && s.ServiceRef.UID != "" && s.Requester != "" && s.RequestID != ""
 }

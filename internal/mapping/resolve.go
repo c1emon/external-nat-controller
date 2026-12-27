@@ -17,11 +17,12 @@ type Candidate struct {
 	Group       api.GroupName
 }
 type Choice struct {
-	Index   int
-	Options []Candidate
-	Reason  string
-	Count   int
-	missing *missingVIP
+	Index    int
+	Protocol string // Public when requested explicitly or locally authorized.
+	Options  []Candidate
+	Reason   string
+	Count    int
+	missing  *missingVIP
 }
 
 // A missing VIP is never an option for checks or writes. Keep just the
@@ -59,6 +60,18 @@ type Request struct {
 // The admission envelope reserves 256 bytes per result within 1 MiB.
 const MaxChoices = 4096
 
+type portErrorKey struct {
+	ip       netip.Addr
+	port     int32
+	protocol string
+}
+
+func hasServicePort(svc *core.Service, port uint16, protocol string) bool {
+	return slices.ContainsFunc(svc.Spec.Ports, func(v core.ServicePort) bool {
+		return v.Port == int32(port) && string(v.Protocol) == protocol
+	})
+}
+
 func (r *Request) Resolve() {
 	r.Choices = nil
 	if Count(r.App.Spec, r.Policy) > MaxChoices {
@@ -84,23 +97,23 @@ func (r *Request) Resolve() {
 	// Bound the intermediate alternatives independently of the final
 	// logical count. Multiple VIPs can compete for one result slot.
 	budget := MaxChoices
-	errors := map[netip.Addr]map[uint16]bool{}
+	errors := map[portErrorKey]bool{}
 	for _, entry := range r.Service.Status.LoadBalancer.Ingress {
 		ip, err := netip.ParseAddr(entry.IP)
 		if err != nil || !ip.Is4() {
 			continue
 		}
 		for _, port := range entry.Ports {
-			if port.Protocol == "TCP" && port.Error != nil && *port.Error != "" {
-				if errors[ip] == nil {
-					errors[ip] = map[uint16]bool{}
-				}
-				errors[ip][uint16(port.Port)] = true
+			if port.Error != nil && *port.Error != "" {
+				errors[portErrorKey{ip, port.Port, string(port.Protocol)}] = true
 			}
 		}
 	}
 	for i, g := range r.App.Spec.Mappings {
-		add := func(reason string) { r.Choices = append(r.Choices, Choice{Index: i, Reason: reason, Count: 1}) }
+		var explicit string
+		add := func(reason string) {
+			r.Choices = append(r.Choices, Choice{Index: i, Protocol: explicit, Reason: reason, Count: 1})
+		}
 		var port, external uint16
 		ns, ne := 1, 1
 		if g.ServicePorts != nil {
@@ -147,11 +160,14 @@ func (r *Request) Resolve() {
 			return
 		}
 		for _, proto := range protocols {
-			if proto != "TCP" {
+			if len(g.Protocols) > 0 {
+				explicit = string(proto)
+			}
+			if proto != "TCP" && proto != "UDP" {
 				add("UnsupportedFeature")
 				continue
 			}
-			if !slices.ContainsFunc(r.Service.Spec.Ports, func(v core.ServicePort) bool { return v.Port == int32(port) && v.Protocol == "TCP" }) {
+			if !hasServicePort(r.Service, port, string(proto)) {
 				add("MissingPort")
 				continue
 			}
@@ -159,8 +175,12 @@ func (r *Request) Resolve() {
 				if budget < 0 {
 					return
 				}
-				c := r.resolveIPv4(g, ip, port, external, errors, &budget)
+				c := r.resolveIPv4(g, ip, port, external, string(proto), errors, &budget)
 				c.Index = i
+				c.Protocol = explicit
+				if len(c.Options) > 0 {
+					c.Protocol = string(proto)
+				}
 				r.Choices = append(r.Choices, c)
 			}
 			if len(g.IPs) > 0 {
@@ -198,7 +218,7 @@ func (r *Request) Resolve() {
 		}
 	}
 }
-func (r Request) resolveIPv4(g api.MappingGroup, want netip.Addr, port, external uint16, portErrors map[netip.Addr]map[uint16]bool, budget *int) Choice {
+func (r Request) resolveIPv4(g api.MappingGroup, want netip.Addr, port, external uint16, protocol string, portErrors map[portErrorKey]bool, budget *int) Choice {
 	c := Choice{Count: 1, Reason: "WaitingVIP"}
 	gw, svc := r.Gateway, r.Service
 	group := Group(gw.Spec, g, "IPv4")
@@ -206,7 +226,7 @@ func (r Request) resolveIPv4(g api.MappingGroup, want netip.Addr, port, external
 		c.Reason = "WaitingGroup"
 		return c
 	}
-	a := Access{Namespace: r.App.Namespace, Group: string(group.Name), Protocol: "TCP", Mode: "DNAT", Service: port, External: external}
+	a := Access{Namespace: r.App.Namespace, Group: string(group.Name), Protocol: protocol, Mode: "DNAT", Service: port, External: external}
 	owner := Owner{MappingUID: string(r.App.UID), GatewayUID: string(gw.UID), ServiceUID: string(svc.UID)}
 	if svc.Spec.LoadBalancerClass != nil {
 		owner.Class = *svc.Spec.LoadBalancerClass
@@ -238,13 +258,13 @@ func (r Request) resolveIPv4(g api.MappingGroup, want netip.Addr, port, external
 		if *budget < 0 {
 			return Choice{Reason: "CapacityExceeded"}
 		}
-		item, err := Identify(owner, gateway.Mapping{Interface: string(gw.Spec.Interface), Family: "IPv4", Mode: "DNAT", Protocol: "TCP", AddressType: "Static", ExternalAddress: string(group.Addresses[0]), ExternalPort: external, TargetAddress: ip.String(), TargetPort: port})
+		item, err := Identify(owner, gateway.Mapping{Interface: string(gw.Spec.Interface), Family: "IPv4", Mode: "DNAT", Protocol: protocol, AddressType: "Static", ExternalAddress: string(group.Addresses[0]), ExternalPort: external, TargetAddress: ip.String(), TargetPort: port})
 		if err != nil {
 			c.Reason = "IdentityUnknown"
 			return c
 		}
 		cand := Candidate{Owner: owner, Mapping: item, Reservation: reservation, Group: group.Name}
-		cand.PortError = portErrors[ip][port]
+		cand.PortError = portErrors[portErrorKey{ip, int32(port), protocol}]
 		c.Options = append(c.Options, cand)
 	}
 	if len(c.Options) > 0 {

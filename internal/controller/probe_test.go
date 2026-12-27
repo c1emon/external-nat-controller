@@ -7,9 +7,12 @@ import (
 	g "external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/gateway/gatewaytest"
 	"external-nat.clemon.icu/controller/internal/mapping"
+	core "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -36,7 +39,7 @@ func TestIncidentDuringProbe(t *testing.T) {
 }
 func TestProbe(t *testing.T) {
 	for _, tc := range []struct{ old, new, reason string }{
-		{"Full", "Full", ""}, {"Full", "Unsupported", "Unsupported"}, {"Full", "CleanupOnly", "CleanupOnly"}, {`"Read","Write"`, `"Read"`, "PermissionDenied"}, {`"TCP"`, `"UDP"`, "UnsupportedProfile"}, {`"revision":"10"`, `"revision":null`, "GatewayUnknown"}, {`"state":"Ready"`, `"state":"Unknown"`, "GatewayUnknown"}, {"batch", "409", "GatewayUnknown"}, {"batch", "missing", ""}, {"batch", "allow", ""},
+		{"Full", "Full", ""}, {"Full", "Unsupported", "Unsupported"}, {"Full", "CleanupOnly", "CleanupOnly"}, {`"Read","Write"`, `"Read"`, "PermissionDenied"}, {`"TCP"`, `"UDP"`, ""}, {`"revision":"10"`, `"revision":null`, "GatewayUnknown"}, {`"state":"Ready"`, `"state":"Unknown"`, "GatewayUnknown"}, {"batch", "409", "GatewayUnknown"}, {"batch", "missing", ""}, {"batch", "allow", ""},
 	} {
 		t.Run(tc.new, func(t *testing.T) {
 			d := gatewaytest.New()
@@ -73,6 +76,9 @@ func TestProbe(t *testing.T) {
 			defer c.Close()
 			req := candidates()
 			f := probe(context.Background(), c, req)
+			if tc.new == `"UDP"` && (len(f.Decisions) != 0 || slices.Contains(d.Calls(), "check")) {
+				t.Fatal("TCP was checked without a TCP profile")
+			}
 			if tc.new == "missing" && (f.Additional == nil || len(f.Decisions) != 2) {
 				t.Fatal("partial check lost observation")
 			}
@@ -87,6 +93,49 @@ func TestProbe(t *testing.T) {
 				}
 				if why != want || tc.new == "409" && len(f.Decisions) != 0 {
 					t.Fatal(why)
+				}
+			}
+		})
+	}
+}
+
+func TestProbeMixedProtocols(t *testing.T) {
+	for _, protocols := range [][]string{{}, {"TCP"}, {"UDP"}, {"TCP", "UDP"}} {
+		t.Run(strings.Join(protocols, "+"), func(t *testing.T) {
+			cycle, r, _ := existingMapping()
+			r.Gateway.Spec.Policies[0].AllowedProtocols = []string{"TCP", "UDP"}
+			r.Service.Spec.Ports = append(r.Service.Spec.Ports, core.ServicePort{Port: 443, Protocol: "UDP"})
+			port := intstr.FromInt(443)
+			r.App.Spec.Mappings[0].ServicePorts = &port
+			r.Resolve()
+			d := gatewaytest.NewWithProtocols(protocols...)
+			cfg, auth := gatewaytest.TLS(t, d)
+			cl, err := g.New(cfg, auth)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cl.Close()
+			in := mapping.Input{Current: true, Gateway: r.Gateway, Requests: []mapping.Request{r}}
+			in.Facts = probe(t.Context(), cl, in.Requests)
+			if in.Facts.Reason != "" || len(in.Facts.Decisions) != len(protocols) {
+				t.Fatal("profile leaked into checks", in.Facts.Reason, len(in.Facts.Decisions))
+			}
+			plans := in.Plans()
+			s := cycle.results(t.Context(), r, plans, nil, in.Facts, true)
+			if len(s.Decisions) != 2 {
+				t.Fatal("missing protocol decisions")
+			}
+			for i, protocol := range []string{"TCP", "UDP"} {
+				p, d := plans[i], s.Decisions[i]
+				if d.Protocol != protocol {
+					t.Fatal("ambiguous protocol result")
+				}
+				if slices.Contains(protocols, protocol) {
+					if p.Action != mapping.Add || p.Mapping.Protocol != protocol {
+						t.Fatal("supported profile blocked", p.Reason)
+					}
+				} else if p.Action != mapping.Wait || p.Selected || d.Reason != "UnsupportedProfile" || d.Eligible != "False" {
+					t.Fatal("unsupported profile", d)
 				}
 			}
 		})

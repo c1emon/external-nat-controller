@@ -153,6 +153,8 @@ spec:
                     port:
                       format: int32
                       type: integer
+                    protocol:
+                      type: string
                     target:
                       type: string
                     targetPort:
@@ -183,6 +185,8 @@ spec:
                     index:
                       format: int32
                       type: integer
+                    protocol:
+                      type: string
                     reason:
                       type: string
                     reservationMode:

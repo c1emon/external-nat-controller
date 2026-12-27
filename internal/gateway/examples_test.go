@@ -127,17 +127,71 @@ func TestStaticPairExample(t *testing.T) {
 	if tcp != pair[1] || tcp.ExternalPort != 56301 || tcp.TargetPort != 56301 {
 		t.Fatal("different tuples")
 	}
-	both := decode[g.Observation](t, steps[2].Response.Body, false)
-	left := decode[g.Observation](t, steps[5].Response.Body, false)
-	end := decode[g.Observation](t, steps[7].Response.Body, false)
-	if len(both.Mappings) != 2 || both.Mappings[0].Mapping != pair[0] || both.Mappings[1].Mapping != pair[1] ||
-		!reflect.DeepEqual(left.Mappings, both.Mappings[:1]) || len(end.Mappings) != 0 {
-		t.Fatal("independent withdrawal")
-	}
-	for i, id := range map[int]string{4: pair[1].MappingID, 6: pair[0].MappingID} {
-		if !slices.Equal(decode[g.ApplyRequest](t, steps[i].Request.Body, true).Delete, []string{id}) {
-			t.Fatal(i)
+	// Exercise real client association and validation against the device model.
+	c := client(t, gatewaytest.NewWithProtocols("TCP", "UDP"))
+	rev := *discover(t, c).Revision
+	accepted := map[string]string{}
+	first := map[string]g.Endpoint{}
+	for i, s := range steps {
+		switch s.Request.Path {
+		case "check":
+			in := decode[g.CheckRequest](t, s.Request.Body, true)
+			in.ExpectedRevision = rev
+			got, err := c.Check(t.Context(), in)
+			if err != nil || !reflect.DeepEqual(got.Results, decode[g.Checks](t, s.Response.Body, false).Results) {
+				t.Fatal(i, err)
+			}
+		case "apply":
+			in := decode[g.ApplyRequest](t, s.Request.Body, true)
+			in.ExpectedRevision = rev
+			got, err := c.Apply(t.Context(), in)
+			if err != nil || len(got.Risks) != 0 {
+				t.Fatal(i, err)
+			}
+			rev = *got.Revision
+			want := decode[g.Receipt](t, s.Response.Body, false)
+			if len(got.Results) != len(want.Results) {
+				t.Fatal(i)
+			}
+			for _, v := range got.Results {
+				j := slices.IndexFunc(want.Results, func(w g.Result) bool { return w.MappingID == v.MappingID })
+				if j < 0 || v.Outcome != want.Results[j].Outcome || !reflect.DeepEqual(v.Reason, want.Results[j].Reason) {
+					t.Fatal(i, v)
+				}
+				switch v.Outcome {
+				case "Accepted":
+					accepted[v.MappingID] = *v.MappingVersion
+				case "Deleted":
+					if v.MappingVersion == nil || accepted[v.MappingID] != *v.MappingVersion {
+						t.Fatal("wrong version removed", i)
+					}
+					delete(accepted, v.MappingID)
+				}
+			}
+		case "observe":
+			got, err := c.Observe(t.Context())
+			want := decode[g.Observation](t, s.Response.Body, false)
+			if err != nil || *got.Revision != rev || len(got.Risks) != 0 || len(got.Mappings) != len(want.Mappings) || len(got.Mappings) != len(accepted) {
+				t.Fatal(i, err)
+			}
+			for _, d := range got.Mappings {
+				id := d.Mapping.MappingID
+				if !slices.ContainsFunc(want.Mappings, func(w g.Declaration) bool { return w.Mapping == d.Mapping }) || accepted[id] != d.MappingVersion || len(d.Endpoints) != 1 {
+					t.Fatal("unexpected declaration", i)
+				}
+				ep := d.Endpoints[0]
+				if ep.Runtime.Result != "Match" || ep.Commit.AppliedAt == nil {
+					t.Fatal("not running", i)
+				}
+				if old, ok := first[id]; ok && (old.EndpointVersion != ep.EndpointVersion || !old.Commit.AppliedAt.Equal(*ep.Commit.AppliedAt)) {
+					t.Fatal("survivor replaced")
+				}
+				first[id] = ep
+			}
 		}
+	}
+	if len(accepted) != 0 || len(first) != 2 {
+		t.Fatal("pair lifecycle")
 	}
 }
 

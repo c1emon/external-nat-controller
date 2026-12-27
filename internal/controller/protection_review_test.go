@@ -28,10 +28,31 @@ func TestCleanupReviewRevocation(t *testing.T) {
 	v.Cleaning = true
 	v.Op = &operation{Kind: "Create"}
 	v.Review = &cleanupReview{EntryID: v.entryID(), IncidentID: "old"}
+	udp := *v
+	udp.Mapping.Protocol = "UDP"
+	m, err := mapping.Identify(udp.Owner, udp.Mapping)
+	if err != nil {
+		t.Fatal(err)
+	}
+	udp.Mapping = m
+	udp.Review = &cleanupReview{EntryID: udp.entryID(), IncidentID: "udp"}
+	c.db["a"].Entries[m.MappingID] = &udp
 	q.App.Status = api.NATMappingStatus{}
 	c.publicReviews(&q.App.Status, q)
-	if len(q.App.Status.CleanupReviews) != 1 {
-		t.Fatal("setup")
+	if reviews := q.App.Status.CleanupReviews; len(reviews) != 1 || reviews[0].Protocol != "TCP" || string(reviews[0].EntryID) != v.entryID() {
+		t.Fatal("unauthorized UDP review disclosed")
+	}
+	q.Gateway.Spec.Policies[0].AllowedProtocols = []string{"TCP", "UDP"}
+	q.App.Status = api.NATMappingStatus{}
+	c.publicReviews(&q.App.Status, q)
+	if reviews := q.App.Status.CleanupReviews; len(reviews) != 2 || reviews[0].Protocol == reviews[1].Protocol {
+		t.Fatal("ambiguous cleanup review")
+	}
+	expected := map[string]string{"TCP": v.entryID(), "UDP": udp.entryID()}
+	for _, review := range q.App.Status.CleanupReviews {
+		if string(review.EntryID) != expected[review.Protocol] {
+			t.Fatal("review protocol changed")
+		}
 	}
 	q.Gateway.Spec.Policies = nil
 	c.invalidate(t.Context())

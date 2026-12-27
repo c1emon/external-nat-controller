@@ -64,6 +64,9 @@ func (in Input) invalid(r Request, old Prior) string {
 		if !found {
 			return "TargetRemoved"
 		}
+		if !hasServicePort(svc, m.TargetPort, m.Protocol) {
+			return "PortRemoved"
+		}
 	}
 	if r.Reason != "" || len(r.Choices) == 0 {
 		return ""

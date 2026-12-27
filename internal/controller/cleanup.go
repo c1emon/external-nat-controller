@@ -43,7 +43,11 @@ func (c *cycle) publicReviews(s *api.NATMappingStatus, q mapping.Request) {
 		if err != nil || access.Match(g.Spec.Policies) != mapping.Allowed {
 			continue
 		}
-		s.CleanupReviews = append(s.CleanupReviews, api.CleanupReview{CleanupEntry: api.CleanupEntry{EntryID: api.ActionID(v.Review.EntryID), IncidentID: api.ActionID(v.Review.IncidentID)}, Address: m.ExternalAddress, Target: m.TargetAddress, Port: int32(m.ExternalPort), TargetPort: int32(m.TargetPort)})
+		s.CleanupReviews = append(s.CleanupReviews, api.CleanupReview{
+			CleanupEntry: api.CleanupEntry{EntryID: api.ActionID(v.Review.EntryID), IncidentID: api.ActionID(v.Review.IncidentID)},
+			Protocol:     m.Protocol, Address: m.ExternalAddress, Target: m.TargetAddress,
+			Port: int32(m.ExternalPort), TargetPort: int32(m.TargetPort),
+		})
 	}
 	slices.SortFunc(s.CleanupReviews, func(a, b api.CleanupReview) int { return strings.Compare(string(a.EntryID), string(b.EntryID)) })
 }

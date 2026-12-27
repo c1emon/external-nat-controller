@@ -1,4 +1,4 @@
-// Package gatewaytest models the observable static IPv4 TCP subset of v1.
+// Package gatewaytest models the observable static IPv4 subset of v1.
 package gatewaytest
 
 import (
@@ -21,6 +21,7 @@ import (
 const maxMappings = 64
 
 type Device struct {
+	profiles                []g.Profile
 	incidents               []g.Incident
 	dropResume              bool
 	mu                      sync.Mutex
@@ -32,7 +33,14 @@ type Device struct {
 }
 
 func New() *Device {
-	return &Device{revision: 10, declarations: map[string]g.Declaration{}, denied: map[uint16]bool{}}
+	return NewWithProtocols("TCP")
+}
+func NewWithProtocols(protocols ...string) *Device {
+	d := &Device{revision: 10, declarations: map[string]g.Declaration{}, denied: map[uint16]bool{}}
+	for _, protocol := range protocols {
+		d.profiles = append(d.profiles, g.Profile{Family: "IPv4", Mode: "DNAT", Protocol: protocol, AddressType: "Static"})
+	}
+	return d
 }
 func (d *Device) Calls() []string { d.mu.Lock(); defer d.mu.Unlock(); return slices.Clone(d.calls) }
 func (d *Device) Deny(port uint16) {
@@ -135,7 +143,7 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		send(200, g.ResumeResult{Header: d.header(), Protection: d.protection(), EventID: in.EventID, Outcome: "Resolved"})
 	case "capabilities":
 		send(200, g.Capabilities{Header: d.header(), PluginVersion: "test", PlatformVersion: "test", Compatibility: "Full", Permissions: []string{"Read", "Write"},
-			Profiles: []g.Profile{{Family: "IPv4", Mode: "DNAT", Protocol: "TCP", AddressType: "Static"}},
+			Profiles: d.profiles,
 			Limits:   g.Limits{MaxMappings: maxMappings, MaxEndpoints: maxMappings, MaxBatch: 64, MaxRequestBytes: maxBytes}})
 	case "status":
 		send(200, g.Status{Header: d.header(), ChangeToken: ptr("s" + rev), Health: "Ready", Limits: g.Limits{MaxMappings: maxMappings, MaxEndpoints: maxMappings, MaxBatch: 64, MaxRequestBytes: maxBytes}, Protection: d.protection()})
@@ -220,7 +228,7 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 func (d *Device) denial(m g.Mapping) string {
-	if m.Family != "IPv4" || m.Protocol != "TCP" || m.AddressType != "Static" {
+	if !(g.Capabilities{Profiles: d.profiles}).Supports(m) {
 		return "UnsupportedProfile"
 	}
 	if d.denied[m.TargetPort] {
@@ -256,7 +264,7 @@ func (d *Device) apply(in g.ApplyRequest) g.Receipt {
 	return out
 }
 
-// This fixture advertises only static IPv4 TCP and no endpoint sharing.
+// This fixture advertises only static IPv4 and no endpoint sharing.
 // Compare eligible newcomers before mutating state, after explicit deletes.
 func (d *Device) conflicts(batch []g.Upsert) map[string]string {
 	rejected := map[string]string{}
@@ -293,6 +301,9 @@ func (d *Device) conflicts(batch []g.Upsert) map[string]string {
 }
 
 func conflict(a, b g.Mapping) string {
+	if a.Protocol != b.Protocol {
+		return ""
+	}
 	if a.ExternalAddress == b.ExternalAddress && a.ExternalPort == b.ExternalPort {
 		return "EntryConflict"
 	}

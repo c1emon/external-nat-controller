@@ -9,7 +9,7 @@
 | 想了解的内容 | 文档 |
 | --- | --- |
 | 当前进度、下一步开发任务和各阶段验收条件 | [首版开发路线图](ROADMAP.md) |
-| 从 M3 接手 Controller 和 OPNsense 插件，先做哪项 | [M4A 开发交接](docs/m4a-handoff.md) |
+| IPv4 UDP 本地验证结果和下一步隔离联测 | [M4A 开发交接](docs/m4a-handoff.md) |
 | 复用 lab-host、找联测记录、重建临时网关与双栈环境 | [隔离实验室手册](docs/lab-host.md) |
 | C2 如何计算静态映射、处理竞争并交给 C3 | [业务调谐工程设计](docs/c2-design.md) |
 | C3 如何保护端点、核实写入和移交释放责任 | [端点保护与静态映射闭环设计](docs/c3-design.md) |

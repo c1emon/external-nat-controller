@@ -21,6 +21,14 @@ func (a *planner) collectCandidates() {
 func (a *planner) planChoice(r Request, choice Choice) Plan {
 	p := a.in.base(r)
 	p.Index = choice.Index
+	p.decisionProtocol = choice.Protocol
+	// A choice varies only the target VIP. Missing support is local to
+	// this profile and never revokes an existing declaration.
+	f := a.in.Facts
+	if len(choice.Options) > 0 && f.Revision != "" && f.Capabilities.Compatibility == "Full" && !f.Capabilities.Supports(choice.Options[0].Mapping) {
+		p.Reason = "UnsupportedProfile"
+		return p
+	}
 	decisions := a.decisions(choice, &p)
 	c, why := choice.Select(decisions)
 	// An unavailable gateway cannot select a new target. Retain the
@@ -96,7 +104,7 @@ func (a *planner) heldConflict(p *Plan) string {
 	// collisions with the selected candidate block it here.
 	priorDeps := len(p.Depends)
 	for _, h := range a.held {
-		if !a.cleaning[h.Mapping.MappingID] || h.Owner.MappingUID != c.Owner.MappingUID {
+		if !a.cleaning[h.Mapping.MappingID] || h.Owner.MappingUID != c.Owner.MappingUID || h.Mapping.Protocol != c.Mapping.Protocol {
 			continue
 		}
 		if collision(h.Mapping, c.Mapping) || h.Mapping.ExternalPort == c.Mapping.ExternalPort && h.Mapping.TargetPort == c.Mapping.TargetPort {

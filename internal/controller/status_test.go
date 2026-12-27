@@ -142,8 +142,14 @@ func TestCleanupPublication(t *testing.T) {
 					if len(s.Decisions) != 0 || s.Reason != r.Reason {
 						t.Error("restricted cleanup disclosed")
 					}
-				} else if !slices.Equal(s.Decisions, []api.Decision{{Index: 0, Reason: "Cleaning", Eligible: "False"}}) {
-					t.Errorf("missing cleanup: %v", s.Decisions)
+				} else {
+					want := api.Decision{Index: 0, Reason: "Cleaning", Eligible: "False"}
+					if tc == "deleting" {
+						want.Protocol = "TCP"
+					}
+					if !slices.Equal(s.Decisions, []api.Decision{want}) {
+						t.Errorf("missing cleanup: %v", s.Decisions)
+					}
 				}
 			}
 			check(r.App.Status)
@@ -219,7 +225,7 @@ func TestCleaningDoesNotReplaceIndependentResult(t *testing.T) {
 	r.Gateway.Spec.Policies[0].AllowedVIPCIDRs = []api.Name{"192.0.2.2/32"}
 	r.Resolve()
 	s = status()
-	if len(s.Mappings) > 0 || !slices.Equal(s.Decisions, []api.Decision{{Index: 1, Reason: "Cleaning", Eligible: "False"}}) {
+	if len(s.Mappings) > 0 || !slices.Equal(s.Decisions, []api.Decision{{Index: 1, Protocol: "TCP", Reason: "Cleaning", Eligible: "False"}}) {
 		t.Fatalf("unexpected disclosure during deletion: %v", s.Decisions)
 	}
 }

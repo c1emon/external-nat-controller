@@ -12,7 +12,7 @@
 
 ## Controller 开发阶段
 
-按以下顺序组织工作。各阶段用本仓测试或替身验证交付结果，联合验收另记。C1 已完成[本地验证](docs/acceptance.md#c1-本地结果与-p1-对照)，C2 已完成[隔离决策验证](docs/acceptance.md#c2-本地验证结果)，C3 已完成[隔离静态闭环验证](docs/acceptance.md#c3-本地验证结果)，[C4、C5 方案与分步验收](docs/c4-c5-design.md)已完成本地验证，C6、C7 未开始编码。
+按以下顺序组织工作。各阶段用本仓测试或替身验证交付结果，联合验收另记。C1 已完成[本地验证](docs/acceptance.md#c1-本地结果与-p1-对照)，C2 已完成[隔离决策验证](docs/acceptance.md#c2-本地验证结果)，C3 已完成[隔离静态闭环验证](docs/acceptance.md#c3-本地验证结果)，[C4、C5 方案与分步验收](docs/c4-c5-design.md)已完成本地验证，C6 的 IPv4 静态 UDP 子项已完成[本地回归](docs/m4a-handoff.md#已完成的本地验证)，C7 未开始编码。
 
 | 阶段 | 开发内容 | 本仓完成判据 |
 | --- | --- | --- |
@@ -128,7 +128,7 @@ C6 与 OPNsense P5 先核对 IPv4 UDP，再验证 IPv6 TCP、UDP 和多入口独
 
 ### M4A　双栈与动态地址
 
-2026-12-28 交接时仍处于开发准备阶段。按 [C6 与 P5/P6 分工及分步判据](docs/m4a-handoff.md)从 IPv4 UDP 开始，复用[隔离实验室](docs/lab-host.md)。LB v0.4.0 双栈收发已验证，NAT 的 UDP、IPv6 和动态地址仍需两端实现与联验。
+M4A.1 已完成两端[本地验证](docs/m4a-handoff.md#已完成的本地验证)。下一步经确认后在[隔离实验室](docs/lab-host.md)核实原生 PF、收发和 Claim 协作。LB v0.4.0 单独通过的双栈测试不计入 NAT 联验。IPv6 和动态地址仍待开发。
 
 - 验证 TCP / UDP、端口范围与列表、双栈 VIP 选择、多个静态地址、IPv6 DNAT 及 Firewall 直连。验证权限、冲突、额度、部分成功和模式切换。
 - 验证设备事件、巡检、逻辑接口改绑、动态空集接纳、断联首次开放、同址重现、混合能力限制、两种设备额度与申请逻辑上限，Controller 使用接口快照规划静态成员，动态跟随由插件完成。

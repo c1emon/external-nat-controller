@@ -20,11 +20,6 @@ type reads interface {
 func gatewayProtectionActive(p g.Protection) bool {
 	return p.Complete && p.EmergencyDisabled != nil && !*p.EmergencyDisabled && p.Retiring != nil && !*p.Retiring && len(p.Incidents) == 0
 }
-func profile(c g.Capabilities) bool {
-	return slices.ContainsFunc(c.Profiles, func(p g.Profile) bool {
-		return p.Family == "IPv4" && p.Protocol == "TCP" && p.Mode == "DNAT" && p.AddressType == "Static"
-	})
-}
 func probe(ctx context.Context, r reads, requests []mapping.Request) mapping.Facts {
 	f := mapping.Facts{Reason: "GatewayUnknown", Decisions: map[string]string{}, Available: map[string]bool{}}
 	failed := func(err error) bool {
@@ -91,17 +86,13 @@ func probe(ctx context.Context, r reads, requests []mapping.Request) mapping.Fac
 			affected[id] = true
 		}
 	}
-	if !profile(cap) {
-		f.Reason = "UnsupportedProfile"
-		return f
-	}
 	var candidates []g.Mapping
 	seen := map[string]bool{}
 	for _, x := range requests {
 		for _, c := range x.Choices {
 			for _, v := range c.Options {
 				m := v.Mapping
-				if !seen[m.MappingID] && !affected[m.MappingID] {
+				if !seen[m.MappingID] && !affected[m.MappingID] && cap.Supports(m) {
 					seen[m.MappingID] = true
 					candidates = append(candidates, m)
 				}

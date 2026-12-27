@@ -27,6 +27,7 @@ type Input struct {
 
 type Plan struct {
 	Candidate
+	decisionProtocol string
 	// Selected records an unambiguous choice after local exclusions. It
 	// does not authorize a write. Only Action == Add can do that.
 	Selected                                                        bool
@@ -210,5 +211,5 @@ func (p Plan) DecisionFor(r Request) (api.Decision, bool) {
 	if r.Reason != "" || p.Index < 0 || p.Owner.MappingUID != string(r.App.UID) {
 		return api.Decision{}, false
 	}
-	return api.Decision{Index: int32(p.Index), Reason: p.Reason}, true
+	return api.Decision{Index: int32(p.Index), Protocol: p.decisionProtocol, Reason: p.Reason}, true
 }

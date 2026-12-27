@@ -18,6 +18,7 @@ func TestTwoGatewayHandoff(t *testing.T) {
 	e, g, d := emptyDeviceWithClaims(t, true)
 	ctx := t.Context()
 	c := e.Client
+	must(t, c.Create(ctx, &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "second-team"}}))
 	other := gatewaytest.New()
 	cfg, auth := gatewaytest.TLS(t, other)
 	cfg.CARef = "other-ca"
@@ -29,7 +30,7 @@ func TestTwoGatewayHandoff(t *testing.T) {
 	must(t, c.Status().Update(ctx, h))
 	policy := &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Namespace: "default", Name: PolicyName}}
 	mode := func(name string) {
-		policy.Data = map[string]string{"policy.yaml": fixturePolicy(name)}
+		policy.Data = map[string]string{"policy.yaml": fixturePolicy(name) + "\ncrossNamespaceRefs:\n  - from: [second-team]\n    to: [default]"}
 		if policy.UID == "" {
 			must(t, c.Create(ctx, policy))
 		} else {
@@ -46,6 +47,10 @@ func TestTwoGatewayHandoff(t *testing.T) {
 	app := func(gw *api.NATGateway) *api.NATMapping {
 		port := intstr.FromInt(8443)
 		a := &api.NATMapping{ObjectMeta: meta.ObjectMeta{Namespace: "default", Name: gw.Name}, Spec: api.NATMappingSpec{Gateway: api.Name(gw.Name), ServiceRef: api.ServiceReference{Name: api.Name(svc.Name)}, Mappings: []api.MappingGroup{{ExternalPorts: &port}}}}
+		if gw == h {
+			a.Namespace = "second-team"
+			a.Spec.ServiceRef.Namespace = api.Name(svc.Namespace)
+		}
 		must(t, c.Create(ctx, a))
 		return a
 	}
@@ -97,7 +102,7 @@ func TestTwoGatewayHandoff(t *testing.T) {
 	step(g, a)
 	step(h, b)
 	x := get()
-	if x == nil || writes(d)+writes(other) != 0 {
+	if x == nil || x.Spec.ServiceRef == nil || x.Spec.ServiceRef.Namespace != svc.Namespace || x.Spec.ServiceRef.UID != string(svc.UID) || writes(d)+writes(other) != 0 {
 		t.Fatal("early write")
 	}
 	signal(x, "Reserved")

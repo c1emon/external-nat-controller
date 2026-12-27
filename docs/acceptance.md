@@ -132,7 +132,7 @@ Controller 正式客户端使用本地 TLS 替身，插件在隔离 OPNsense 来
 
 以下是[切换设计](claim-design.md)的目标用例。上面的 C1 至 C5、M2 历史结果未覆盖新版协议。实施时按阶段分别验证、复审和提交，暂不执行实机联验。
 
-第二阶段同步替换旧类型的所有引用与测试夹具，使独立模式可构建运行。新协议的身份、回执或收尾路径尚不完整时，协作写入保持关闭。第三、四阶段用隔离入口分别验证申请和释放。完成闭环后再开展第五阶段联调，不放开默认设备写权限。
+阶段二至四依次切换依赖、申请和释放。阶段五在隔离控制面复验，默认命令仍不开放设备写权限。下表列出目标，实测范围单列。
 
 | 阶段与场景 | 验证方式与通过条件 |
 | --- | --- |
@@ -145,7 +145,20 @@ Controller 正式客户端使用本地 TLS 替身，插件在隔离 OPNsense 来
 | 五 · 隔离回归 | 回归 C4/C5 的单测、竞态、构建、vet 与 envtest。通过 TLS 替身注入跨网关误指、旧任期未决、管理轮次读失败和收尾写冲突。单列模拟状态和隔离控制面结果。实际 LB 接入另用隔离 Incus 核实正式分配、空 LB、移除监听和旧 NodePort、地址互斥与释放，记录实测版本 |
 | 五 · N20，另行安排的 M3 | 在同一 LB 管辖范围内，A 正式获址，NAT 取得当前 Reserved 后开放 IPv4 TCP。保持旧流并持续探测新连接。断开 OPNsense 管理路径后删 A，验证停止旧转发、保留空 LB，B 直接申请同址仍受阻。恢复管理、核清旧声明、PF、迟到操作和全部风险，再 Release。确认 Released 前不得接管，确认后且无其他约束时 B 可接管，NAT 独立收尾。分别记录控制面、LB、设备和 A/B 实收流量，任何属于 A 的流量到达 B 即失败 |
 
+## Claim 隔离验证结果
+
+2026-12-27，Go 1.27.5。重新生成三个 CRD 与 DeepCopy 无差异，构建、单元竞态测试、普通与 integration 标签的 vet 均通过。全量 `go test -race -count=1 -tags=integration ./...` 通过 131 个顶层测试，无顶层跳过。最后补强的共享准入、协作闭环和新增的端点摘要与请求代次用例另以竞态检测各跑两轮通过。LB 接口材料复核至 `854c9e4`。
+
+本地 Kubernetes 1.37.0 envtest 使用 LB 仓库原始清单。可将环境变量 `LB_CLAIMS_DIR` 指向同版 `config/claims` 目录后运行 `make integration`。共享策略测试还会读取相邻的 `config/examples`。只运行纯独立闭环可使用已配置本地控制面工具的 `go test -tags=integration ./internal/controller -run '^TestClosedLoop$/^Independent$'`。
+
+- **API Server 和准入。** [TestClaimAdmission](../internal/controller/claim_admission_test.go) 在隔离控制面装入共享策略、示例补丁、Deny Binding 及 RBAC，通过模拟认证身份区分权限拒绝和准入拒绝。覆盖创建标记及其单向消费、冒用身份、消费者写状态、LB 借初始化修改 spec、未失效换号、删除中换号、初次确认前 Release、移除 Finalizer 和条件删除。
+- **模拟 LB 与网关。** [协作闭环](../internal/controller/loop_test.go)使用测试 ServiceAccount，不安装共享准入策略。测试模拟 LB 消费初始化标记、写回状态，验证管理路径故障时删除 Service、记录失败后重启、恢复管理后先撤声明再释放。 [申请和回执](../internal/controller/claim_reserve_test.go)、[退出故障](../internal/controller/claim_exit_test.go)及[双网关](../internal/controller/multi_test.go)使用注入的 LB 状态和本地 TLS 替身。[迟到写入](../internal/controller/claim_fence_test.go)在另一份记录反向交接后重放原 Secret 更新，核实 API Server 按旧版本拒绝。覆盖同名后继、误删旧回执、交接或删除响应丢失、无网关和无 Finalizer 时的恢复。
+- **模式边界。** [混合模式](../internal/controller/claim_isolation_test.go)覆盖资源路由 404、同端点其他消费者和仅剩 Release 时禁止独立复用。 [独立 Manager](../internal/controller/loop_test.go) 无 Claim CRD 和权限，统计该资源请求数为零。[策略快照](../internal/controller/policy_claim_test.go)覆盖身份变更、损坏、撤销访问与策略竞争。[负责方](../internal/mapping/claim_policy_test.go)核实类名、CIDR 和目标命名空间。
+- **实际 LB 接入未执行。** 真实分配、空 LB、NodePort 断开、Incus 写入恢复与地址互斥均无本阶段实测结论。联验前按[切换条件](claim-design.md#切换与待协调)锁定版本与身份，并核实 LB 初始化前误删的处理。
+- **M3 未执行。** N20 仍需在隔离环境检查旧流和新连接的实际归属。不能由本地回执或网关替身推断 B 未收到 A 的流量。
+
 ## 目标网关接入
+
 
 1. 从拟用控制器路径验证 [HTTPS 接入](operations.md#接入验证)、独占受管范围、读写权限、非直连 VIP 路由和实际设备版本。按所需模式对照规则和新流。未确认范围禁止新建。
 2. 验证 TCP、UDP 和不同内外端口。未声明端口保持关闭，冲突不改写旧规则或选择替代端口。管理来源、越权凭据及目标限制分别核实。

@@ -2,7 +2,7 @@
 
 [需求总览](requirements.md) · [验收场景](acceptance.md)
 
-**以下资源归属与负责方配置为[下一版设计](claim-design.md)。** `2fac573` 的二进制和生成目录仍使用旧 VIPReservation，不可直接套用新配置。
+协作模式的部署身份、初始化和开关见[接入步骤](operations.md#claim-访问与初始化)。升级前按[切换说明](claim-design.md#切换与待协调)清理旧协议责任。
 
 三种 NAT 自有资源共用 `apiVersion: external-nat.clemon.icu/v1alpha1`。CRD 自身使用 `apiextensions.k8s.io/v1`，名称为下表中 NAT 自有资源的复数加 `.external-nat.clemon.icu`。Kubernetes API 与网关插件的 [Gateway API v1](gateway-api.md) 独立版本化。以下是首版对外契约，当前 [CRD](../charts/external-nat-controller/crds) 仅供本地开发验证。
 

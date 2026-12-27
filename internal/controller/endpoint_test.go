@@ -43,3 +43,40 @@ func TestCrossGatewayProtection(t *testing.T) {
 		t.Fatal("lost orphan risk")
 	}
 }
+
+func TestClaimEndpointAndRequestGeneration(t *testing.T) {
+	_, _, v := existingMapping()
+	v.Mapping.TargetAddress = "192.0.2.10"
+	v.Mapping.TargetPort = 443
+	v.Mapping.Protocol = "TCP"
+	v.Mapping.ExternalPort = 8443
+	const name = "ext-nat-631b71ced4ed8c9c028f48a8467be54f6abaad2f44da2755a7770c6e"
+	if endpointName(v.Candidate) != name {
+		t.Fatal("expected digest of 192.0.2.10/TCP/443")
+	}
+	v.ReservationUID = "original"
+	v.RequestID = "A"
+	v.Intent = "Reserve"
+	v.RequestGeneration = 1
+	v.ReservationGeneration = 1
+	x := &VIPReservationClaim{Spec: v.spec()}
+	x.Name, x.UID, x.Generation, x.Finalizers = name, "original", 1, []string{finalizer}
+	x.Status = VIPReservationClaimStatus{RequestID: "A", ObservedGeneration: 1, Result: "Reserved"}
+	if !v.matches(x) || !confirmed(x, "Reserved") {
+		t.Fatal("original receipt")
+	}
+	// Reusing ID A after B cannot transfer A's old receipt to generation 3.
+	x.Generation = 3
+	if v.matches(x) || confirmed(x, "Reserved") {
+		t.Fatal("old A receipt matched new A")
+	}
+	current := *v
+	current.RequestGeneration, current.ReservationGeneration = 3, 3
+	if !current.matches(x) || sameProtection(v, &current) {
+		t.Fatal("unrelated request generations merged")
+	}
+	x.Status.ObservedGeneration = 3
+	if !confirmed(x, "Reserved") {
+		t.Fatal("current A rejected")
+	}
+}

@@ -8,17 +8,17 @@
 
 采用 Go 和 controller-runtime，手动组织工程，用 controller-gen 生成代码和 CRD，不引入完整 Kubebuilder 脚手架。Kubernetes 1.37 是本地开发基线。本地固定为 Go 1.27.5、controller-runtime v0.25.3、Kubernetes Go 模块 v0.37.0、envtest 1.37.0。Makefile 固定 controller-gen v0.23.0 和 setup-envtest v0.25.3，C7 根据实测公布支持范围。
 
-以下四资源布局记录 C1 历史基线。[新版协作设计](claim-design.md)将 NAT 自有资源减为三种，Claim API 和安装材料由 LB 提供。
+C1 历史基线有四种资源。[新版协作设计](claim-design.md)将 NAT 自有资源减为三种，Claim API 和安装材料由 LB 提供。
 
 单 Go Module `external-nat.clemon.icu/controller`。工程布局如下。
 
 | 位置 | 职责 |
 | --- | --- |
-| `api/v1alpha1` | 公开四种资源及列表类型、常量、Scheme 注册和 DeepCopy。与 Controller 一起发布，不依赖内部业务包，不单拆 SDK 或生成完整 Clientset |
+| `api/v1alpha1` | 公开三种资源及列表类型、常量、Scheme 注册和 DeepCopy。与 Controller 一起发布，不依赖内部业务包，不单拆 SDK 或生成完整 Clientset |
 | `cmd/controller` | 控制器入口。用 Makefile 组织生成、构建、单元和本地集成测试 |
 | `internal/gateway` | 独立的 v1 协议类型、通用 HTTPS 客户端和测试替身。协议与客户端不依赖 Kubernetes 类型，不嵌入设备适配或业务调谐 |
 | `internal/mapping` | 规范化身份与证据判断。只接收已核实的[业务身份](gateway-adapter-design.md#业务入口与网关配置)，缺少必要身份时停止，不能用组名或下标代替 |
-| `charts/external-nat-controller/crds/` | controller-gen 直接生成四个 CRD，复验重新生成无差异。C7 从这份清单生成独立发布物 |
+| `charts/external-nat-controller/crds/` | controller-gen 直接生成三个 CRD，复验重新生成无差异。C7 从这份清单生成独立发布物 |
 | `contracts/gateway/v1/examples/` | 共用交互样例直接作为契约测试输入，与[统一协议](gateway-api.md)一起维护 |
 
 - 使用 Go 标准库 `net/http`、`net/netip`、`encoding/json` 和 `testing`。按契约校验必要字段、类型、枚举和结果关联，允许新增可选响应字段。客户端传递已知结果、未知范围和退避信息，不自行重放写入。按网关协调业务的责任留在调谐层。

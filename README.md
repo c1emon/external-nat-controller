@@ -2,7 +2,7 @@
 
 让 Kubernetes 应用通过 `NATMapping` 自定义资源引用已有的 `LoadBalancer` Service，申请公网入口。多个服务可以共用一个公网 IPv4 地址，各自申请需要的 TCP 或 UDP 端口。平台管理员在 `NATGateway` 上按目标 VIP 网段配置 IPv6 防火墙放行或 DNAT。目标 IPv6 地址未匹配任何规则时，控制器报错并拒绝该项申请。
 
-**首版的 OPNsense 和 OpenWrt 均须安装网关插件。** Controller 使用[统一 Gateway API](docs/gateway-api.md)提交逻辑映射，插件在持续授权下自主跟随接口地址，核对实际转发。四种 Kubernetes 资源使用 `external-nat.clemon.icu/v1alpha1`。已完成 [C1 本地验证](docs/acceptance.md#c1-本地结果与-p1-对照)，以及 [C2 隔离业务决策验证](docs/acceptance.md#c2-本地验证结果)。已用[隔离环境验证 C3 静态闭环](docs/acceptance.md#c3-本地验证结果)，并通过了[M2 静态 IPv4 联验](docs/m2.md)。[C4、C5 的恢复和共享端点保护](docs/c4-c5-design.md)已在本地隔离环境验证。M3 设备联验和真实 LB 互斥另验，尚无可部署版本。见[首版需求](docs/requirements.md)。
+**首版的 OPNsense 和 OpenWrt 均须安装网关插件。** Controller 使用[统一 Gateway API](docs/gateway-api.md)提交逻辑映射，插件在持续授权下自主跟随接口地址，核对实际转发。三种 NAT 自有资源使用 `external-nat.clemon.icu/v1alpha1`。协作模式消费 LB 提供的 [VIPReservationClaim](docs/claim-design.md)，纯独立模式无需安装 Claim。已完成 [C1 本地验证](docs/acceptance.md#c1-本地结果与-p1-对照)，以及 [C2 隔离业务决策验证](docs/acceptance.md#c2-本地验证结果)。已用[隔离环境验证 C3 静态闭环](docs/acceptance.md#c3-本地验证结果)，并通过了[M2 静态 IPv4 联验](docs/m2.md)。[C4、C5 的恢复和共享端点保护](docs/c4-c5-design.md)已在本地隔离环境验证。M3 设备联验和真实 LB 互斥另验，尚无可部署版本。见[首版需求](docs/requirements.md)。
 
 ## 阅读入口
 
@@ -62,6 +62,6 @@ OPNsense 首版面向经验证的 26.7 Community Edition 补丁版本。网关�
 
 ## 本地开发
 
-使用 Go 1.27.5。运行 `make build` 构建 Manager 入口，`make generate` 生成 API 代码和 CRD，`make test` 运行单元测试，`make integration` 用 setup-envtest 获取 Kubernetes 1.37.0 并启动隔离测试。首次运行需要下载依赖。测试不使用现有集群。
+使用 Go 1.27.5。运行 `make build` 构建 Manager 入口，`make generate` 生成 API 代码和 CRD，`make test` 运行单元测试，`make integration` 用 setup-envtest 获取 Kubernetes 1.37.0 并启动隔离测试。首次运行需要下载依赖。协作集成测试默认从同级 incus-lb-controller 仓库读取配置，其他布局可设 `LB_CLAIMS_DIR` 为该仓库 `config/claims` 的绝对路径，并保留相邻的 `config/examples`。单仓构建、单元测试与纯独立用例不需要这些材料。测试不使用现有集群。
 
 C2 至 C5 本地验证请用 `make integration`。该目标在隔离 API Server 注册 `/validate` Webhook，并使用合成凭据和本地 TLS 替身。不要直接在已有集群运行二进制。入口要求 `--cert-dir` 中存在服务端证书及私钥，默认命名空间为 `external-nat-system`，就绪检查会用 dry-run 验证准入路径。部署、RBAC、证书及多副本配置留待后续阶段。

@@ -1,6 +1,6 @@
 # External NAT 接入 VIPReservationClaim
 
-**第一阶段设计，尚未实现。** 2026-12-26。NAT 基线为 `feat/c4-c5-recovery@2fac573`。LB 消费者协议基线更新至 `refactor/vip-protection-state-model@08623d9`。本文给出下一步改动和验收条件，现有二进制仍使用旧协议。后续阶段按[验收计划](acceptance.md#新版-claim-验收计划)推进。
+**接入基线。** NAT 从 `2fac573` 切换到 LB `08623d9` 的公开协议。复核至 `854c9e4`，API、CRD、共享准入与消费者示例未变。LB 新增的未决操作和 NodePort 复用核实由 LB 侧处理。验证范围见[隔离结果](acceptance.md#claim-隔离验证结果)。
 
 ## 对照结论
 
@@ -8,7 +8,7 @@
 
 API 和安装材料已在 `2c8025e` 落地，`f4403e8` 增加 Incus 持久记录及条件写入，`8bb57a1` 接入队列。`e599600` 已实现正式分配核实与首次保留。后续已增加显式释放与恢复。08623d9 正在重构内部进度，消费者仍只使用公开回执。
 
-| NAT 现状 | 切换要求 |
+| 切换前的 NAT 基线 | 本次调整 |
 | --- | --- |
 | [类型](../api/v1alpha1/types.go)、[spec](../api/v1alpha1/spec.go)、[生成目录](../charts/external-nat-controller/crds)含第四种自有资源 | 移除 VIPReservation 的类型、Scheme、生成物和旧 CRD 文件。重新生成、核对三种 NAT 资源。LB 提供集群级 `incus-lb.clemon.icu/v1alpha1` 的 `vipreservationclaims` |
 | [Hook](../internal/admission/hook.go)按 kind 特许控制器写内部注解及预置 Finalizer，[校验](../internal/admission/validate.go)含旧 spec | 移除特许和旧校验，NAT Webhook 只匹配本组资源。保留 NAT 自有 Finalizer 更新身份、内部元数据防伪、容量、网关删除和改接保护。Claim 准入由 LB 共享策略负责 |
@@ -34,7 +34,7 @@ LB 的 08623d9 尚无本地可见的远端引用。为保持单仓独立构建�
 
 管理员先配置 LB 的共享策略、Deny Binding 和独占 `ext-nat-` 前缀。变更账号须同步更新补丁的消费者列表、NAT 身份判断和 RBAC subjects。先检查策略编译和 Binding，再用已有主资源权限的测试身份 dry-run 普通申请和冒用保留前缀，确认实际由该策略拒绝越权。无权限用户的 Forbidden 不能证明准入生效。之后才授予 NAT 主资源 get/list/watch/create/update/patch/delete。启动调谐前再以实际身份复核允许、跨消费者拒绝及状态写入拒绝。NAT 不管理共享策略或 CRD，无 status 写、deletecollection 权限。示例中的第二个消费者无需一并授权。准入只检查前缀，完整摘要和 NAT 内部标记仍由 NAT 核实。集群读取可见其他消费者，路由和清理先过滤归属，不能信任任意对象的网关注解。
 
-建议在原 `policy.yaml` 增加以下静态清单，与模式规则一起严格解析、整体提交到[现有快照](../internal/controller/policy.go)。示例是目标格式，旧版本会拒绝新字段。
+在原 `policy.yaml` 增加以下静态清单，与模式规则一起严格解析、整体提交到[现有快照](../internal/controller/policy.go)。示例是当前格式，旧版本会拒绝新字段。
 
 ```yaml
 vipReservation:
@@ -52,7 +52,7 @@ vipReservation:
 
 ### 纯独立、混合及退出
 
-建议用部署参数 `--claim-access` 显式控制是否接入 API，默认关闭。它只决定是否运行依赖，端点模式仍由策略决定。把“部署可否撤掉 Claim 权限”和“某个端点能否切换模式”分开。无需动态注册中心。
+使用部署参数 `--claim-access` 显式控制是否接入 API，默认关闭。它只决定是否运行依赖，端点模式仍由策略决定。把“部署可否撤掉 Claim 权限”和“某个端点能否切换模式”分开。无需动态注册中心。
 
 | 条件 | 调谐行为 |
 | --- | --- |
@@ -61,7 +61,7 @@ vipReservation:
 | 策略改为全独立，旧保护未清 | 保留开关、身份、监听及授权。已接纳的合法旧入口按原模式核对。切换本身不拆旧入口，同端点禁止新建、Restore 和扩大暴露。管理员提前落实独立预留，撤回旧声明，清理并删完旧 Claim 后该端点自动重算 |
 | 依赖未开却发现协作配置或遗留证据，或 API、权限、同步异常 | 报告配置或依赖错误。不能确认无旧保护的端点禁止开放、复用和交接，保留既有责任，继续可证安全的撤销。恢复原开关和授权再接续。禁止用 API 缺失选择模式 |
 
-仅查看当前策略与 Secret 会遗漏已交接的 Release。建议由安装步骤在新装或核清旧协议后一次性初始化现有策略快照的私有字段 `claimRequester`，值为显式 `none` 或受信 SA 用户名。初始化只创建或按已核实的旧快照版本更新一次，不能由 GitOps 持续覆盖。只有明确的 `none`、无协作策略且无遗留协作责任，才允许关闭访问后按纯独立工作。
+仅查看当前策略与 Secret 会遗漏已交接的 Release。由安装步骤在新装或核清旧协议后一次性初始化现有策略快照的私有字段 `claimRequester`，值为显式 `none` 或受信 SA 用户名。初始化只创建或按已核实的旧快照版本更新一次，不能由 GitOps 持续覆盖。只有明确的 `none`、无协作策略且无遗留协作责任，才允许关闭访问后按纯独立工作。
 
 在首次允许协作写入前，用快照原 UID 和版本登记 requester 并回读。`Store.sync` 替换策略时保留该字段，`Current` 和写前复核同时检查标记及快照版本。切主直读快照、全量记录与未决创建。身份冲突、快照丢失或字段损坏必须阻止新开放，不能从源策略自动重建为 `none`。管理员核实后恢复原历史。
 

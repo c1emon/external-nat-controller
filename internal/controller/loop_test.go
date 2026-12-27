@@ -10,8 +10,10 @@ import (
 	errors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"net/http"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -27,7 +29,16 @@ func TestClosedLoop(t *testing.T) {
 			cfg.Burst = 500
 			controllerCfg := fixtureManagerConfig(t, cfg, claims)
 			d := gatewaytest.New()
-			config, auth := gatewaytest.TLS(t, d)
+			var offline atomic.Bool
+			var failed atomic.Int32
+			config, auth := gatewaytest.TLS(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if offline.Load() {
+					failed.Add(1)
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				d.ServeHTTP(w, r)
+			}))
 			g := setupDevice(t, c, config, auth)
 			var stop func()
 			start := func() {
@@ -102,6 +113,11 @@ func TestClosedLoop(t *testing.T) {
 				return x.Spec.Intent == intent
 			}
 			signal := func(result string, offset int64) {
+				if x.Annotations[unstarted] == "v1" {
+					// The admission suite separately exercises the LB-only prerequisites.
+					delete(x.Annotations, unstarted)
+					must(t, c.Update(ctx, &x))
+				}
 				x.Status = VIPReservationClaimStatus{RequestID: x.Spec.RequestID, ObservedGeneration: x.Generation + offset, Result: result}
 				must(t, c.Status().Update(ctx, &x))
 			}
@@ -153,12 +169,11 @@ func TestClosedLoop(t *testing.T) {
 			}
 			if mode == "Cooperative" {
 				eventually(t, "release", func() bool { return reserve("Release") })
+				oldUID, oldRequest := x.UID, x.Spec.RequestID
 				stop()
 				stop = nil
 				start()
-				eventually(t, "release after restart", func() bool { return reserve("Release") })
-				oldUID := x.UID
-				oldRequest := x.Spec.RequestID
+				eventually(t, "release after restart", func() bool { return reserve("Release") && x.UID == oldUID && x.Spec.RequestID == oldRequest })
 				replacement := app("replacement")
 				must(t, c.Create(ctx, replacement))
 				svc = &core.Service{ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "default"}, Spec: core.ServiceSpec{Type: "LoadBalancer", Ports: []core.ServicePort{{Port: 443}}}}
@@ -167,7 +182,7 @@ func TestClosedLoop(t *testing.T) {
 				svc.Status.LoadBalancer.Ingress = []core.LoadBalancerIngress{{IP: "192.0.2.1"}}
 				must(t, c.Status().Update(ctx, svc))
 				eventually(t, "blocked replacement", func() bool { return get(replacement) && replacement.Status.StartedUID != "" })
-				if !reserve("Release") || x.UID != oldUID || count() != 2 {
+				if !reserve("Release") || x.UID != oldUID || x.Spec.RequestID != oldRequest || count() != 2 {
 					t.Fatal("premature reuse")
 				}
 				signal("Released", 0)
@@ -182,6 +197,33 @@ func TestClosedLoop(t *testing.T) {
 				if count() != 3 {
 					t.Fatal("replacement count")
 				}
+				// Simulate loss of the management path after device acceptance.
+				// A process restart must not turn Service disappearance into Release.
+				activeUID, activeRequest := x.UID, x.Spec.RequestID
+				offline.Store(true)
+				// Stop between rounds. An unclosed management round requires
+				// separate isolation evidence and is tested by the round suite.
+				must(t, c.Delete(ctx, svc))
+				eventually(t, "cleanup retained offline", func() bool {
+					return failed.Load() > 0 && c.Get(ctx, client.ObjectKeyFromObject(g), g) == nil && g.Status.PendingRound == "" && until(g.Status.AllUntil).After(time.Now()) && get(replacement) && replacement.Status.Eligible == "False"
+				})
+				stop()
+				stop = nil
+				before := failed.Load()
+				start()
+				eventually(t, "offline after restart", func() bool { return failed.Load() > before })
+				if count() != 3 || !reserve("Reserve") || x.UID != activeUID || x.Spec.RequestID != activeRequest || !protectedObject(&x) {
+					t.Fatal("lost protection during outage")
+				}
+				offline.Store(false)
+				eventually(t, "verified withdrawal after recovery", func() bool {
+					return count() == 4 && reserve("Release") && x.UID == activeUID && x.Spec.RequestID != activeRequest
+				})
+				signal("Released", 0)
+				eventually(t, "released claim removed", func() bool {
+					return errors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(&x), &VIPReservationClaim{}))
+				})
+
 			}
 		})
 	}

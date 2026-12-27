@@ -4,11 +4,13 @@ package controller
 
 import (
 	"context"
-	"external-nat.clemon.icu/controller/internal/mapping"
 	"strings"
 	"testing"
 
+	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	"external-nat.clemon.icu/controller/internal/mapping"
 	core "k8s.io/api/core/v1"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -34,6 +36,7 @@ func (f claimReadFault) Get(ctx context.Context, key client.ObjectKey, obj clien
 
 func TestClaimReserveIdentity(t *testing.T) {
 	e, _, a, db, p, _ := fixture(t, "Cooperative")
+	e = claimSweepEngine(e, e.Writer)
 	ctx := t.Context()
 	v := db[string(a.UID)].Entries[p.Mapping.MappingID]
 	x, err := e.reservation(ctx, p.Candidate)
@@ -168,6 +171,7 @@ func TestClaimReserveOwnerScope(t *testing.T) {
 
 func TestClaimDiagnostics(t *testing.T) {
 	e, g, a, db, p, _ := fixture(t, "Cooperative")
+	e = claimSweepEngine(e, e.Writer)
 	ctx := t.Context()
 	x, err := e.reservation(ctx, p.Candidate)
 	must(t, err)
@@ -187,5 +191,77 @@ func TestClaimDiagnostics(t *testing.T) {
 		x.Status = VIPReservationClaimStatus{RequestID: x.Spec.RequestID, ObservedGeneration: x.Generation, Result: "Rejected", Reason: reason}
 		must(t, e.Client.Status().Update(ctx, x))
 		check(db, want, "False")
+	}
+}
+
+func TestClaimInvalidationRecovery(t *testing.T) {
+	e, g, a, db, p, _ := fixture(t, "Cooperative")
+	ctx := t.Context()
+	h := &api.NATGateway{ObjectMeta: meta.ObjectMeta{Name: "other"}, Spec: g.Spec}
+	h.Spec.Host = "other.invalid"
+	must(t, e.Client.Create(ctx, h))
+	must(t, e.mark(ctx, h, true))
+	identity(h)
+	must(t, e.Client.Status().Update(ctx, h))
+	b := &api.NATMapping{ObjectMeta: meta.ObjectMeta{Name: "second", Namespace: a.Namespace}, Spec: a.Spec}
+	b.Spec.Gateway = api.Name(h.Name)
+	must(t, e.Client.Create(ctx, b))
+	must(t, e.start(ctx, b, h, db, 2))
+
+	// The second gateway shares one endpoint and also has its own port
+	// on the same VIP. Only the shared request may be invalidated.
+	prepare := func(port uint16) *responsibility {
+		t.Helper()
+		q := p
+		q.Owner.MappingUID, q.Owner.GatewayUID, q.Owner.GroupID = string(b.UID), string(h.UID), h.Status.ExternalIPGroups[0].GroupID
+		q.Mapping.TargetPort, q.Mapping.ExternalPort = port, port+8000
+		m, err := mapping.Identify(q.Owner, q.Mapping)
+		must(t, err)
+		q.Mapping = m
+		must(t, e.prepare(ctx, db, b, q, func() bool { return true }))
+		v := db[q.Owner.MappingUID].Entries[m.MappingID]
+		if v == nil || v.ReservationUID == "" {
+			t.Fatal("missing Claim binding")
+		}
+		return v
+	}
+	shared, isolated := prepare(p.Mapping.TargetPort), prepare(p.Mapping.TargetPort+1)
+	r := db[string(a.UID)]
+	first := r.Entries[p.Mapping.MappingID]
+	if !sameProtection(first, shared) || shared.ReservationUID == isolated.ReservationUID {
+		t.Fatal("unexpected endpoint grouping")
+	}
+	signal := func(v *responsibility, result string) *VIPReservationClaim {
+		t.Helper()
+		x, err := e.reservation(ctx, v.Candidate)
+		must(t, err)
+		x.Status = VIPReservationClaimStatus{RequestID: v.RequestID, ObservedGeneration: x.Generation, Result: result}
+		must(t, e.Client.Status().Update(ctx, x))
+		return x
+	}
+	signal(isolated, "Reserved")
+	signal(shared, "Reserved")
+	// Stop immediately after the first bind in refresh. Recovery must
+	// propagate the durable observation even if the Claim API is now down.
+	must(t, e.bind(ctx, r, first, signal(first, "Invalidated")))
+	db, err := e.recover(ctx)
+	must(t, err)
+	if !db[r.AppUID].Entries[first.Mapping.MappingID].Invalidated || db[string(b.UID)].Entries[shared.Mapping.MappingID].Invalidated {
+		t.Fatal("expected only the first journal to record invalidation")
+	}
+	restarted := claimSweepEngine(e, e.Writer)
+	restarted.Reader = claimReadFault{Reader: e.Reader}
+	must(t, restarted.refresh(ctx, db))
+	db, err = e.recover(ctx)
+	must(t, err)
+	for _, ref := range []*responsibility{first, shared} {
+		v := db[ref.Owner.MappingUID].Entries[ref.Mapping.MappingID]
+		if !v.Invalidated || !v.Cleaning || v.RequestID != first.RequestID {
+			t.Fatal("invalidation did not survive interrupted propagation")
+		}
+	}
+	v := db[string(b.UID)].Entries[isolated.Mapping.MappingID]
+	if v.Invalidated || v.Cleaning || !e.protected(ctx, v) {
+		t.Fatal("unrelated port lost its valid protection")
 	}
 }

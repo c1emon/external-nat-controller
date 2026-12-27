@@ -2,7 +2,7 @@
 
 [需求总览](requirements.md) · [验收场景](acceptance.md)
 
-**下一版协议，尚未实现。** 现有 NAT `2fac573` 使用旧 `VIPReservation`。切换前须按旧协议核清责任。差异、权限和中断恢复见[接入设计](claim-design.md)。
+**协作模式只使用 LB 提供的 VIPReservationClaim。** 从旧 VIPReservation 切换前须按旧协议核清责任。差异、权限和中断恢复见[接入设计](claim-design.md)。
 
 本页约定两个控制器之间的协作方式。Service 选择、授权和配置入口见[资源契约](api.md)，公网入口的归属与清理见[映射生命周期](lifecycle.md)。
 

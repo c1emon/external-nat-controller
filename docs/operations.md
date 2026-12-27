@@ -2,6 +2,8 @@
 
 [需求总览](requirements.md) · [验收场景](acceptance.md)
 
+**实现范围。** 下文描述首版目标。当前仓库提供三个 NAT CRD 和可选的 Claim 消费者授权示例，完整 Chart、运维 CLI 及其查询字段尚未交付。当前接入步骤见[访问与初始化](#claim-访问与初始化)，隔离验证见[验收记录](acceptance.md#claim-隔离验证结果)。
+
 ## 控制器部署方式
 
 **默认在集群内以 Deployment 运行，也支持在集群外的独立 VM 上运行。** 两种方式共用同一控制器程序和映射管理逻辑。
@@ -19,7 +21,7 @@
 
 **首版同时提供 Helm Chart 和原生 Kubernetes YAML。** 仓库只维护一套 Chart 模板。每次发布从同版本 Chart 按默认配置渲染原生 YAML，供 `kubectl apply` 或 GitOps 使用。需要自定义配置时，可通过 Helm values 调整。
 
-按[新版接入设计](claim-design.md)，主 Chart 的 `crds/` 目录统一维护 `NATGateway`、`NATMapping` 和 `NATGatewayAction` 三个自有 CRD。每次发布从该目录生成独立的 `crds.yaml`。RBAC、策略 ConfigMap、Deployment、准入 Service 和 `ValidatingWebhookConfiguration` 由 Chart 模板渲染。 当前代码尚未切换。协作所需的 Claim CRD、准入策略和 Binding 由 LB 提供，集群管理员统一维护。先完成[切换核查](claim-design.md#切换与待协调)，NAT 不覆盖或卸载共享资源。
+按[新版接入设计](claim-design.md)，主 Chart 的 `crds/` 目录统一维护 `NATGateway`、`NATMapping` 和 `NATGatewayAction` 三个自有 CRD。每次发布从该目录生成独立的 `crds.yaml`。RBAC、策略 ConfigMap、Deployment、准入 Service 和 `ValidatingWebhookConfiguration` 由 Chart 模板渲染。协作所需的 Claim CRD、准入策略和 Binding 由 LB 提供，集群管理员统一维护。先完成[切换核查](claim-design.md#切换与待协调)，NAT 不覆盖或卸载共享资源。
 
 - **Helm 首次安装**时，由主 Chart [自动安装缺失的 CRD](https://helm.sh/docs/chart_best_practices/custom_resource_definitions/)，跳过已有的 CRD。
 - **原生 YAML 首次安装**时，先执行 `kubectl apply -f crds.yaml`，再应用同版本的控制器清单。

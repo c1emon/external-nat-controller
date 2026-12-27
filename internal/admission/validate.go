@@ -83,9 +83,6 @@ func Valid(raw []byte, kind string) bool {
 	case "NATGateway":
 		var s api.NATGatewaySpec
 		return decode(&s) && gatewayValid(s)
-	case "VIPReservation":
-		var s api.VIPReservationSpec
-		return decode(&s) && address(s.VIP).IsValid()
 	case "NATGatewayAction":
 		var s api.NATGatewayActionSpec
 		if !decode(&s) || !name(s.Gateway) {

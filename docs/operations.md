@@ -398,3 +398,9 @@ entry-02  incident-102  已拒绝，异常已过期
 | 端口冲突 | 按网关统计当前因公网入口冲突而受阻的映射条目，冲突解除后移出统计 |
 
 同一条目重复调谐时，当前数量不重复累加。逐条排查使用资源状态、事件和日志，指标标签不包含映射名称、VIP、端口或原始错误文本。所有输出均不得泄露凭据、会话、设备对象详情或完整响应。
+
+## Claim 访问与初始化
+
+全新部署且确认无历史责任时，在控制器命名空间仅首次创建配置快照，例如 `kubectl -n external-nat-system create configmap external-nat-policy-snapshot --from-literal=claimRequester=none`。该快照后续由控制器独占更新。已有环境先按[切换要求](claim-design.md#切换与待协调)核清旧责任，保留原快照和撤权依据，仅在核清后按原版本初始化字段。禁止用这一命令修复丢失的历史。
+
+纯独立部署默认关闭 Claim 访问。需要协作时先按 LB 同版说明验证消费者补丁、策略及 Deny Binding，再按实际身份单独应用[最小授权示例](../config/examples/claim-consumer.yaml)，启用 `--claim-access --controller-user=system:serviceaccount:external-nat-system:external-nat-controller`。所有副本共用同一身份和[策略](api.md#策略-configmap)。保持访问直至旧申请、风险和交接全部核清，确认快照 claimRequester 已回到 none 后再关闭开关并撤销专用授权。授权不包含 LB 的状态、CRD、准入和批量删除。正常命令不开放设备写入。

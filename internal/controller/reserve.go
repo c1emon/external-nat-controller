@@ -16,25 +16,39 @@ import (
 func endpointName(c mapping.Candidate) string {
 	m := c.Mapping
 	b := sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d", m.TargetAddress, m.Protocol, m.TargetPort)))
-	return fmt.Sprintf("vipr-%x", b[:28])
+	return fmt.Sprintf(claimPrefix+"%x", b[:28])
 }
 
-func (v *responsibility) spec() api.VIPReservationSpec {
-	return api.VIPReservationSpec{ServiceRef: api.ObjectReference{Name: api.Name(v.Service.Name), Namespace: api.Name(v.Service.Namespace), UID: api.Name(v.Owner.ServiceUID)}, LoadBalancerClass: api.Name(v.Owner.Class), VIP: api.Name(v.Mapping.TargetAddress), Protocol: api.Protocol(v.Mapping.Protocol), ServicePort: int32(v.Mapping.TargetPort), RequestID: api.Name(v.RequestID), Intent: v.Intent}
+func (v *responsibility) spec() VIPReservationClaimSpec {
+	return VIPReservationClaimSpec{ServiceRef: &ClaimReference{Name: v.Service.Name, Namespace: v.Service.Namespace, UID: v.Owner.ServiceUID}, Requester: v.Requester, RequireAllocated: true, ReleasePolicy: "Explicit", LoadBalancerClass: v.Owner.Class, VIP: v.Mapping.TargetAddress, Protocol: v.Mapping.Protocol, ServicePort: int32(v.Mapping.TargetPort), RequestID: v.RequestID, Intent: v.Intent}
 }
 
-func confirmed(x *api.VIPReservation, result string) bool {
+func confirmed(x *VIPReservationClaim, result string) bool {
 	return x.UID != "" && x.Generation > 0 && x.Status.ObservedGeneration == x.Generation && x.Status.RequestID == string(x.Spec.RequestID) && x.Status.RequestID != "" && x.Status.Result == result && (result == "Released" && x.Spec.Intent == "Release" || result != "Released" && x.Spec.Intent == "Reserve")
 }
 
-func (v *responsibility) matches(x *api.VIPReservation) bool {
-	return protectedObject(x) && v.ReservationUID == string(x.UID) && v.ReservationUID != "" && x.Name == endpointName(v.Candidate) && v.ReservationGeneration == x.Generation && v.spec() == x.Spec
+func (v *responsibility) matches(x *VIPReservationClaim) bool {
+	return protectedObject(x) && v.ReservationUID == string(x.UID) && v.ReservationUID != "" && x.Name == endpointName(v.Candidate) && v.ReservationGeneration == x.Generation && v.spec().equal(x.Spec)
 }
 
-func (e *Engine) reservation(ctx context.Context, c mapping.Candidate) (*api.VIPReservation, error) {
-	var x api.VIPReservation
+func (e *Engine) reservation(ctx context.Context, c mapping.Candidate) (*VIPReservationClaim, error) {
+	if !e.ClaimAccess {
+		if c.Reservation == "Independent" {
+			return nil, nil
+		}
+		return nil, errSync
+	}
+	if !e.watchReady() {
+		return nil, errSync
+	}
+	var x VIPReservationClaim
 	err := e.Reader.Get(ctx, client.ObjectKey{Name: endpointName(c)}, &x)
 	if errors.IsNotFound(err) {
+		// A missing resource route can also be a 404.
+		var list VIPReservationClaimList
+		if e.Reader.List(ctx, &list, client.MatchingFields{"metadata.name": endpointName(c)}) != nil || len(list.Items) != 0 {
+			return nil, errSync
+		}
 		return nil, nil
 	}
 	if err != nil {
@@ -47,7 +61,7 @@ func (e *Engine) reservation(ctx context.Context, c mapping.Candidate) (*api.VIP
 func (e *Engine) prepare(ctx context.Context, db inventory, a *api.NATMapping, p mapping.Plan, current func() bool) error {
 	r := db[p.Owner.MappingUID]
 	ref, ok := db.share(p.Candidate)
-	if !ok || !started(a, r) || !current() || !e.endpointSafe(ctx, endpointName(p.Candidate)) {
+	if !ok || !e.claimReady(ctx, db) || !started(a, r) || !current() || !e.endpointSafe(ctx, endpointName(p.Candidate)) {
 		return nil
 	}
 	id := p.Mapping.MappingID
@@ -59,12 +73,14 @@ func (e *Engine) prepare(ctx context.Context, db inventory, a *api.NATMapping, p
 	if v == nil {
 		v = &responsibility{Candidate: p.Candidate, Generation: a.Generation, Policy: p.PolicyVersion, Service: target(a)}
 		if p.Reservation == "Cooperative" {
+			v.Requester = e.Controller
 			v.Intent = "Reserve"
 			v.RequestID = fresh()
 			if ref != nil {
 				if x == nil || !ref.matches(x) || x.DeletionTimestamp != nil || releasing(x) || x.Annotations[termKey] != e.writer.term {
 					return nil
 				}
+				v.RequestGeneration = ref.RequestGeneration
 				v.RequestID = ref.RequestID
 				v.ReservationUID = ref.ReservationUID
 				v.ReservationGeneration = ref.ReservationGeneration
@@ -98,7 +114,7 @@ func (e *Engine) prepare(ctx context.Context, db inventory, a *api.NATMapping, p
 			v.Creating = false
 			return e.persist(ctx, r)
 		}
-		obj := &api.VIPReservation{ObjectMeta: meta.ObjectMeta{Name: endpointName(p.Candidate), Finalizers: []string{finalizer}, Annotations: map[string]string{termKey: e.writer.term, purpose: r.Gateway}}, Spec: v.spec()}
+		obj := &VIPReservationClaim{ObjectMeta: meta.ObjectMeta{Name: endpointName(p.Candidate), Finalizers: []string{finalizer}, Annotations: map[string]string{unstarted: "v1", termKey: e.writer.term, purpose: r.Gateway}}, Spec: v.spec()}
 		createErr := e.Writer.Create(ctx, obj)
 		if errors.IsForbidden(createErr) || errors.IsInvalid(createErr) {
 			// A definitive admission rejection rules out a delayed create.
@@ -116,31 +132,32 @@ func (e *Engine) prepare(ctx context.Context, db inventory, a *api.NATMapping, p
 
 // Only for correlating our exact spec update. A concurrent deletion can
 // advance generation once more. LB status still requires the exact generation.
-func (v *responsibility) nextGeneration(x *api.VIPReservation) bool {
+func (v *responsibility) nextGeneration(x *VIPReservationClaim) bool {
 	return x.Generation == v.ReservationGeneration+1 ||
 		x.DeletionTimestamp != nil && x.Generation == v.ReservationGeneration+2
 }
 
-func (e *Engine) bind(ctx context.Context, r *record, v *responsibility, x *api.VIPReservation) error {
+func (e *Engine) bind(ctx context.Context, r *record, v *responsibility, x *VIPReservationClaim) error {
 	if v.RenewID != "" && v.Withdrawn && v.Invalidated && protectedObject(x) && string(x.UID) == v.ReservationUID && v.nextGeneration(x) {
 		spec := v.spec()
-		spec.RequestID = api.Name(v.RenewID)
-		if x.Spec == spec {
+		spec.RequestID = v.RenewID
+		if spec.equal(x.Spec) {
 			v.renewed(x)
 			if err := e.persist(ctx, r); err != nil {
 				return err
 			}
 		}
 	}
-	if v.Creating && x.Spec == v.spec() && protectedObject(x) && x.UID != "" && (x.Generation == 1 || x.Generation == 2 && x.DeletionTimestamp != nil) && x.Annotations[purpose] == r.Gateway {
+	if v.Creating && v.spec().equal(x.Spec) && protectedObject(x) && x.UID != "" && (x.Generation == 1 || x.Generation == 2 && x.DeletionTimestamp != nil) && x.Annotations[purpose] == r.Gateway {
 		v.ReservationUID = string(x.UID)
 		v.ReservationGeneration = x.Generation
 		v.Creating = false
+		v.RequestGeneration = 1
 		if err := e.persist(ctx, r); err != nil {
 			return err
 		}
 	}
-	if x.DeletionTimestamp != nil && v.ReservationGeneration+1 == x.Generation && v.ReservationUID == string(x.UID) && v.spec() == x.Spec {
+	if x.DeletionTimestamp != nil && v.ReservationGeneration+1 == x.Generation && v.ReservationUID == string(x.UID) && v.spec().equal(x.Spec) {
 		v.ReservationGeneration = x.Generation
 		if err := e.persist(ctx, r); err != nil {
 			return err
@@ -167,7 +184,7 @@ func (e *Engine) protected(ctx context.Context, v *responsibility) bool {
 }
 
 func (e *Engine) protection(ctx context.Context, v *responsibility, write bool) bool {
-	if v.Cleaning || v.Creating || v.Invalidated || !e.endpointSafe(ctx, endpointName(v.Candidate)) {
+	if !e.claimReady(ctx, nil) || v.Cleaning || v.Creating || v.Invalidated || !e.endpointSafe(ctx, endpointName(v.Candidate)) {
 		return false
 	}
 	x, err := e.reservation(ctx, v.Candidate)
@@ -180,7 +197,7 @@ func (e *Engine) protection(ctx context.Context, v *responsibility, write bool) 
 	return x != nil && (x.DeletionTimestamp == nil || !write && v.Version != "") && x.Annotations[termKey] == e.writer.term && !releasing(x) && v.matches(x) && confirmed(x, "Reserved")
 }
 
-func releasing(x *api.VIPReservation) bool { _, ok := x.Annotations[releaseKey]; return ok }
+func releasing(x *VIPReservationClaim) bool { _, ok := x.Annotations[releaseKey]; return ok }
 func (e *Engine) refresh(ctx context.Context, db inventory) error {
 	invalid := map[[2]string]bool{}
 	for _, r := range db {
@@ -233,19 +250,19 @@ func (e *Engine) renew(ctx context.Context, r *record, v *responsibility, curren
 		if !current() || !e.writer.check(ctx) {
 			return errSync
 		}
-		x.Spec.RequestID = api.Name(v.RenewID)
+		x.Spec.RequestID = v.RenewID
 		_ = e.Writer.Update(ctx, x)
 		x, err = e.reservation(ctx, v.Candidate)
 	}
 	spec := v.spec()
-	spec.RequestID = api.Name(v.RenewID)
-	if err != nil || x == nil || v.RenewID == "" || x.Spec != spec || string(x.UID) != v.ReservationUID || !protectedObject(x) || !v.nextGeneration(x) {
+	spec.RequestID = v.RenewID
+	if err != nil || x == nil || v.RenewID == "" || !spec.equal(x.Spec) || string(x.UID) != v.ReservationUID || !protectedObject(x) || !v.nextGeneration(x) {
 		return errSync
 	}
 	v.renewed(x)
 	return e.persist(ctx, r)
 }
 
-func (v *responsibility) renewed(x *api.VIPReservation) {
-	*v = responsibility{Candidate: v.Candidate, Generation: v.Generation, Policy: v.Policy, Service: v.Service, RequestID: v.RenewID, ReservationUID: v.ReservationUID, ReservationGeneration: x.Generation, Intent: "Reserve"}
+func (v *responsibility) renewed(x *VIPReservationClaim) {
+	*v = responsibility{Candidate: v.Candidate, Generation: v.Generation, Policy: v.Policy, Service: v.Service, Requester: v.Requester, RequestGeneration: v.ReservationGeneration + 1, RequestID: v.RenewID, ReservationUID: v.ReservationUID, ReservationGeneration: x.Generation, Intent: "Reserve"}
 }

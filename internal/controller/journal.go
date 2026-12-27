@@ -36,6 +36,8 @@ type responsibility struct {
 	Phase, EndpointVersion string
 	Deviations             []gateway.Deviation
 	CreateOp               *operation
+	Requester              string `json:",omitempty"`
+	RequestGeneration      int64  `json:",omitempty"`
 	RenewID                string
 	Creating, Invalidated  bool
 	mapping.Candidate

@@ -57,6 +57,9 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (after time.Du
 		return 0, err
 	}
 	if b.Name == "" {
+		if e.writer != nil && e.ClaimAccess {
+			return 30 * time.Second, e.resetClaims(ctx, db, e.claimsDrained)
+		}
 		if !snap.Current && snap.Source != "" {
 			return 30 * time.Second, nil
 		}

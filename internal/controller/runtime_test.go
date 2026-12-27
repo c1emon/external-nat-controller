@@ -15,6 +15,7 @@ import (
 
 func TestRouting(t *testing.T) {
 	cfg, c := localAPI(t)
+	seedSnapshot(t, c, false)
 	ctx := t.Context()
 	must(t, c.Create(ctx, &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "other"}}))
 	svc := &core.Service{ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "default"}, Spec: core.ServiceSpec{Type: "LoadBalancer", Ports: []core.ServicePort{{Port: 443}}}}
@@ -38,6 +39,9 @@ func TestRouting(t *testing.T) {
 		must(t, e)
 		events := make(chan Batch, 100)
 		must(t, Setup(m, "default", healthz.Ping, func(ctx context.Context, b Batch) (time.Duration, error) {
+			if b.Name == "" {
+				return 0, nil // Initial snapshot event.
+			}
 			select {
 			case events <- b:
 			case <-ctx.Done():

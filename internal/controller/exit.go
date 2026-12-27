@@ -11,7 +11,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-func releaseID(x *api.VIPReservation) string {
+func releaseID(x *VIPReservationClaim) string {
 	parts := strings.Split(x.Annotations[releaseKey], "/")
 	if len(parts) != 3 || parts[0] != string(x.UID) || parts[1] == "" || parts[2] == "" || parts[1] == parts[2] {
 		return ""
@@ -71,7 +71,7 @@ func (e *Engine) handoff(ctx context.Context, db inventory, r *record, v *respon
 				return errSync
 			}
 			x.Spec.Intent = "Release"
-			x.Spec.RequestID = api.Name(id)
+			x.Spec.RequestID = id
 			_ = e.Writer.Update(ctx, x)
 			x, err = e.reservation(ctx, v.Candidate)
 			if err != nil || x == nil {
@@ -80,8 +80,8 @@ func (e *Engine) handoff(ctx context.Context, db inventory, r *record, v *respon
 		}
 		spec := v.spec()
 		spec.Intent = "Release"
-		spec.RequestID = api.Name(releaseID(x))
-		if spec.RequestID == "" || spec != x.Spec || string(x.UID) != v.ReservationUID || !v.nextGeneration(x) || !protectedObject(x) || !strings.HasPrefix(x.Annotations[releaseKey], v.ReservationUID+"/"+v.RequestID+"/") {
+		spec.RequestID = releaseID(x)
+		if spec.RequestID == "" || !spec.equal(x.Spec) || string(x.UID) != v.ReservationUID || !v.nextGeneration(x) || !protectedObject(x) || !strings.HasPrefix(x.Annotations[releaseKey], v.ReservationUID+"/"+v.RequestID+"/") {
 			return nil
 		}
 	}
@@ -91,23 +91,26 @@ func (e *Engine) handoff(ctx context.Context, db inventory, r *record, v *respon
 
 const releasedKey = "external-nat.clemon.icu/released"
 
-func ack(x *api.VIPReservation) string {
+func ack(x *VIPReservationClaim) string {
 	return string(x.UID) + "/" + string(x.Spec.RequestID) + "/" + strconv.FormatInt(x.Status.ObservedGeneration, 10)
 }
 
-func deletingConfirmed(x *api.VIPReservation) bool {
+func deletingConfirmed(x *VIPReservationClaim) bool {
 	return x.DeletionTimestamp != nil && x.Spec.Intent == "Release" && x.Status.Result == "Released" && x.Status.RequestID == string(x.Spec.RequestID) && x.Generation == x.Status.ObservedGeneration+1 && x.Annotations[releasedKey] == ack(x)
 }
 
 func (e *Engine) released(ctx context.Context, db inventory, name string) error {
-	var list api.VIPReservationList
+	if !e.ClaimAccess {
+		return nil
+	}
+	var list VIPReservationClaimList
 	if e.Reader.List(ctx, &list) != nil {
 		return errSync
 	}
 next:
 	for i := range list.Items {
 		x := &list.Items[i]
-		if x.Annotations[purpose] != name || !protectedObject(x) || releaseID(x) == "" || !confirmed(x, "Released") && !deletingConfirmed(x) {
+		if x.Spec.Requester != e.Controller || !strings.HasPrefix(x.Name, claimPrefix) || x.Annotations[purpose] != name || !protectedObject(x) || releaseID(x) == "" || !confirmed(x, "Released") && !deletingConfirmed(x) {
 			continue
 		}
 		for _, r := range db {

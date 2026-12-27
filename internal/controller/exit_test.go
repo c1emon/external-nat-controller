@@ -9,7 +9,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/mapping"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -30,7 +29,7 @@ func TestRelease(t *testing.T) {
 	}
 	x, err := e.reservation(ctx, p.Candidate)
 	must(t, err)
-	if len(r.Entries) > 0 || x == nil || x.Spec.Intent != "Release" || x.Spec.RequestID == api.Name(v.RequestID) {
+	if len(r.Entries) > 0 || x == nil || x.Spec.Intent != "Release" || x.Spec.RequestID == v.RequestID {
 		t.Fatal("handoff")
 	}
 	must(t, e.complete(ctx, a, db))
@@ -38,7 +37,7 @@ func TestRelease(t *testing.T) {
 	must(t, err)
 	must(t, e.complete(ctx, a, db))
 	must(t, e.released(ctx, db, "edge"))
-	x.Status = api.VIPReservationStatus{ObservedGeneration: x.Generation, RequestID: string(x.Spec.RequestID), Result: "Released"}
+	x.Status = VIPReservationClaimStatus{ObservedGeneration: x.Generation, RequestID: x.Spec.RequestID, Result: "Released"}
 	must(t, e.Client.Status().Update(ctx, x))
 	for range 3 {
 		must(t, e.released(ctx, db, "edge"))
@@ -121,7 +120,7 @@ func TestReleaseDeletionBeforeHandoff(t *testing.T) {
 	must(t, e.handoff(ctx, db, r, v, gateway.Observation{}, nil))
 	x, err := e.reservation(ctx, p.Candidate)
 	must(t, err)
-	x.Spec.RequestID = api.Name(releaseID(x))
+	x.Spec.RequestID = releaseID(x)
 	x.Spec.Intent = "Release"
 	must(t, e.Client.Update(ctx, x))
 	must(t, e.Client.Delete(ctx, x))
@@ -139,7 +138,7 @@ func TestReleaseDeletionBeforeHandoff(t *testing.T) {
 	if x.Generation != 3 || x.DeletionTimestamp == nil {
 		t.Fatal("fixture")
 	}
-	x.Status = api.VIPReservationStatus{ObservedGeneration: 2, RequestID: string(x.Spec.RequestID), Result: "Released"}
+	x.Status = VIPReservationClaimStatus{ObservedGeneration: 2, RequestID: x.Spec.RequestID, Result: "Released"}
 	must(t, e.Client.Status().Update(ctx, x))
 	must(t, e.released(ctx, db, "edge"))
 	x, err = e.reservation(ctx, p.Candidate)

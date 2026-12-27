@@ -18,12 +18,22 @@ type Rule struct {
 	From []string `json:"from"`
 	To   []string `json:"to"`
 }
+
+const incusClass = "incus-lb.clemon.icu/ovn"
+
+type deployment struct {
+	Class           string   `json:"class"`
+	AllowedVIPCIDRs []string `json:"allowedVIPCIDRs"`
+	WatchNamespaces []string `json:"watchNamespaces"`
+}
+
 type Policy struct {
 	Families []api.Family `json:"defaultFamilies"`
 	Cross    []Rule       `json:"crossNamespaceRefs"`
 	VIP      struct {
-		ByClass map[string]string `json:"byClass"`
-		Default string            `json:"default"`
+		ByClass     map[string]string `json:"byClass"`
+		Default     string            `json:"default"`
+		Deployments []deployment      `json:"deployments"`
 	} `json:"vipReservation"`
 	Limit     int    `json:"maxMappingsPerResource"`
 	Retention string `json:"actionRetention"`
@@ -69,8 +79,92 @@ func ParsePolicy(s string) *Policy {
 	if p.VIP.Default != "" && !mode(p.VIP.Default) {
 		return nil
 	}
+	if !validDeployments(p.VIP.Deployments) {
+		return nil
+	}
 	return &p
 }
+
+func validDeployments(owners []deployment) bool {
+	type ownedPrefix struct {
+		netip.Prefix
+		owner int
+	}
+	names := map[string]int{}
+	var ranges []ownedPrefix
+	for i, d := range owners {
+		// Only an explicit empty list selects all namespaces.
+		if d.Class != incusClass || len(d.AllowedVIPCIDRs) == 0 || d.WatchNamespaces == nil ||
+			len(d.WatchNamespaces) == 0 && len(owners) > 1 {
+			return false
+		}
+		for _, n := range d.WatchNamespaces {
+			if other, ok := names[n]; ok && other != i || len(validation.IsDNS1123Label(n)) != 0 {
+				return false
+			}
+			names[n] = i
+		}
+		for _, cidr := range d.AllowedVIPCIDRs {
+			p, err := netip.ParsePrefix(cidr)
+			if err != nil || p.Addr().Is4In6() || p.Masked().String() != cidr {
+				return false
+			}
+			ranges = append(ranges, ownedPrefix{p, i})
+		}
+	}
+	// Prefix.Compare sorts enclosing ranges first. Keep the widest one
+	// even when the same deployment also lists one of its subnets.
+	slices.SortFunc(ranges, func(a, b ownedPrefix) int { return a.Compare(b.Prefix) })
+	var outer ownedPrefix
+	for _, r := range ranges {
+		if !outer.Overlaps(r.Prefix) {
+			outer = r
+		} else if outer.owner != r.owner {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *Policy) Cooperative() bool {
+	if p == nil {
+		return false
+	}
+	if p.VIP.Default == "Cooperative" {
+		return true
+	}
+	for _, mode := range p.VIP.ByClass {
+		if mode == "Cooperative" {
+			return true
+		}
+	}
+	return false
+}
+
+// ClaimOwner checks the target Service's namespace independently of mode selection.
+func (p *Policy) ClaimOwner(class, vip, namespace string) bool {
+	if p == nil || class != incusClass || len(validation.IsDNS1123Label(namespace)) != 0 {
+		return false
+	}
+	ip, err := netip.ParseAddr(vip)
+	if err != nil || ip.Is4In6() || ip.Zone() != "" || ip.String() != vip {
+		return false
+	}
+	count := 0
+	for _, d := range p.VIP.Deployments {
+		if d.Class != class || d.WatchNamespaces == nil || len(d.WatchNamespaces) > 0 && !slices.Contains(d.WatchNamespaces, namespace) {
+			continue
+		}
+		for _, cidr := range d.AllowedVIPCIDRs {
+			if prefix, err := netip.ParsePrefix(cidr); err == nil && prefix.Contains(ip) {
+				count++
+				break
+			}
+		}
+	}
+	return count == 1
+}
+
 func Standalone[T ~string](a []T) bool { return len(a) <= 1 || !slices.Contains(a, "*") }
 func matches[T ~string](a []T, x string) bool {
 	return len(a) > 0 && (x == "" || slices.Contains(a, "*") || slices.Contains(a, T(x)))

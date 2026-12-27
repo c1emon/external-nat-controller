@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/gateway"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -21,10 +20,13 @@ func TestReserve(t *testing.T) {
 	v := r.Entries[p.Mapping.MappingID]
 	x, err := e.reservation(ctx, p.Candidate)
 	must(t, err)
-	if x == nil || !v.matches(x) || x.Spec.LoadBalancerClass != "test.example/lb" || e.protected(ctx, v) {
+	if x == nil || !v.matches(x) || x.Spec.LoadBalancerClass != fixtureLBClass || e.protected(ctx, v) {
 		t.Fatal("reserve")
 	}
-	x.Status = api.VIPReservationStatus{RequestID: v.RequestID, ObservedGeneration: 2, Result: "Reserved"}
+	if x.Spec.Requester != fixtureController || !x.Spec.RequireAllocated || x.Spec.ReleasePolicy != "Explicit" || x.Annotations["incus-lb.clemon.icu/unstarted"] != "v1" {
+		t.Fatal("missing explicit Claim initialization")
+	}
+	x.Status = VIPReservationClaimStatus{RequestID: v.RequestID, ObservedGeneration: 2, Result: "Reserved"}
 	must(t, e.Client.Status().Update(ctx, x))
 	if e.protected(ctx, v) {
 		t.Fatal("wrong generation")
@@ -89,7 +91,7 @@ type deniedReserve struct {
 }
 
 func (w *deniedReserve) Create(ctx context.Context, o client.Object, opts ...client.CreateOption) error {
-	if _, ok := o.(*api.VIPReservation); ok {
+	if _, ok := o.(*VIPReservationClaim); ok {
 		w.calls++
 		return w.err
 	}
@@ -97,13 +99,10 @@ func (w *deniedReserve) Create(ctx context.Context, o client.Object, opts ...cli
 }
 
 func TestReserveDefinitiveRejection(t *testing.T) {
-	e, _, a, db, p, _ := fixture(t, "Independent")
+	e, _, a, db, p, _ := unpreparedFixture(t, "Cooperative", nil)
 	ctx := t.Context()
 	r := db[string(a.UID)]
-	delete(r.Entries, p.Mapping.MappingID)
-	must(t, e.persist(ctx, r))
-	p.Reservation = "Cooperative"
-	w := &deniedReserve{Writer: e.Writer, err: apierrors.NewForbidden(api.GroupVersion.WithResource("vipreservations").GroupResource(), "test", errors.New("no access"))}
+	w := &deniedReserve{Writer: e.Writer, err: apierrors.NewForbidden(claimGV.WithResource("vipreservationclaims").GroupResource(), "test", errors.New("no access"))}
 	e.Writer = w
 	prepare := func() error { return e.prepare(ctx, db, a, p, func() bool { return true }) }
 	must(t, prepare())
@@ -138,7 +137,7 @@ func TestRenewDeletionBeforeBind(t *testing.T) {
 	must(t, e.persist(ctx, r))
 	x, err := e.reservation(ctx, p.Candidate)
 	must(t, err)
-	x.Spec.RequestID = api.Name(v.RenewID)
+	x.Spec.RequestID = v.RenewID
 	must(t, e.Client.Update(ctx, x))
 	must(t, e.Client.Delete(ctx, x))
 	db, err = e.recover(ctx)

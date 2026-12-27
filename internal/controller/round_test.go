@@ -53,6 +53,7 @@ func (w faultWriter) Update(ctx context.Context, o client.Object, opts ...client
 
 func TestRound(t *testing.T) {
 	restCfg, c := localAPI(t)
+	seedSnapshot(t, c, false)
 	ctx := t.Context()
 	d := gatewaytest.New()
 	var calls, mode atomic.Int32

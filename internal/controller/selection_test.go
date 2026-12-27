@@ -17,7 +17,7 @@ import (
 type noReservation struct{ client.Reader }
 
 func (noReservation) Get(context.Context, client.ObjectKey, client.Object, ...client.GetOption) error {
-	return apierrors.NewNotFound(api.GroupVersion.WithResource("vipreservations").GroupResource(), "missing")
+	return apierrors.NewNotFound(claimGV.WithResource("vipreservationclaims").GroupResource(), "missing")
 }
 
 func existingMapping() (*cycle, mapping.Request, *responsibility) {

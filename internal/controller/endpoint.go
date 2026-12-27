@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"regexp"
 	"slices"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
@@ -23,7 +24,10 @@ func affectsEndpoint(v *responsibility, name string) bool {
 	if v.Unscoped {
 		return true
 	}
-	matches := func(d gateway.Deviation) bool { k := deviationTarget(d); return k == "*" || k == name }
+	matches := func(d gateway.Deviation) bool {
+		k := deviationTarget(d)
+		return k != "" && (name == "*" || k == "*" || k == name)
+	}
 	if slices.ContainsFunc(v.Deviations, matches) {
 		return true
 	}
@@ -79,6 +83,8 @@ func (e *Engine) endpointSafe(ctx context.Context, name string) bool {
 	return true
 }
 
+var endpointKey = regexp.MustCompile("^" + claimPrefix + "[0-9a-f]{56}$")
+
 // During a failed status CAS the most recent negative observation
 // may only exist in the pending closure. Across terms its scope is lost.
 func (e *Engine) unresolvedEndpoint(s api.NATGatewayStatus, name string) bool {
@@ -90,13 +96,13 @@ func (e *Engine) unresolvedEndpoint(s api.NATGatewayStatus, name string) bool {
 			if f := raw.(closure).observed; f != nil {
 				pending := api.NATGateway{Status: s}
 				trackUnsafe(&pending, *f)
-				if slices.Contains(pending.Status.UnsafeEndpoints, "*") || slices.Contains(pending.Status.UnsafeEndpoints, name) {
+				if name == "*" && len(pending.Status.UnsafeEndpoints) > 0 || slices.Contains(pending.Status.UnsafeEndpoints, "*") || slices.Contains(pending.Status.UnsafeEndpoints, name) {
 					return true
 				}
 			}
 		}
 	}
-	return slices.Contains(s.UnsafeEndpoints, name) || slices.Contains(s.UnsafeEndpoints, "*")
+	return slices.ContainsFunc(s.UnsafeEndpoints, func(k string) bool { return name == "*" || k == name || !endpointKey.MatchString(k) })
 }
 func (v *responsibility) unusedIndependent(s Snapshot) bool {
 	if !s.Current || s.Policy == nil || v.Reservation != "Independent" || v.Op != nil || v.Base != "" || v.Version != "" || v.risky() {

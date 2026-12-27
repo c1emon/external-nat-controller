@@ -18,7 +18,8 @@ import (
 )
 
 func TestFlow(t *testing.T) {
-	cfg, c := localAPI(t)
+	cfg, c := localAPIAt(t, "", true)
+	seedSnapshot(t, c, true)
 	ctx := t.Context()
 	cfg.QPS = 100
 	cfg.Burst = 200
@@ -27,10 +28,10 @@ func TestFlow(t *testing.T) {
 	g := setupDevice(t, c, config, auth)
 	h := new(history)
 	var opts envtest.WebhookInstallOptions
-	w := install(t, &opts)
-	m, err := NewManager(cfg, "default", "0", w)
+	w := installFor(t, &opts, fixtureController)
+	m, err := NewManager(fixtureManagerConfig(t, cfg, true), "default", "0", w)
 	must(t, err)
-	must(t, Wire(m, Options{Namespace: "default", History: h, OnPlans: h.record}))
+	must(t, Wire(m, Options{Namespace: "default", History: h, OnPlans: h.record, ClaimAccess: true, Controller: fixtureController}))
 	run, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- m.Start(run) }()
@@ -45,9 +46,10 @@ func TestFlow(t *testing.T) {
 	}()
 	must(t, opts.Install(cfg))
 	eventually(t, "webhook", func() bool { return w.StartedChecker()(nil) == nil })
-	must(t, c.Create(ctx, &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: PolicyName, Namespace: "default"}, Data: map[string]string{"policy.yaml": "defaultFamilies: [IPv4]\nvipReservation: {default: Cooperative}"}}))
+	must(t, c.Create(ctx, &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: PolicyName, Namespace: "default"}, Data: map[string]string{"policy.yaml": fixturePolicy("Cooperative")}}))
 	eventually(t, "policy without gateways", func() bool {
-		return c.Get(ctx, client.ObjectKey{Namespace: "default", Name: SnapshotName}, &core.ConfigMap{}) == nil
+		var snap core.ConfigMap
+		return c.Get(ctx, client.ObjectKey{Namespace: "default", Name: SnapshotName}, &snap) == nil && snap.Data["source"] != "" && snap.Data["claimRequester"] == fixtureController
 	})
 	ext := intstr.FromInt(8443)
 	app := func(n string) *api.NATMapping {
@@ -70,6 +72,8 @@ func TestFlow(t *testing.T) {
 	}
 	eventually(t, "missing Service", func() bool { return state(x) == "WaitingService" })
 	svc := &core.Service{ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "default"}, Spec: core.ServiceSpec{Type: "LoadBalancer", Ports: []core.ServicePort{{Port: 443}}}}
+	class := fixtureLBClass
+	svc.Spec.LoadBalancerClass = &class
 	must(t, c.Create(ctx, svc))
 	svc.Status.LoadBalancer.Ingress = []core.LoadBalancerIngress{{IP: "192.0.2.1"}}
 	must(t, c.Status().Update(ctx, svc))
@@ -129,9 +133,7 @@ func TestFlow(t *testing.T) {
 	eventually(t, "recompute", ready)
 	var secrets core.SecretList
 	must(t, c.List(ctx, &secrets, client.InNamespace("default")))
-	var reservations api.VIPReservationList
-	must(t, c.List(ctx, &reservations))
-	if len(secrets.Items) != 1 || secrets.Items[0].Name != "api" || len(reservations.Items) > 0 || !refresh() || len(g.Finalizers) > 0 {
+	if len(secrets.Items) != 1 || secrets.Items[0].Name != "api" || !refresh() || len(g.Finalizers) > 0 {
 		t.Fatal("unexpected protection write")
 	}
 }

@@ -49,7 +49,8 @@ func TestM2(t *testing.T) {
 	}
 	requireM2Network(t)
 	// The isolated network intentionally has no default route.
-	cfg, c := localAPIAt(t, "10.40.0.1")
+	cfg, c := localAPIAt(t, "10.40.0.1", false)
+	seedSnapshot(t, c, false)
 	l := &labM2{T: t, ctx: t.Context(), k: c}
 	g := l.gateway()
 	l.preflight()

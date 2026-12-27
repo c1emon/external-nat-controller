@@ -13,9 +13,18 @@ import (
 )
 
 func emptyDevice(t *testing.T) (*Engine, *api.NATGateway, *gatewaytest.Device) {
-	_, c := localAPI(t)
+	t.Helper()
+	return emptyDeviceWithClaims(t, false)
+}
+
+func emptyDeviceWithClaims(t *testing.T, claims bool) (*Engine, *api.NATGateway, *gatewaytest.Device) {
+	t.Helper()
+	_, c := localAPIAt(t, "", claims)
 	ctx := t.Context()
 	e := &Engine{Store: &Store{Reader: c, Writer: c, Namespace: "default"}, Client: c}
+	if claims {
+		e.ClaimAccess, e.Controller = true, fixtureController
+	}
 	e.writer = &writer{Store: e.Store}
 	run, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)

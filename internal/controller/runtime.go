@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	"sigs.k8s.io/controller-runtime/pkg/source"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 )
 
@@ -58,6 +59,8 @@ func Endpoint(s api.NATGatewaySpec) string {
 }
 func NewManager(cfg *rest.Config, ns, probe string, w webhook.Server) (ctrl.Manager, error) {
 	s := runtime.NewScheme()
+	s.AddKnownTypes(claimGV, &VIPReservationClaim{}, &VIPReservationClaimList{})
+	meta.AddToGroupVersion(s, claimGV)
 	if err := api.AddToScheme(s); err != nil {
 		return nil, err
 	}
@@ -80,6 +83,9 @@ type Batch struct {
 type Process func(context.Context, Batch) (time.Duration, error)
 
 func Setup(m ctrl.Manager, ns string, ready healthz.Checker, run Process) error {
+	return setup(m, ns, ready, nil, run)
+}
+func setup(m ctrl.Manager, ns string, ready healthz.Checker, e *Engine, run Process) error {
 	// Register every informer before the readiness barrier takes its snapshot.
 	objects := []client.Object{&core.Service{}}
 	for _, kind := range []string{"Secret", "ConfigMap"} {
@@ -160,9 +166,9 @@ func Setup(m ctrl.Manager, ns string, ready healthz.Checker, run Process) error 
 			}
 		}
 		switch x := o.(type) {
-		case *api.VIPReservation:
+		case *VIPReservationClaim:
 			gateways()
-			add(o.GetAnnotations()[purpose])
+			out = append(out, reconcile.Request{NamespacedName: client.ObjectKey{Namespace: ns, Name: PolicyName}})
 		case *api.NATMapping:
 			add(string(x.Spec.Gateway))
 		case *api.NATGatewayAction:
@@ -200,11 +206,18 @@ func Setup(m ctrl.Manager, ns string, ready healthz.Checker, run Process) error 
 		return a.GetGeneration() != b.GetGeneration() || a.GetUID() != b.GetUID() || !a.GetDeletionTimestamp().Equal(b.GetDeletionTimestamp())
 	}})
 	skip := true
-	return ctrl.NewControllerManagedBy(m).Named("natgateway").WithOptions(controller.Options{MaxConcurrentReconciles: 4, SkipNameValidation: &skip}).
+	builderCtrl := ctrl.NewControllerManagedBy(m).Named("natgateway").WithOptions(controller.Options{MaxConcurrentReconciles: 4, SkipNameValidation: &skip}).
 		Watches(&api.NATGateway{}, route, changed).Watches(&api.NATGatewayAction{}, route, changed).Watches(&api.NATMapping{}, route, changed).
-		Watches(&api.VIPReservation{}, route, builder.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
 		Watches(&core.Service{}, route, builder.WithPredicates(predicate.ResourceVersionChangedPredicate{})).
-		WatchesMetadata(&core.Secret{}, route).WatchesMetadata(&core.ConfigMap{}, route).
+		WatchesMetadata(&core.Secret{}, route).WatchesMetadata(&core.ConfigMap{}, route)
+	if e != nil && e.ClaimAccess {
+		events, err := watchClaims(m, &e.claimSynced, e.Controller)
+		if err != nil {
+			return err
+		}
+		builderCtrl.WatchesRawSource(source.Channel(events, route))
+	}
+	return builderCtrl.
 		Complete(reconcile.Func(func(ctx context.Context, r ctrl.Request) (ctrl.Result, error) {
 			if check(nil) != nil {
 				return ctrl.Result{RequeueAfter: time.Second}, nil

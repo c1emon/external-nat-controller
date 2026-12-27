@@ -83,8 +83,15 @@ func (c *cycle) retirementClear(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	var actions api.NATGatewayActionList
-	var reservations api.VIPReservationList
-	for _, l := range []client.ObjectList{&actions, &reservations} {
+	var reservations VIPReservationClaimList
+	if !c.claimReady(ctx, c.db) {
+		return false, errSync
+	}
+	lists := []client.ObjectList{&actions}
+	if c.ClaimAccess {
+		lists = append(lists, &reservations)
+	}
+	for _, l := range lists {
 		if err := c.Reader.List(ctx, l); err != nil {
 			return false, err
 		}
@@ -95,7 +102,7 @@ func (c *cycle) retirementClear(ctx context.Context) (bool, error) {
 		}
 	}
 	for _, r := range reservations.Items {
-		if r.Annotations[purpose] == g.Name {
+		if r.Spec.Requester == c.Controller && r.Annotations[purpose] == g.Name {
 			return false, nil
 		}
 	}

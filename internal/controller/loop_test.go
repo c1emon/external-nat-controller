@@ -19,20 +19,23 @@ import (
 func TestClosedLoop(t *testing.T) {
 	for _, mode := range []string{"Independent", "Cooperative"} {
 		t.Run(mode, func(t *testing.T) {
-			cfg, c := localAPI(t)
+			claims := mode == "Cooperative"
+			cfg, c := localAPIAt(t, "", claims)
+			seedSnapshot(t, c, claims)
 			ctx := t.Context()
 			cfg.QPS = 500
 			cfg.Burst = 500
+			controllerCfg := fixtureManagerConfig(t, cfg, claims)
 			d := gatewaytest.New()
 			config, auth := gatewaytest.TLS(t, d)
 			g := setupDevice(t, c, config, auth)
 			var stop func()
 			start := func() {
 				var opts envtest.WebhookInstallOptions
-				w := install(t, &opts)
-				m, err := NewManager(cfg, "default", "0", w)
+				w := installFor(t, &opts, fixtureController)
+				m, err := NewManager(controllerCfg, "default", "0", w)
 				must(t, err)
-				must(t, Wire(m, Options{Namespace: "default", Controller: "admin", writeGateway: "edge"}))
+				must(t, Wire(m, Options{Namespace: "default", Controller: fixtureController, ClaimAccess: claims, writeGateway: "edge"}))
 				run, cancel := context.WithCancel(ctx)
 				done := make(chan error, 1)
 				go func() { done <- m.Start(run) }()
@@ -46,7 +49,7 @@ func TestClosedLoop(t *testing.T) {
 				}
 			}()
 			start()
-			must(t, c.Create(ctx, &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: PolicyName, Namespace: "default"}, Data: map[string]string{"policy.yaml": "defaultFamilies: [IPv4]\nvipReservation: {default: " + mode + "}"}}))
+			must(t, c.Create(ctx, &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: PolicyName, Namespace: "default"}, Data: map[string]string{"policy.yaml": fixturePolicy(mode)}}))
 			ext := intstr.FromInt(8443)
 			app := func(n string) *api.NATMapping {
 				return &api.NATMapping{ObjectMeta: meta.ObjectMeta{Name: n, Namespace: "default"}, Spec: api.NATMappingSpec{Gateway: "edge", ServiceRef: api.ServiceReference{Name: "web"}, Mappings: []api.MappingGroup{{ExternalPorts: &ext}}}}
@@ -74,6 +77,10 @@ func TestClosedLoop(t *testing.T) {
 			}()
 			eventually(t, "waiting", func() bool { return get(a) && a.Status.Reason == "WaitingService" })
 			svc := &core.Service{ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "default"}, Spec: core.ServiceSpec{Type: "LoadBalancer", Ports: []core.ServicePort{{Port: 443}}}}
+			class := fixtureLBClass
+			if claims {
+				svc.Spec.LoadBalancerClass = &class
+			}
 			must(t, c.Create(ctx, svc))
 			svc.Status.LoadBalancer.Ingress = []core.LoadBalancerIngress{{IP: "192.0.2.1"}}
 			must(t, c.Status().Update(ctx, svc))
@@ -85,9 +92,9 @@ func TestClosedLoop(t *testing.T) {
 				d.DropNextApply()
 			}
 			must(t, c.Create(ctx, &api.NATGatewayAction{ObjectMeta: meta.ObjectMeta{Name: "confirm"}, Spec: api.NATGatewayActionSpec{Gateway: "edge", Action: "ConfirmCapabilities", ConfirmationID: api.ActionID(g.Status.ConfirmationID)}}))
-			var x api.VIPReservation
+			var x VIPReservationClaim
 			reserve := func(intent string) bool {
-				var l api.VIPReservationList
+				var l VIPReservationClaimList
 				if c.List(ctx, &l) != nil || len(l.Items) != 1 {
 					return false
 				}
@@ -95,7 +102,7 @@ func TestClosedLoop(t *testing.T) {
 				return x.Spec.Intent == intent
 			}
 			signal := func(result string, offset int64) {
-				x.Status = api.VIPReservationStatus{RequestID: string(x.Spec.RequestID), ObservedGeneration: x.Generation + offset, Result: result}
+				x.Status = VIPReservationClaimStatus{RequestID: x.Spec.RequestID, ObservedGeneration: x.Generation + offset, Result: result}
 				must(t, c.Status().Update(ctx, &x))
 			}
 			if mode == "Cooperative" {
@@ -122,9 +129,6 @@ func TestClosedLoop(t *testing.T) {
 					return get(b) && len(b.Status.Decisions) == 1 && b.Status.Decisions[0].Reason == "Conflict"
 				})
 				must(t, c.Delete(ctx, b))
-				if reserve("Reserve") {
-					t.Fatal("independent reservation")
-				}
 			} else {
 				if count() != 1 {
 					t.Fatal("replayed")
@@ -158,6 +162,7 @@ func TestClosedLoop(t *testing.T) {
 				replacement := app("replacement")
 				must(t, c.Create(ctx, replacement))
 				svc = &core.Service{ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "default"}, Spec: core.ServiceSpec{Type: "LoadBalancer", Ports: []core.ServicePort{{Port: 443}}}}
+				svc.Spec.LoadBalancerClass = &class
 				must(t, c.Create(ctx, svc))
 				svc.Status.LoadBalancer.Ingress = []core.LoadBalancerIngress{{IP: "192.0.2.1"}}
 				must(t, c.Status().Update(ctx, svc))

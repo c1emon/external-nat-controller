@@ -9,7 +9,7 @@ import (
 var GroupVersion = schema.GroupVersion{Group: "external-nat.clemon.icu", Version: "v1alpha1"}
 
 func AddToScheme(s *runtime.Scheme) error {
-	s.AddKnownTypes(GroupVersion, &NATMapping{}, &NATMappingList{}, &NATGateway{}, &NATGatewayList{}, &NATGatewayAction{}, &NATGatewayActionList{}, &VIPReservation{}, &VIPReservationList{})
+	s.AddKnownTypes(GroupVersion, &NATMapping{}, &NATMappingList{}, &NATGateway{}, &NATGatewayList{}, &NATGatewayAction{}, &NATGatewayActionList{})
 	metav1.AddToGroupVersion(s, GroupVersion)
 	return nil
 }
@@ -150,32 +150,6 @@ type NATGatewayActionList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []NATGatewayAction `json:"items"`
-}
-
-// +kubebuilder:object:root=true
-// +kubebuilder:resource:scope=Cluster,path=vipreservations
-// +kubebuilder:subresource:status
-type VIPReservation struct {
-	metav1.TypeMeta   `json:",inline"`
-	metav1.ObjectMeta `json:"metadata,omitempty"`
-	Spec              VIPReservationSpec   `json:"spec"`
-	Status            VIPReservationStatus `json:"status,omitzero"`
-}
-
-type VIPReservationStatus struct {
-	RequestID          string       `json:"requestID,omitempty"`
-	Result             string       `json:"result,omitempty"`
-	Reason             string       `json:"reason,omitempty"`
-	Message            string       `json:"message,omitempty"`
-	LastTransitionTime *metav1.Time `json:"lastTransitionTime,omitempty"`
-	ObservedGeneration int64        `json:"observedGeneration,omitempty"`
-}
-
-// +kubebuilder:object:root=true
-type VIPReservationList struct {
-	metav1.TypeMeta `json:",inline"`
-	metav1.ListMeta `json:"metadata,omitempty"`
-	Items           []VIPReservation `json:"items"`
 }
 
 type GroupIdentity struct {

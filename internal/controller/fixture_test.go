@@ -58,9 +58,23 @@ func fixture(t *testing.T, mode string) (*Engine, *api.NATGateway, *api.NATMappi
 
 func interceptedFixture(t *testing.T, mode string, intercept func(http.ResponseWriter, *http.Request, http.Handler) bool) (*Engine, *api.NATGateway, *api.NATMapping, inventory, mapping.Plan, *gatewaytest.Device) {
 	t.Helper()
-	_, c := localAPI(t)
+	e, g, a, db, p, d := unpreparedFixture(t, mode, intercept)
+	must(t, e.prepare(t.Context(), db, a, p, func() bool { return true }))
+	return e, g, a, db, p, d
+}
+
+func unpreparedFixture(t *testing.T, mode string, intercept func(http.ResponseWriter, *http.Request, http.Handler) bool) (*Engine, *api.NATGateway, *api.NATMapping, inventory, mapping.Plan, *gatewaytest.Device) {
+	t.Helper()
+	_, c := localAPIAt(t, "", mode == "Cooperative")
 	ctx := t.Context()
 	e := &Engine{Store: &Store{Reader: c, Writer: c, Namespace: "default"}, Client: c}
+	if mode == "Cooperative" {
+		e.ClaimAccess, e.Controller = true, fixtureController
+		must(t, c.Create(ctx, &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Namespace: e.Namespace, Name: PolicyName}, Data: map[string]string{"policy.yaml": fixturePolicy(mode)}}))
+		if !e.sync(ctx, func(Snapshot) bool { return true }).Current {
+			t.Fatal("cooperative policy")
+		}
+	}
 	e.writer = &writer{Store: e.Store}
 	run, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
@@ -106,11 +120,10 @@ func interceptedFixture(t *testing.T, mode string, intercept func(http.ResponseW
 	must(t, c.Create(ctx, a))
 	db := inventory{}
 	must(t, e.start(ctx, a, g, db, 1))
-	owner := mapping.Owner{MappingUID: string(a.UID), GatewayUID: string(g.UID), ServiceUID: "web", Class: "test.example/lb", GroupID: g.Status.ExternalIPGroups[0].GroupID}
+	owner := mapping.Owner{MappingUID: string(a.UID), GatewayUID: string(g.UID), ServiceUID: "web", Class: fixtureLBClass, GroupID: g.Status.ExternalIPGroups[0].GroupID}
 	m, err := mapping.Identify(owner, gateway.Mapping{Interface: "wan", Mode: "DNAT", Family: "IPv4", AddressType: "Static", ExternalAddress: "203.0.113.10", TargetAddress: "192.0.2.1", Protocol: "TCP", TargetPort: 443, ExternalPort: 8443})
 	must(t, err)
 	p := mapping.Plan{Action: mapping.Add, PolicyVersion: "1", Candidate: mapping.Candidate{Mapping: m, Owner: owner, Reservation: mode, Group: "public"}}
-	must(t, e.prepare(ctx, db, a, p, func() bool { return true }))
 	return e, g, a, db, p, d
 }
 

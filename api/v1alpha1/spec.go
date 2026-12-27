@@ -133,23 +133,6 @@ type ObjectReference struct {
 	UID       Name `json:"uid"`
 }
 
-// +kubebuilder:validation:XValidation:rule="self.serviceRef == oldSelf.serviceRef && self.vip == oldSelf.vip && self.protocol == oldSelf.protocol && self.servicePort == oldSelf.servicePort",message="endpoint is immutable"
-// +kubebuilder:validation:XValidation:rule="has(self.loadBalancerClass) == has(oldSelf.loadBalancerClass) && (!has(self.loadBalancerClass) || self.loadBalancerClass == oldSelf.loadBalancerClass)",message="class is immutable"
-// +kubebuilder:validation:XValidation:rule="self.intent == oldSelf.intent || self.requestID != oldSelf.requestID",message="new intent requires new requestID"
-// +kubebuilder:pruning:PreserveUnknownFields
-type VIPReservationSpec struct {
-	ServiceRef ObjectReference `json:"serviceRef"`
-	VIP        Name            `json:"vip"`
-	Protocol   Protocol        `json:"protocol"`
-	// +kubebuilder:validation:Minimum=1
-	// +kubebuilder:validation:Maximum=65535
-	ServicePort       int32 `json:"servicePort"`
-	LoadBalancerClass Name  `json:"loadBalancerClass,omitempty"`
-	// +kubebuilder:validation:Enum=Reserve;Release
-	Intent    string `json:"intent"`
-	RequestID Name   `json:"requestID"`
-}
-
 // +kubebuilder:validation:MinLength=1
 // +kubebuilder:validation:MaxLength=128
 // +kubebuilder:validation:Pattern="^[^*]+$"

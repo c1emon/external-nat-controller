@@ -52,7 +52,6 @@ func TestLocalAPI(t *testing.T) {
 			[]string{`{"gateway":"other"}`, `{"serviceRef":{"name":"x"}}`}},
 		{"NATGateway", gateway + `"externalIPGroups":[{"name":"v4","family":"IPv4","addresses":["192.0.2.1"],"extra":true}],"policies":[{"allowedExternalIPGroups":["*"],"other":"x"}]`,
 			[]string{gateway + `"port":65536`, gateway + `"externalIPGroups":[{"name":"bad.name","family":"IPv4","mode":"Dynamic"}]`, gateway + `"policies":[{"allowedExternalIPGroups":["Bad"]}]`}, nil},
-		{"VIPReservation", `"serviceRef":{"name":"web","namespace":"default","uid":"1"},"vip":"192.0.2.1","servicePort":80,"protocol":"TCP","intent":"Reserve","requestID":"1"`, nil, []string{`{"servicePort":81}`, `{"intent":"Release"}`, `{"loadBalancerClass":"other"}`}},
 		{"NATGatewayAction", `"gateway":"edge","action":"Freeze","group":null,"confirmationID":"x"`,
 			[]string{`"gateway":"edge","action":"Freeze","firewall":null,"confirmationID":"x"`, `"gateway":"edge","action":"Freeze","confirmationID":"` + strings.Repeat("号", 43) + `"`, cleanup + `[{"entryID":"a","incidentID":"i"},{"entryID":"a","incidentID":"j"}]`, `"gateway":"edge","action":"Freeze","group":"*","confirmationID":"x"`, `"gateway":"edge","action":"Resume","confirmationID":"x"`}, []string{`{"confirmationID":"y"}`}},
 	} {
@@ -140,12 +139,6 @@ func TestLocalAPI(t *testing.T) {
 					}
 					assertSpec(action, spec)
 				}
-			case "VIPReservation":
-				released, err := api.Patch(ctx, "good", types.MergePatchType, []byte(`{"spec":{"intent":"Release","requestID":"2"}}`), metav1.PatchOptions{})
-				if err != nil {
-					t.Fatal(err)
-				}
-				assertSpec(released, strings.Replace(tc.spec, `"intent":"Reserve","requestID":"1"`, `"intent":"Release","requestID":"2"`, 1))
 			case "NATMapping":
 				for _, fields := range []string{`{"families":null,"externalIPGroupRefs":null}`, `{}`} {
 					u, err = api.Patch(ctx, "good", types.JSONPatchType, []byte(`[{"op":"replace","path":"/spec/mappings/0","value":`+fields+`}]`), metav1.PatchOptions{})

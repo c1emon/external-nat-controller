@@ -203,7 +203,7 @@ func (c *cycle) exit(ctx context.Context, f mapping.Facts) error {
 			}
 		}
 	}
-	if clearView(f.Observation) || c.batch.Gateway == nil || c.batch.Gateway.DeletionTimestamp != nil {
+	if c.ClaimAccess && (clearView(f.Observation) || c.batch.Gateway == nil || c.batch.Gateway.DeletionTimestamp != nil) {
 		if err := c.released(ctx, c.db, c.batch.Name); err != nil {
 			return err
 		}

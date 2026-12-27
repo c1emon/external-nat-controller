@@ -13,6 +13,7 @@ func main() {
 	ns := flag.String("namespace", "external-nat-system", "controller namespace")
 	dir := flag.String("cert-dir", "", "directory containing webhook tls.crt and tls.key")
 	identity := flag.String("controller-user", "", "authenticated controller username")
+	claims := flag.Bool("claim-access", false, "enable LB Claim access, including pending releases")
 	probe := flag.String("health-address", ":8081", "readiness address")
 	flag.Parse()
 	if *ns == "" || *dir == "" {
@@ -23,7 +24,7 @@ func main() {
 		log.Fatal("Kubernetes configuration unavailable")
 	}
 	m, err := controller.NewManager(cfg, *ns, *probe, webhook.NewServer(webhook.Options{CertDir: *dir}))
-	if err != nil || controller.Wire(m, controller.Options{Namespace: *ns, Controller: *identity}) != nil {
+	if err != nil || controller.Wire(m, controller.Options{Namespace: *ns, Controller: *identity, ClaimAccess: *claims}) != nil {
 		log.Fatal("manager setup failed")
 	}
 	if err = m.Start(ctrl.SetupSignalHandler()); err != nil {

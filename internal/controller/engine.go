@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
@@ -19,9 +20,10 @@ import (
 )
 
 type Engine struct {
-	writer  *writer
-	serial  sync.Mutex
-	closing sync.Map
+	claimSynced atomic.Bool
+	writer      *writer
+	serial      sync.Mutex
+	closing     sync.Map
 	*Store
 	Client client.Client
 	Risk   func(string) bool
@@ -36,6 +38,7 @@ type History interface {
 
 type Options struct {
 	// Only isolated integration harnesses select a writable gateway.
+	ClaimAccess           bool
 	writeGateway          string
 	writeGateways         []string
 	Namespace, Controller string
@@ -44,7 +47,7 @@ type Options struct {
 }
 
 func Wire(m ctrl.Manager, o Options) error {
-	e := &Engine{Store: &Store{Reader: m.GetAPIReader(), Writer: m.GetClient(), Namespace: o.Namespace}, Client: m.GetClient()}
+	e := &Engine{Store: &Store{Reader: m.GetAPIReader(), Writer: m.GetClient(), Namespace: o.Namespace, Controller: o.Controller, ClaimAccess: o.ClaimAccess, EnforceClaims: true}, Client: m.GetClient()}
 	if o.History != nil {
 		e.Risk = func(n string) bool { return len(o.History.Prior(n)) > 0 }
 	} else {
@@ -81,7 +84,7 @@ func Wire(m ctrl.Manager, o Options) error {
 		}
 		return nil
 	}
-	return Setup(m, o.Namespace, ready, func(ctx context.Context, b Batch) (time.Duration, error) {
+	return setup(m, o.Namespace, ready, e, func(ctx context.Context, b Batch) (time.Duration, error) {
 		if e.writer != nil {
 			_, done, err := e.writer.enter(ctx)
 			if err != nil {

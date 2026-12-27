@@ -15,7 +15,7 @@ import (
 )
 
 func TestTwoGatewayHandoff(t *testing.T) {
-	e, g, d := emptyDevice(t)
+	e, g, d := emptyDeviceWithClaims(t, true)
 	ctx := t.Context()
 	c := e.Client
 	other := gatewaytest.New()
@@ -29,7 +29,7 @@ func TestTwoGatewayHandoff(t *testing.T) {
 	must(t, c.Status().Update(ctx, h))
 	policy := &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Namespace: "default", Name: PolicyName}}
 	mode := func(name string) {
-		policy.Data = map[string]string{"policy.yaml": "defaultFamilies: [IPv4]\nvipReservation: {default: " + name + "}"}
+		policy.Data = map[string]string{"policy.yaml": fixturePolicy(name)}
 		if policy.UID == "" {
 			must(t, c.Create(ctx, policy))
 		} else {
@@ -38,6 +38,8 @@ func TestTwoGatewayHandoff(t *testing.T) {
 	}
 	mode("Cooperative")
 	svc := &core.Service{ObjectMeta: meta.ObjectMeta{Namespace: "default", Name: "web"}, Spec: core.ServiceSpec{Type: "LoadBalancer", Ports: []core.ServicePort{{Port: 443}}}}
+	class := fixtureLBClass
+	svc.Spec.LoadBalancerClass = &class
 	must(t, c.Create(ctx, svc))
 	svc.Status.LoadBalancer.Ingress = []core.LoadBalancerIngress{{IP: "192.0.2.1"}}
 	must(t, c.Status().Update(ctx, svc))
@@ -67,9 +69,9 @@ func TestTwoGatewayHandoff(t *testing.T) {
 		_, err := e.process(ctx, batch, Options{writeGateways: []string{"edge", "other"}})
 		must(t, err)
 	}
-	get := func() *api.VIPReservation {
+	get := func() *VIPReservationClaim {
 		t.Helper()
-		var l api.VIPReservationList
+		var l VIPReservationClaimList
 		must(t, c.List(ctx, &l))
 		if len(l.Items) == 0 {
 			return nil
@@ -79,8 +81,8 @@ func TestTwoGatewayHandoff(t *testing.T) {
 		}
 		return &l.Items[0]
 	}
-	signal := func(x *api.VIPReservation, result string) {
-		x.Status = api.VIPReservationStatus{ObservedGeneration: x.Generation, RequestID: string(x.Spec.RequestID), Result: result}
+	signal := func(x *VIPReservationClaim, result string) {
+		x.Status = VIPReservationClaimStatus{ObservedGeneration: x.Generation, RequestID: x.Spec.RequestID, Result: result}
 		must(t, c.Status().Update(ctx, x))
 	}
 	writes := func(d *gatewaytest.Device) int {

@@ -2,7 +2,7 @@ package controller
 
 import (
 	"context"
-	"strconv"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -38,26 +38,38 @@ func (e *Engine) handoff(ctx context.Context, db inventory, r *record, v *respon
 	if !safe || !e.sameRecords(ctx, db) || !e.endpointSafe(ctx, endpointName(v.Candidate)) {
 		return nil
 	}
+	if v.Reservation == "Cooperative" {
+		if !e.watchReady() || !e.ClaimAccess || !e.claimReady(ctx, db) || v.Requester != e.Controller || !v.spec().validTarget() || v.Intent != "Reserve" {
+			return nil
+		}
+		if shared && !e.fenceHandoff(ctx, db, r, v) {
+			return errSync
+		}
+	}
 	if !shared && v.Reservation == "Cooperative" {
 		x, err := e.reservation(ctx, v.Candidate)
 		if err == nil && x == nil && v.ReservationUID == "" && v.Op == nil {
 			delete(r.Entries, v.Mapping.MappingID)
 			return e.persist(ctx, r)
 		}
-		if err == nil && x != nil && string(x.UID) == v.ReservationUID && releasing(x) && releaseID(x) != "" && x.Annotations[termKey] != e.writer.term && e.writer.check(ctx) {
+		if err != nil || !e.owns(x) || string(x.UID) != v.ReservationUID || !protectedObject(x) || len(x.Finalizers) != 1 {
+			return nil
+		}
+		if x.Spec.Intent == "Release" && !v.handedOff(x, r.Gateway) || x.Spec.Intent == "Reserve" && !v.matches(x) {
+			return nil
+		}
+		if releasing(x) && releaseID(x) != "" && x.Annotations[termKey] != e.writer.term && e.writer.check(ctx) {
 			x.Annotations[termKey] = e.writer.term
 			return e.Writer.Update(ctx, x)
 		}
-		if err != nil || x == nil || string(x.UID) != v.ReservationUID || !protectedObject(x) || x.Annotations[termKey] != e.writer.term {
+		if x.Annotations[termKey] != e.writer.term {
 			return nil
 		}
 		if x.Spec.Intent == "Reserve" {
 			if v.Invalidated && !releasing(x) && x.DeletionTimestamp == nil && (renew != nil && renew()) {
 				return e.renew(ctx, r, v, renew)
 			}
-			if !v.matches(x) {
-				return nil
-			}
+
 			if !releasing(x) {
 				x.Annotations[purpose] = r.Gateway
 				x.Annotations[releaseKey] = string(x.UID) + "/" + v.RequestID + "/" + fresh()
@@ -67,7 +79,7 @@ func (e *Engine) handoff(ctx context.Context, db inventory, r *record, v *respon
 				return e.Writer.Update(ctx, x)
 			}
 			id := releaseID(x)
-			if id == "" || !e.sameRecords(ctx, db) || !e.writer.check(ctx) {
+			if id == "" || x.Annotations[purpose] != r.Gateway || !e.sameRecords(ctx, db) || !e.writer.check(ctx) {
 				return errSync
 			}
 			x.Spec.Intent = "Release"
@@ -78,39 +90,65 @@ func (e *Engine) handoff(ctx context.Context, db inventory, r *record, v *respon
 				return errSync
 			}
 		}
-		spec := v.spec()
-		spec.Intent = "Release"
-		spec.RequestID = releaseID(x)
-		if spec.RequestID == "" || !spec.equal(x.Spec) || string(x.UID) != v.ReservationUID || !v.nextGeneration(x) || !protectedObject(x) || !strings.HasPrefix(x.Annotations[releaseKey], v.ReservationUID+"/"+v.RequestID+"/") {
+		if !e.owns(x) || x.Annotations[termKey] != e.writer.term || !v.handedOff(x, r.Gateway) {
 			return nil
 		}
+	}
+	if !e.writer.check(ctx) || !e.sameRecords(ctx, db) {
+		return errSync
 	}
 	delete(r.Entries, v.Mapping.MappingID)
 	return e.persist(ctx, r)
 }
 
-const releasedKey = "external-nat.clemon.icu/released"
-
-func ack(x *VIPReservationClaim) string {
-	return string(x.UID) + "/" + string(x.Spec.RequestID) + "/" + strconv.FormatInt(x.Status.ObservedGeneration, 10)
+func (v *responsibility) handedOff(x *VIPReservationClaim, gateway string) bool {
+	spec := v.spec()
+	spec.Intent = "Release"
+	spec.RequestID = releaseID(x)
+	return v.RequestGeneration > 0 && spec.RequestID != "" && spec.equal(x.Spec) && string(x.UID) == v.ReservationUID &&
+		x.Annotations[purpose] == gateway && v.nextGeneration(x) && protectedObject(x) && len(x.Finalizers) == 1 &&
+		strings.HasPrefix(x.Annotations[releaseKey], v.ReservationUID+"/"+v.RequestID+"/")
 }
 
-func deletingConfirmed(x *VIPReservationClaim) bool {
-	return x.DeletionTimestamp != nil && x.Spec.Intent == "Release" && x.Status.Result == "Released" && x.Status.RequestID == string(x.Spec.RequestID) && x.Generation == x.Status.ObservedGeneration+1 && x.Annotations[releasedKey] == ack(x)
+// Invalidate a delayed removal from the receiving Secret before the
+// outgoing Secret drops its reference. Same-Secret exits already share CAS.
+func (e *Engine) fenceHandoff(ctx context.Context, db inventory, r *record, v *responsibility) bool {
+	for _, other := range db {
+		for _, ref := range other.Entries {
+			if ref == v || !sameProtection(v, ref) {
+				continue
+			}
+			if other == r {
+				return true
+			}
+			if !e.writer.check(ctx) {
+				return false
+			}
+			ref.Handoff = fresh()
+			return e.persist(ctx, other) == nil && e.sameRecords(ctx, db)
+		}
+	}
+	return false
 }
 
+// A Release remains discoverable even after the business journal, gateway
+// and finalizer are gone. Never infer success from missing metadata.
 func (e *Engine) released(ctx context.Context, db inventory, name string) error {
 	if !e.ClaimAccess {
 		return nil
+	}
+	if !e.watchReady() || !e.claimReady(ctx, db) {
+		return errSync
 	}
 	var list VIPReservationClaimList
 	if e.Reader.List(ctx, &list) != nil {
 		return errSync
 	}
+	var failure error
 next:
 	for i := range list.Items {
 		x := &list.Items[i]
-		if x.Spec.Requester != e.Controller || !strings.HasPrefix(x.Name, claimPrefix) || x.Annotations[purpose] != name || !protectedObject(x) || releaseID(x) == "" || !confirmed(x, "Released") && !deletingConfirmed(x) {
+		if x.Spec.Requester != e.Controller || name != "" && x.Annotations[purpose] != name {
 			continue
 		}
 		for _, r := range db {
@@ -120,23 +158,57 @@ next:
 				}
 			}
 		}
-		if !e.sameRecords(ctx, db) || !e.writer.check(ctx) || !e.endpointSafe(ctx, x.Name) {
+		if !e.owns(x) || x.Spec.Intent != "Release" || releaseID(x) == "" {
+			slog.Warn("Claim has no verifiable handoff or matching journal", "claim", x.Name)
+			continue
+		}
+		if !confirmed(x, "Released") {
+			continue
+		}
+		if err := e.finishClaim(ctx, db, x); err != nil {
+			failure = err
+		}
+	}
+	return failure
+}
+
+func (e *Engine) finishClaim(ctx context.Context, db inventory, original *VIPReservationClaim) error {
+	for range 3 {
+		var x VIPReservationClaim
+		if err := e.Reader.Get(ctx, client.ObjectKeyFromObject(original), &x); err != nil {
+			return client.IgnoreNotFound(err)
+		}
+		if x.UID != original.UID || !e.owns(&x) || x.Generation != original.Generation || !original.Spec.equal(x.Spec) ||
+			x.Annotations[releaseKey] != original.Annotations[releaseKey] || x.Annotations[purpose] != original.Annotations[purpose] ||
+			!confirmed(&x, "Released") || len(x.Finalizers) > 0 && (len(x.Finalizers) != 1 || !protectedObject(&x)) {
+			return nil
+		}
+		if e.EnforceClaims && e.Read(ctx).claimRequester != e.Controller || !e.claimReady(ctx, db) || !e.sameRecords(ctx, db) || !e.endpointSafe(ctx, x.Name) || !e.writer.check(ctx) {
 			return errSync
 		}
 		if x.Annotations[termKey] != e.writer.term {
 			x.Annotations[termKey] = e.writer.term
-			return e.Writer.Update(ctx, x)
-		}
-		if x.DeletionTimestamp == nil {
-			if x.Annotations[releasedKey] != ack(x) {
-				x.Annotations[releasedKey] = ack(x)
-				return e.Writer.Update(ctx, x)
+			if err := e.Writer.Update(ctx, &x); err != nil {
+				return err
 			}
-			return e.Writer.Delete(ctx, x, client.Preconditions{UID: &x.UID, ResourceVersion: &x.ResourceVersion})
+			continue
 		}
-		return e.mark(ctx, x, false)
+		if protectedObject(&x) {
+			x.Finalizers = nil
+			if err := e.Writer.Update(ctx, &x); err != nil {
+				return err
+			}
+			if x.DeletionTimestamp != nil {
+				return nil
+			}
+			continue
+		}
+		if x.DeletionTimestamp != nil {
+			return nil
+		}
+		return client.IgnoreNotFound(e.Writer.Delete(ctx, &x, client.Preconditions{UID: &x.UID, ResourceVersion: &x.ResourceVersion}))
 	}
-	return nil
+	return errSync
 }
 
 func (e *Engine) complete(ctx context.Context, a *api.NATMapping, db inventory) error {

@@ -47,6 +47,36 @@ func (c *cycle) local(ctx context.Context) error {
 	return nil
 }
 
+// A withdrawn reservation that never reached device dispatch has no
+// management dependency. Do not bypass device evidence for any other item.
+func (c *cycle) offlineExit(ctx context.Context) (bool, error) {
+	if !c.writeEnabled || !c.ClaimAccess || c.batch.Gateway != nil && c.batch.Gateway.Status.PendingRound != "" {
+		return false, nil
+	}
+	for _, q := range c.input.Requests {
+		a := q.App
+		r := c.db[string(a.UID)]
+		if r != nil {
+			for _, v := range r.Entries {
+				if v.Reservation != "Cooperative" || !v.Withdrawn || !v.Cleaning || v.Base != "" || v.Version != "" || v.Op != nil || v.CreateOp != nil || v.Review != nil || v.risky() || v.Creating || v.Invalidated && a.DeletionTimestamp == nil {
+					continue
+				}
+				if err := c.handoff(ctx, c.db, r, v, gateway.Observation{}, nil); err != nil {
+					return false, err
+				}
+			}
+		}
+		if a.DeletionTimestamp != nil && protectedObject(a) && a.Status.StartedUID == string(a.UID) && (r == nil || len(r.Entries) == 0) {
+			if !c.writer.check(ctx) || !c.sameRecords(ctx, c.db) {
+				return false, errSync
+			}
+			// Completion changes the batch. Reload it before any further work.
+			return true, c.complete(ctx, a, c.db)
+		}
+	}
+	return false, nil
+}
+
 func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) error {
 	g := c.batch.Gateway
 	prev := g.DeepCopy().Status
@@ -201,11 +231,6 @@ func (c *cycle) exit(ctx context.Context, f mapping.Facts) error {
 			if err := c.handoff(ctx, c.db, r, v, f.Observation, renew); err != nil {
 				return err
 			}
-		}
-	}
-	if c.ClaimAccess && (clearView(f.Observation) || c.batch.Gateway == nil || c.batch.Gateway.DeletionTimestamp != nil) {
-		if err := c.released(ctx, c.db, c.batch.Name); err != nil {
-			return err
 		}
 	}
 	return c.finishGateway(ctx, c.batch.Gateway, c.db)

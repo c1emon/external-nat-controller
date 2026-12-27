@@ -146,6 +146,16 @@ func TestTwoGatewayHandoff(t *testing.T) {
 	for range 4 {
 		step(g, a)
 	}
+	remaining, err := e.recover(ctx)
+	must(t, err)
+	if remaining[string(b.UID)] == nil || len(remaining[string(b.UID)].Entries) != 1 {
+		t.Fatal("missing receiving journal")
+	}
+	for _, ref := range remaining[string(b.UID)].Entries {
+		if ref.Handoff == "" {
+			t.Fatal("missing cross-secret fence")
+		}
+	}
 	if get().Spec.Intent != "Reserve" || writes(d) != 3 || writes(other) != 1 {
 		t.Fatal("premature release")
 	}
@@ -158,6 +168,8 @@ func TestTwoGatewayHandoff(t *testing.T) {
 		t.Fatal("missing last release")
 	}
 	signal(x, "Released")
+	_, sweepErr := e.process(ctx, Batch{}, Options{})
+	must(t, sweepErr)
 	for range 3 {
 		step(h, b)
 	}

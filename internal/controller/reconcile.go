@@ -58,6 +58,9 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (after time.Du
 	}
 	if b.Name == "" {
 		if e.writer != nil && e.ClaimAccess {
+			if err := e.released(ctx, db, ""); err != nil {
+				return 30 * time.Second, err
+			}
 			return 30 * time.Second, e.resetClaims(ctx, db, e.claimsDrained)
 		}
 		if !snap.Current && snap.Source != "" {
@@ -101,6 +104,9 @@ func (e *Engine) recoverPolicyAndCheckBindings(ctx context.Context, b Batch, db 
 func (c *cycle) reconcile(ctx context.Context, onPlans func(string, []mapping.Plan)) (time.Duration, error) {
 	if err := c.resolveBatch(ctx); err != nil {
 		return 0, err
+	}
+	if done, err := c.offlineExit(ctx); err != nil || done {
+		return time.Second, err
 	}
 	if err := c.runManagementRound(ctx); err != nil {
 		return 0, err

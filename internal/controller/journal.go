@@ -37,6 +37,7 @@ type responsibility struct {
 	Deviations             []gateway.Deviation
 	CreateOp               *operation
 	Requester              string `json:",omitempty"`
+	Handoff                string `json:",omitempty"`
 	RequestGeneration      int64  `json:",omitempty"`
 	RenewID                string
 	Creating, Invalidated  bool

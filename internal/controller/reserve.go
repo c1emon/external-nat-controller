@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"net/netip"
 	"time"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/mapping"
 	errors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -23,12 +25,47 @@ func (v *responsibility) spec() VIPReservationClaimSpec {
 	return VIPReservationClaimSpec{ServiceRef: &ClaimReference{Name: v.Service.Name, Namespace: v.Service.Namespace, UID: v.Owner.ServiceUID}, Requester: v.Requester, RequireAllocated: true, ReleasePolicy: "Explicit", LoadBalancerClass: v.Owner.Class, VIP: v.Mapping.TargetAddress, Protocol: v.Mapping.Protocol, ServicePort: int32(v.Mapping.TargetPort), RequestID: v.RequestID, Intent: v.Intent}
 }
 
+func (s VIPReservationClaimSpec) validTarget() bool {
+	ip, err := netip.ParseAddr(s.VIP)
+	return err == nil && ip.Is4() && ip.String() == s.VIP && s.Protocol == "TCP" && s.ServicePort > 0 && s.ServicePort <= 65535 &&
+		s.LoadBalancerClass == "incus-lb.clemon.icu/ovn" && s.RequireAllocated && s.ReleasePolicy == "Explicit" &&
+		s.ServiceRef != nil && s.ServiceRef.Namespace != "" && s.ServiceRef.Name != "" && s.ServiceRef.UID != "" && s.Requester != "" && s.RequestID != ""
+}
+
+func (e *Engine) owns(x *VIPReservationClaim) bool {
+	if x == nil || !e.ClaimAccess || !e.validController() || x.Spec.Requester != e.Controller || !x.Spec.validTarget() ||
+		x.UID == "" || x.Generation < 1 || x.Annotations[termKey] == "" || x.Annotations[purpose] == "" {
+		return false
+	}
+	m := gateway.Mapping{TargetAddress: x.Spec.VIP, Protocol: x.Spec.Protocol, TargetPort: uint16(x.Spec.ServicePort)}
+	return x.Name == endpointName(mapping.Candidate{Mapping: m})
+}
+
+func (e *Engine) canReserve(ctx context.Context, c mapping.Candidate, service client.ObjectKey) bool {
+	if !e.ClaimAccess || !e.validController() || c.Owner.ServiceUID == "" || service.Name == "" {
+		return false
+	}
+	s := e.Read(ctx)
+	if !s.Current || !s.Policy.ClaimOwner(c.Owner.Class, c.Mapping.TargetAddress, service.Namespace) {
+		return false
+	}
+	mode := s.Policy.VIP.ByClass[c.Owner.Class]
+	if mode == "" {
+		mode = s.Policy.VIP.Default
+	}
+	return mode == "Cooperative" && (!e.EnforceClaims || s.claimRequester == e.Controller)
+}
+
+func (v *responsibility) requestBound() bool {
+	return v.RequestGeneration > 0 && v.RequestGeneration == v.ReservationGeneration
+}
+
 func confirmed(x *VIPReservationClaim, result string) bool {
 	return x.UID != "" && x.Generation > 0 && x.Status.ObservedGeneration == x.Generation && x.Status.RequestID == string(x.Spec.RequestID) && x.Status.RequestID != "" && x.Status.Result == result && (result == "Released" && x.Spec.Intent == "Release" || result != "Released" && x.Spec.Intent == "Reserve")
 }
 
 func (v *responsibility) matches(x *VIPReservationClaim) bool {
-	return protectedObject(x) && v.ReservationUID == string(x.UID) && v.ReservationUID != "" && x.Name == endpointName(v.Candidate) && v.ReservationGeneration == x.Generation && v.spec().equal(x.Spec)
+	return x != nil && v.RequestGeneration > 0 && (v.requestBound() || x.DeletionTimestamp != nil && v.RequestGeneration+1 == x.Generation) && len(x.Finalizers) == 1 && protectedObject(x) && v.ReservationUID == string(x.UID) && v.ReservationUID != "" && x.Name == endpointName(v.Candidate) && v.ReservationGeneration == x.Generation && v.spec().equal(x.Spec)
 }
 
 func (e *Engine) reservation(ctx context.Context, c mapping.Candidate) (*VIPReservationClaim, error) {
@@ -64,11 +101,14 @@ func (e *Engine) prepare(ctx context.Context, db inventory, a *api.NATMapping, p
 	if !ok || !e.claimReady(ctx, db) || !started(a, r) || !current() || !e.endpointSafe(ctx, endpointName(p.Candidate)) {
 		return nil
 	}
+	if p.Reservation == "Cooperative" && !e.canReserve(ctx, p.Candidate, target(a)) {
+		return nil
+	}
 	id := p.Mapping.MappingID
 	v := r.Entries[id]
 	x, err := e.reservation(ctx, p.Candidate)
 	if err != nil {
-		return err
+		return nil
 	}
 	if v == nil {
 		v = &responsibility{Candidate: p.Candidate, Generation: a.Generation, Policy: p.PolicyVersion, Service: target(a)}
@@ -77,7 +117,7 @@ func (e *Engine) prepare(ctx context.Context, db inventory, a *api.NATMapping, p
 			v.Intent = "Reserve"
 			v.RequestID = fresh()
 			if ref != nil {
-				if x == nil || !ref.matches(x) || x.DeletionTimestamp != nil || releasing(x) || x.Annotations[termKey] != e.writer.term {
+				if !e.owns(x) || ref.Service != v.Service || ref.RenewID != "" || !ref.matches(x) || x.DeletionTimestamp != nil || releasing(x) || x.Annotations[termKey] != e.writer.term {
 					return nil
 				}
 				v.RequestGeneration = ref.RequestGeneration
@@ -102,6 +142,9 @@ func (e *Engine) prepare(ctx context.Context, db inventory, a *api.NATMapping, p
 	if v.Reservation == "Independent" {
 		return nil
 	}
+	if v.Requester != e.Controller || !v.spec().validTarget() || v.Intent != "Reserve" {
+		return nil
+	}
 	if x == nil {
 		if v.Creating || v.ReservationUID != "" || v.RetryAfter.After(time.Now()) || !current() {
 			return nil
@@ -110,7 +153,7 @@ func (e *Engine) prepare(ctx context.Context, db inventory, a *api.NATMapping, p
 		if err = e.persist(ctx, r); err != nil {
 			return err
 		}
-		if !current() || !e.writer.check(ctx) {
+		if !current() || !e.canReserve(ctx, v.Candidate, v.Service) || !e.writer.check(ctx) {
 			v.Creating = false
 			return e.persist(ctx, r)
 		}
@@ -138,7 +181,10 @@ func (v *responsibility) nextGeneration(x *VIPReservationClaim) bool {
 }
 
 func (e *Engine) bind(ctx context.Context, r *record, v *responsibility, x *VIPReservationClaim) error {
-	if v.RenewID != "" && v.Withdrawn && v.Invalidated && protectedObject(x) && string(x.UID) == v.ReservationUID && v.nextGeneration(x) {
+	if !e.owns(x) || v.Requester != e.Controller || len(x.Finalizers) != 1 || !protectedObject(x) || !e.claimReady(ctx, inventory{r.AppUID: r}) {
+		return nil
+	}
+	if v.requestBound() && v.RenewID != "" && v.Withdrawn && v.Invalidated && protectedObject(x) && string(x.UID) == v.ReservationUID && v.nextGeneration(x) {
 		spec := v.spec()
 		spec.RequestID = v.RenewID
 		if spec.equal(x.Spec) {
@@ -157,7 +203,7 @@ func (e *Engine) bind(ctx context.Context, r *record, v *responsibility, x *VIPR
 			return err
 		}
 	}
-	if x.DeletionTimestamp != nil && v.ReservationGeneration+1 == x.Generation && v.ReservationUID == string(x.UID) && v.spec().equal(x.Spec) {
+	if v.requestBound() && x.DeletionTimestamp != nil && v.ReservationGeneration+1 == x.Generation && v.ReservationUID == string(x.UID) && v.spec().equal(x.Spec) {
 		v.ReservationGeneration = x.Generation
 		if err := e.persist(ctx, r); err != nil {
 			return err
@@ -184,22 +230,72 @@ func (e *Engine) protected(ctx context.Context, v *responsibility) bool {
 }
 
 func (e *Engine) protection(ctx context.Context, v *responsibility, write bool) bool {
-	if !e.claimReady(ctx, nil) || v.Cleaning || v.Creating || v.Invalidated || !e.endpointSafe(ctx, endpointName(v.Candidate)) {
-		return false
+	return e.protectionReason(ctx, v, write) == ""
+}
+
+func (e *Engine) protectionReason(ctx context.Context, v *responsibility, write bool) string {
+	if v.Invalidated {
+		return "ClaimInvalidated"
+	}
+	if v.Cleaning || !e.endpointSafe(ctx, endpointName(v.Candidate)) {
+		return "Cleaning"
+	}
+	if !e.claimReady(ctx, nil) {
+		return "ClaimUnavailable"
+	}
+	if v.Creating || v.RenewID != "" {
+		return "ClaimPending"
 	}
 	x, err := e.reservation(ctx, v.Candidate)
 	if err != nil {
-		return false
+		return "ClaimUnavailable"
 	}
 	if v.Reservation == "Independent" {
-		return x == nil
+		if x != nil {
+			return "ClaimConflict"
+		}
+		return ""
 	}
-	return x != nil && (x.DeletionTimestamp == nil || !write && v.Version != "") && x.Annotations[termKey] == e.writer.term && !releasing(x) && v.matches(x) && confirmed(x, "Reserved")
+	if (write || v.Version == "") && !e.canReserve(ctx, v.Candidate, v.Service) {
+		return "ClaimOwnerUnknown"
+	}
+	if x == nil && v.ReservationUID == "" {
+		if !v.RetryAfter.IsZero() {
+			return "ClaimCreateRejected"
+		}
+		return "ClaimPending"
+	}
+	if !e.owns(x) || !v.matches(x) || x.Annotations[termKey] != e.writer.term || releasing(x) {
+		return "ClaimConflict"
+	}
+	if x.DeletionTimestamp != nil && (write || v.Version == "") {
+		return "ClaimDeleting"
+	}
+	switch {
+	case confirmed(x, "Reserved"):
+		return ""
+	case confirmed(x, "Rejected"):
+		switch x.Status.Reason {
+		case "AllocationMismatch", "OutsideDeployment", "Deleting":
+			return "ClaimRejected" + x.Status.Reason
+		}
+		return "ClaimRejected"
+	case confirmed(x, "Unknown"):
+		return "ClaimUnknown"
+	case confirmed(x, "Invalidated"):
+		return "ClaimInvalidated"
+	default:
+		return "ClaimPending"
+	}
 }
 
 func releasing(x *VIPReservationClaim) bool { _, ok := x.Annotations[releaseKey]; return ok }
 func (e *Engine) refresh(ctx context.Context, db inventory) error {
-	invalid := map[[2]string]bool{}
+	type request struct {
+		uid, id    string
+		generation int64
+	}
+	invalid := map[request]bool{}
 	for _, r := range db {
 		for _, v := range r.Entries {
 			if v.Reservation != "Cooperative" {
@@ -211,15 +307,15 @@ func (e *Engine) refresh(ctx context.Context, db inventory) error {
 					return err
 				}
 			}
-			if v.Invalidated {
-				invalid[[2]string{v.ReservationUID, v.RequestID}] = true
+			if v.Invalidated && v.ReservationUID != "" && v.RequestGeneration > 0 {
+				invalid[request{v.ReservationUID, v.RequestID, v.RequestGeneration}] = true
 			}
 		}
 	}
 	for _, r := range db {
 		changed := false
 		for _, v := range r.Entries {
-			if invalid[[2]string{v.ReservationUID, v.RequestID}] && !v.Invalidated {
+			if invalid[request{v.ReservationUID, v.RequestID, v.RequestGeneration}] && !v.Invalidated {
 				v.invalidateReservation()
 				changed = true
 			}
@@ -237,10 +333,13 @@ func (e *Engine) refresh(ctx context.Context, db inventory) error {
 // withdrawn, renew a still wanted endpoint without inheriting its status.
 func (e *Engine) renew(ctx context.Context, r *record, v *responsibility, current func() bool) error {
 	x, err := e.reservation(ctx, v.Candidate)
-	if err != nil || x == nil || !v.Invalidated || !v.Withdrawn || x.DeletionTimestamp != nil || releasing(x) || x.Annotations[termKey] != e.writer.term || !protectedObject(x) || string(x.UID) != v.ReservationUID {
-		return errSync
+	if err != nil || !e.owns(x) || !v.requestBound() || v.Requester != e.Controller || !e.canReserve(ctx, v.Candidate, v.Service) || !v.Invalidated || !v.Withdrawn || x.DeletionTimestamp != nil || releasing(x) || x.Annotations[termKey] != e.writer.term || !protectedObject(x) || string(x.UID) != v.ReservationUID {
+		return nil
 	}
 	if v.matches(x) {
+		if !confirmed(x, "Invalidated") {
+			return nil
+		}
 		if v.RenewID == "" {
 			v.RenewID = fresh()
 			if err = e.persist(ctx, r); err != nil {
@@ -256,7 +355,7 @@ func (e *Engine) renew(ctx context.Context, r *record, v *responsibility, curren
 	}
 	spec := v.spec()
 	spec.RequestID = v.RenewID
-	if err != nil || x == nil || v.RenewID == "" || !spec.equal(x.Spec) || string(x.UID) != v.ReservationUID || !protectedObject(x) || !v.nextGeneration(x) {
+	if err != nil || !e.owns(x) || releasing(x) || len(x.Finalizers) != 1 || v.RenewID == "" || !spec.equal(x.Spec) || string(x.UID) != v.ReservationUID || !protectedObject(x) || !v.nextGeneration(x) {
 		return errSync
 	}
 	v.renewed(x)

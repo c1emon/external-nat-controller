@@ -1,0 +1,191 @@
+//go:build integration
+
+package controller
+
+import (
+	"context"
+	"external-nat.clemon.icu/controller/internal/mapping"
+	"strings"
+	"testing"
+
+	core "k8s.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+// Inject stale or inconsistent reads without asking the API server to
+// mutate immutable fields or allowing a test to write them to the fixture.
+type claimReadFault struct {
+	client.Reader
+	change func(*VIPReservationClaim)
+}
+
+func (f claimReadFault) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if err := f.Reader.Get(ctx, key, obj, opts...); err != nil {
+		return err
+	}
+	if x, ok := obj.(*VIPReservationClaim); ok {
+		if f.change == nil {
+			return context.DeadlineExceeded
+		}
+		f.change(x)
+	}
+	return nil
+}
+
+func TestClaimReserveIdentity(t *testing.T) {
+	e, _, a, db, p, _ := fixture(t, "Cooperative")
+	ctx := t.Context()
+	v := db[string(a.UID)].Entries[p.Mapping.MappingID]
+	x, err := e.reservation(ctx, p.Candidate)
+	must(t, err)
+	x.Status = VIPReservationClaimStatus{Result: "Reserved", Reason: "Active", RequestID: v.RequestID, ObservedGeneration: x.Generation}
+	must(t, e.Client.Status().Update(ctx, x))
+	if !e.protected(ctx, v) {
+		t.Fatal("valid receipt rejected")
+	}
+	reader := e.Reader
+	for name, change := range map[string]func(*VIPReservationClaim){
+		"API unavailable":   nil,
+		"claim UID":         func(c *VIPReservationClaim) { c.UID = "replacement" },
+		"requester":         func(c *VIPReservationClaim) { c.Spec.Requester += "-other" },
+		"missing ref":       func(c *VIPReservationClaim) { c.Spec.ServiceRef = nil },
+		"namespace":         func(c *VIPReservationClaim) { c.Spec.ServiceRef.Namespace = "other" },
+		"name":              func(c *VIPReservationClaim) { c.Spec.ServiceRef.Name = "other" },
+		"service UID":       func(c *VIPReservationClaim) { c.Spec.ServiceRef.UID = "replacement" },
+		"class":             func(c *VIPReservationClaim) { c.Spec.LoadBalancerClass = "" },
+		"VIP":               func(c *VIPReservationClaim) { c.Spec.VIP = "192.0.2.2" },
+		"protocol":          func(c *VIPReservationClaim) { c.Spec.Protocol = "UDP" },
+		"port":              func(c *VIPReservationClaim) { c.Spec.ServicePort++ },
+		"allocation":        func(c *VIPReservationClaim) { c.Spec.RequireAllocated = false },
+		"release policy":    func(c *VIPReservationClaim) { c.Spec.ReleasePolicy = "Automatic" },
+		"intent":            func(c *VIPReservationClaim) { c.Spec.Intent = "Release" },
+		"old receipt":       func(c *VIPReservationClaim) { c.Status.RequestID = "old" },
+		"other request":     func(c *VIPReservationClaim) { c.Spec.RequestID, c.Status.RequestID = "other", "other" },
+		"other generation":  func(c *VIPReservationClaim) { c.Generation++; c.Status.ObservedGeneration++ },
+		"missing finalizer": func(c *VIPReservationClaim) { c.Finalizers = nil },
+	} {
+		e.Reader = claimReadFault{reader, change}
+		if e.protected(ctx, v) {
+			t.Errorf("accepted %s", name)
+		}
+	}
+	e.Reader = reader
+}
+
+func TestClaimReserveRenewReceipt(t *testing.T) {
+	e, _, a, db, p, _ := fixture(t, "Cooperative")
+	ctx := t.Context()
+	r := db[string(a.UID)]
+	v := r.Entries[p.Mapping.MappingID]
+	x, err := e.reservation(ctx, p.Candidate)
+	must(t, err)
+	id := v.RequestID
+	receipt := func(result, reason, request string, generation int64) {
+		t.Helper()
+		x.Status = VIPReservationClaimStatus{Result: result, Reason: reason, RequestID: request, ObservedGeneration: generation}
+		must(t, e.Client.Status().Update(ctx, x))
+	}
+	for _, reason := range []string{"PreviouslyReserved", "ReserveUnverified", "ReserveHistoryUnknown", "ReleaseInProgress", "Other"} {
+		receipt("Unknown", reason, id, x.Generation)
+		must(t, e.refresh(ctx, db))
+		if e.protected(ctx, v) || v.Invalidated || v.Cleaning || v.RequestID != id || v.RenewID != "" {
+			t.Fatalf("Unknown %s authorized or retired the reservation", reason)
+		}
+	}
+	// A persisted invalidation cannot authorize an update if the live
+	// oldObject no longer carries the corresponding Invalidated receipt.
+	receipt("Invalidated", "", id, x.Generation)
+	must(t, e.refresh(ctx, db))
+	v.Withdrawn = true
+	must(t, e.persist(ctx, r))
+	current := func() bool { return true }
+	for _, test := range []struct {
+		result, request string
+		generation      int64
+	}{
+		{"Unknown", id, x.Generation},
+		{"Reserved", id, x.Generation},
+		{"Pending", id, x.Generation},
+		{"Rejected", id, x.Generation},
+		{"Invalidated", "old", x.Generation},
+		{"Invalidated", id, x.Generation + 1},
+	} {
+		receipt(test.result, "", test.request, test.generation)
+		must(t, e.renew(ctx, r, v, current))
+		got, err := e.reservation(ctx, p.Candidate)
+		must(t, err)
+		if got == nil || got.Spec.RequestID != id || v.RequestID != id || v.RenewID != "" || !v.Invalidated {
+			t.Fatalf("renewed without exact Invalidated receipt: %+v", test)
+		}
+	}
+	receipt("Invalidated", "", id, x.Generation)
+	must(t, e.renew(ctx, r, v, current))
+	if v.RequestID == id || v.Invalidated || e.protected(ctx, v) {
+		t.Fatal("renewal must start a fresh unconfirmed request")
+	}
+}
+
+func TestClaimReserveOwnerScope(t *testing.T) {
+	e, _, a, db, p, _ := unpreparedFixture(t, "Cooperative", nil)
+	ctx := t.Context()
+	var src core.ConfigMap
+	must(t, e.Client.Get(ctx, client.ObjectKey{Namespace: e.Namespace, Name: PolicyName}, &src))
+	policy := fixturePolicy("Cooperative")
+	commit := func(text string) {
+		t.Helper()
+		src.Data["policy.yaml"] = text
+		must(t, e.Client.Update(ctx, &src))
+		if !e.sync(ctx, func(Snapshot) bool { return true }).Current {
+			t.Fatal("policy was not committed")
+		}
+	}
+	current := func() bool { return true }
+	commit(strings.Replace(policy, "[default]", "[other]", 1))
+	_ = e.prepare(ctx, db, a, p, current)
+	x, err := e.reservation(ctx, p.Candidate)
+	must(t, err)
+	if x != nil {
+		t.Fatal("created a Claim outside the deployment namespace scope")
+	}
+	commit(policy)
+	must(t, e.prepare(ctx, db, a, p, current))
+	x, err = e.reservation(ctx, p.Candidate)
+	must(t, err)
+	if x == nil {
+		t.Fatal("no Claim after fixing the scope")
+	}
+	v := db[string(a.UID)].Entries[p.Mapping.MappingID]
+	x.Status = VIPReservationClaimStatus{RequestID: v.RequestID, ObservedGeneration: x.Generation, Result: "Reserved"}
+	must(t, e.Client.Status().Update(ctx, x))
+	if !e.protected(ctx, v) {
+		t.Fatal("valid scoped reservation")
+	}
+	commit(strings.Replace(policy, "192.0.2.0", "192.0.3.0", 1))
+	if e.protected(ctx, v) {
+		t.Fatal("stale owner scope allowed a new mapping")
+	}
+}
+
+func TestClaimDiagnostics(t *testing.T) {
+	e, g, a, db, p, _ := fixture(t, "Cooperative")
+	ctx := t.Context()
+	x, err := e.reservation(ctx, p.Candidate)
+	must(t, err)
+	check := func(records inventory, reason, eligible string) {
+		t.Helper()
+		s := e.results(ctx, mapping.Request{App: a, Gateway: g}, []mapping.Plan{p}, records, mapping.Facts{}, true)
+		if len(s.Decisions) != 1 || s.Decisions[0].Reason != reason || s.Eligible != eligible {
+			t.Fatal(reason, s.Decisions)
+		}
+	}
+	check(nil, "ClaimConflict", "Unknown")
+	reader := e.Reader
+	e.Reader = claimReadFault{reader, nil}
+	check(nil, "ClaimUnavailable", "Unknown")
+	e.Reader = reader
+	for reason, want := range map[string]string{"AllocationMismatch": "ClaimRejectedAllocationMismatch", "not-public": "ClaimRejected"} {
+		x.Status = VIPReservationClaimStatus{RequestID: x.Spec.RequestID, ObservedGeneration: x.Generation, Result: "Rejected", Reason: reason}
+		must(t, e.Client.Status().Update(ctx, x))
+		check(db, want, "False")
+	}
+}

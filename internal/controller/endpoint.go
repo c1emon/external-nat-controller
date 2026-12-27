@@ -147,7 +147,7 @@ func (db inventory) share(c mapping.Candidate) (*responsibility, bool) {
 	return ref, true
 }
 func sameProtection(a, b *responsibility) bool {
-	return a.Reservation == b.Reservation && a.Owner.ServiceUID == b.Owner.ServiceUID && a.Owner.Class == b.Owner.Class && a.Service == b.Service && a.ReservationUID == b.ReservationUID && a.RequestID == b.RequestID && a.ReservationGeneration == b.ReservationGeneration && a.Intent == b.Intent
+	return a.Requester == b.Requester && a.RequestGeneration == b.RequestGeneration && a.Mapping.TargetAddress == b.Mapping.TargetAddress && a.Mapping.TargetPort == b.Mapping.TargetPort && a.Mapping.Protocol == b.Mapping.Protocol && a.Reservation == b.Reservation && a.Owner.ServiceUID == b.Owner.ServiceUID && a.Owner.Class == b.Owner.Class && a.Service == b.Service && a.ReservationUID == b.ReservationUID && a.RequestID == b.RequestID && a.ReservationGeneration == b.ReservationGeneration && a.Intent == b.Intent
 }
 
 func (db inventory) handoff(v *responsibility) (shared, safe bool) {

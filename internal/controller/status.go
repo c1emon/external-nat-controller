@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"reflect"
+	"strings"
 	"time"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
@@ -14,7 +15,7 @@ import (
 func unavailableStatus(a *api.NATMapping, reason string, rec *record) api.NATMappingStatus {
 	s := api.NATMappingStatus{ObservedGeneration: a.Generation, Reason: reason, Eligible: "Unknown"}
 	switch reason {
-	case "ReferenceDenied", "NotLoadBalancer", "Withdrawn", "Cleaning":
+	case "ReferenceDenied", "NotLoadBalancer", "Withdrawn", "Cleaning", "ClaimInvalidated":
 		s.Eligible = "False"
 	case "WaitingService":
 		if rec != nil {
@@ -104,6 +105,9 @@ func (c *cycle) invalidate(ctx context.Context) {
 			for _, m := range a.Status.Mappings {
 				if v := rec.Entries[m.MappingID]; v != nil && v.Cleaning {
 					reason = "Cleaning"
+					if v.Invalidated {
+						reason = "ClaimInvalidated"
+					}
 					break
 				}
 			}
@@ -194,17 +198,28 @@ func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping
 				decision.Reason = "ReservationModeChangePending"
 			}
 		}
-		if rec == nil {
-			continue
-		}
 		m := p.Mapping
-		v := rec.Entries[m.MappingID]
-		if v == nil {
+		if rec == nil || rec.Entries[m.MappingID] == nil {
+			if p.Action == mapping.Add && p.Reservation == "Cooperative" && decision.DesiredMode == "" && p.Reason != "Denied" {
+				if !e.canReserve(ctx, p.Candidate, target(r.App)) {
+					decision.Reason = "ClaimOwnerUnknown"
+				} else if x, err := e.reservation(ctx, p.Candidate); err != nil {
+					decision.Reason = "ClaimUnavailable"
+				} else if x != nil {
+					if ref, ok := db.share(p.Candidate); !ok || ref == nil || !e.owns(x) || !ref.matches(x) {
+						decision.Reason = "ClaimConflict"
+					}
+				}
+			}
 			continue
 		}
+		v := rec.Entries[m.MappingID]
 		if v.Cleaning || v.Invalidated {
 			decision.Eligible = "False"
 			decision.Reason = "Cleaning"
+			if v.Invalidated {
+				decision.Reason = "ClaimInvalidated"
+			}
 			continue
 		}
 		if v.Rejection != "" {
@@ -212,17 +227,24 @@ func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping
 			decision.Eligible = "False"
 			continue
 		}
-		ready := eligible(r, v, f, plans, current) && e.protection(ctx, v, false)
+		reason := e.protectionReason(ctx, v, false)
+		ready := eligible(r, v, f, plans, current) && reason == ""
 		if ready {
 			decision.Eligible = "True"
 		}
 		v.projectReason(decision, f)
+		if v.Reservation == "Cooperative" && reason != "" && decision.DesiredMode == "" && p.Reason != "Denied" {
+			decision.Reason = reason
+			if strings.HasPrefix(reason, "ClaimRejected") || reason == "ClaimInvalidated" {
+				decision.Eligible = "False"
+			}
+		}
 		s.Mappings = append(s.Mappings, v.mappingResult(p, f, *decision))
 	}
 	if len(s.Decisions) == 1 {
 		s.Eligible = s.Decisions[0].Eligible
-		if s.Decisions[0].Reason == "Cleaning" {
-			s.Reason = "Cleaning"
+		if s.Decisions[0].Reason == "Cleaning" || s.Decisions[0].Reason == "ClaimInvalidated" {
+			s.Reason = s.Decisions[0].Reason
 		}
 	}
 	return s

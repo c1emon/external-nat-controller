@@ -155,7 +155,7 @@ Controller 正式客户端使用本地 TLS 替身，插件在隔离 OPNsense 来
 - **模拟 LB 与网关。** [协作闭环](../internal/controller/loop_test.go)在 M3.1 中复用上述准入策略、消费者补丁及正式 Claim RBAC。先用 dry-run 确认 Deny 生效，再授予消费者权限。Manager 和模拟 LB 分别使用对应的 ServiceAccount 模拟身份。模拟 LB 以资源版本为前提登记保护进度、消费初始化标记、写回状态，验证管理路径故障时删除 Service、记录失败后重启、恢复管理后先撤声明再释放。 [申请和回执](../internal/controller/claim_reserve_test.go)、[退出故障](../internal/controller/claim_exit_test.go)及[双网关](../internal/controller/multi_test.go)使用注入的 LB 状态和本地 TLS 替身。[迟到写入](../internal/controller/claim_fence_test.go)在另一份记录反向交接后重放原 Secret 更新，核实 API Server 按旧版本拒绝。覆盖同名后继、误删旧回执、交接或删除响应丢失、无网关和无 Finalizer 时的恢复。
 - **模式边界。** [混合模式](../internal/controller/claim_isolation_test.go)覆盖资源路由 404、同端点其他消费者和仅剩 Release 时禁止独立复用。 [独立 Manager](../internal/controller/loop_test.go) 无 Claim CRD 和权限，统计该资源请求数为零。[策略快照](../internal/controller/policy_claim_test.go)覆盖身份变更、损坏、撤销访问与策略竞争。[负责方](../internal/mapping/claim_policy_test.go)核实类名、CIDR 和目标命名空间。
 - **实际 LB 接入未执行。** 真实分配、空 LB、NodePort 断开、Incus 写入恢复与地址互斥均无本阶段实测结论。联验前按[切换条件](claim-design.md#切换与待协调)锁定版本与身份，并核实 LB 初始化前误删的处理。
-- **M3 未执行。** N20 仍需在隔离环境检查旧流和新连接的实际归属。不能由本地回执或网关替身推断 B 未收到 A 的流量。
+- **N20 两轮通过。** [M3 隔离联测](m3.md)中 B 未收到 A 的流量。第二轮 A 在 B 接管后仍收到旧流标记，存量连接继续由防火墙管理。仅覆盖单网关静态 IPv4 TCP。
 
 ### Claim 故障隔离回归
 

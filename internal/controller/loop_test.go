@@ -52,6 +52,11 @@ func TestClosedLoop(t *testing.T) {
 			ctx := t.Context()
 			cfg.QPS = 500
 			cfg.Burst = 500
+			var lb client.Client
+			if claims {
+				installClaimPolicy(t, cfg, c)
+				lb = simulatedLB(t, cfg, c)
+			}
 			controllerCfg := fixtureManagerConfig(t, cfg, claims)
 			var fault claimWatchFault
 			if claims {
@@ -143,12 +148,12 @@ func TestClosedLoop(t *testing.T) {
 			}
 			signal := func(result string, offset int64) {
 				if x.Annotations[unstarted] == "v1" {
-					// The admission suite separately exercises the LB-only prerequisites.
+					seedProtection(t, lb, &x)
+					before := x.DeepCopy()
 					delete(x.Annotations, unstarted)
-					must(t, c.Update(ctx, &x))
+					must(t, lb.Patch(ctx, &x, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})))
 				}
-				x.Status = VIPReservationClaimStatus{RequestID: x.Spec.RequestID, ObservedGeneration: x.Generation + offset, Result: result}
-				must(t, c.Status().Update(ctx, &x))
+				writeReceipt(t, lb, &x, result, x.Spec.RequestID, x.Generation+offset)
 			}
 			if mode == "Cooperative" {
 				eventually(t, "reserve", func() bool { return reserve("Reserve") })

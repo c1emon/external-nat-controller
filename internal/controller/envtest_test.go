@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	fixtureController = "system:serviceaccount:default:external-nat-controller"
+	fixtureController = "system:serviceaccount:external-nat-system:external-nat-controller"
 	fixtureLBClass    = "incus-lb.clemon.icu/ovn"
 )
 
@@ -77,14 +77,16 @@ func fixtureManagerConfig(t *testing.T, cfg *rest.Config, claims bool) *rest.Con
 		{APIGroups: []string{api.GroupVersion.Group}, Resources: []string{"natgateways", "natgateways/status", "natmappings", "natmappings/status", "natgatewayactions", "natgatewayactions/status"}, Verbs: write},
 	}}
 	if claims {
-		role.Rules = append(role.Rules, rbac.PolicyRule{APIGroups: []string{"incus-lb.clemon.icu"}, Resources: []string{"vipreservationclaims"}, Verbs: write})
+		setup, err := client.New(cfg, client.Options{})
+		must(t, err)
+		installClaimManifest(t, setup, "../../config/examples/claim-consumer.yaml")
 	}
 	_, err = roles.ClusterRoles().Create(t.Context(), role, meta.CreateOptions{})
 	must(t, err)
 	_, err = roles.ClusterRoleBindings().Create(t.Context(), &rbac.ClusterRoleBinding{
 		ObjectMeta: meta.ObjectMeta{Name: role.Name},
 		RoleRef:    rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "ClusterRole", Name: role.Name},
-		Subjects:   []rbac.Subject{{Kind: "ServiceAccount", Namespace: "default", Name: "external-nat-controller"}},
+		Subjects:   []rbac.Subject{{Kind: "ServiceAccount", Namespace: "external-nat-system", Name: "external-nat-controller"}},
 	}, meta.CreateOptions{})
 	must(t, err)
 	out := rest.CopyConfig(cfg)

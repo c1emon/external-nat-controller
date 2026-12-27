@@ -39,35 +39,73 @@ func installClaimManifest(t *testing.T, c client.Client, path string) {
 	}
 }
 
-// Exercise the actual shared admission policy and the consumer's shipped
-// permissions. Only the LB's status transitions are simulated.
-func TestClaimAdmission(t *testing.T) {
+const claimPolicyName = "claims.incus-lb.clemon.icu"
+
+func deniedByPolicy(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "ValidatingAdmissionPolicy") && strings.Contains(err.Error(), claimPolicyName)
+}
+
+func installClaimPolicy(t *testing.T, cfg *rest.Config, admin client.Client) client.Client {
 	ctx := t.Context()
-	cfg, admin := localAPIAt(t, "", true)
 	setup, err := client.New(cfg, client.Options{})
 	must(t, err)
 	dir := lbClaimsDir(t)
-	const policy = "claims.incus-lb.clemon.icu"
 	installClaimManifest(t, setup, filepath.Join(dir, "admission.yaml"))
 	patch, err := os.ReadFile(filepath.Join(dir, "../examples/consumer-patch.yaml"))
 	must(t, err)
 	raw, err := yaml.YAMLToJSON(patch)
 	must(t, err)
-	must(t, setup.Patch(ctx, &admission.ValidatingAdmissionPolicy{ObjectMeta: meta.ObjectMeta{Name: policy}}, client.RawPatch(types.JSONPatchType, raw)))
+	must(t, setup.Patch(ctx, &admission.ValidatingAdmissionPolicy{ObjectMeta: meta.ObjectMeta{Name: claimPolicyName}}, client.RawPatch(types.JSONPatchType, raw)))
 
 	// Verify a Deny binding with an authorized caller before granting access.
 	ordinary := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"vip": "192.0.2.10"}}}
 	ordinary.SetGroupVersionKind(claimGV.WithKind("VIPReservationClaim"))
 	ordinary.SetName("ext-nat-unauthorized")
-	deniedByPolicy := func(err error) bool {
-		return err != nil && strings.Contains(err.Error(), "ValidatingAdmissionPolicy") && strings.Contains(err.Error(), policy)
-	}
 	eventually(t, "Claim admission not enforced", func() bool {
 		return deniedByPolicy(admin.Create(ctx, ordinary.DeepCopy(), client.DryRunAll))
 	})
 	ordinary.SetName("ordinary")
 	must(t, admin.Create(ctx, ordinary, client.DryRunAll))
 	installClaimManifest(t, setup, filepath.Join(dir, "rbac.yaml"))
+	return setup
+}
+
+func claimActor(t *testing.T, cfg *rest.Config, admin client.Client, user string) client.Client {
+	conf := rest.CopyConfig(cfg)
+	conf.Impersonate.UserName = user
+	c, err := client.New(conf, client.Options{Scheme: admin.Scheme()})
+	must(t, err)
+	return c
+}
+
+func simulatedLB(t *testing.T, cfg *rest.Config, admin client.Client) client.Client {
+	return claimActor(t, cfg, admin, "system:serviceaccount:incus-lb-system:incus-lb-controller")
+}
+
+func seedProtection(t *testing.T, lb client.Client, c *VIPReservationClaim) {
+	ctx := t.Context()
+	data, err := json.Marshal(map[string]any{"metadata": map[string]string{"resourceVersion": c.ResourceVersion}, "status": map[string]any{
+		"result": "Pending", "observedGeneration": c.Generation, "requestID": c.Spec.RequestID,
+		"protection": map[string]any{"version": "v1", "deploymentUID": "lb", "claimUID": c.UID,
+			"generation": c.Generation, "history": "Unconfirmed", "requestID": c.Spec.RequestID, "vip": c.Spec.VIP},
+	}})
+	must(t, err)
+	must(t, lb.Status().Patch(ctx, c, client.RawPatch(types.MergePatchType, data)))
+}
+
+func writeReceipt(t *testing.T, lb client.Client, c *VIPReservationClaim, result, id string, gen int64) {
+	ctx := t.Context()
+	data, err := json.Marshal(map[string]any{"metadata": map[string]string{"resourceVersion": c.ResourceVersion}, "status": VIPReservationClaimStatus{Result: result, RequestID: id, ObservedGeneration: gen}})
+	must(t, err)
+	must(t, lb.Status().Patch(ctx, c, client.RawPatch(types.MergePatchType, data)))
+}
+
+// Exercise the actual shared admission policy and the consumer's shipped
+// permissions. Only the LB's status transitions are simulated.
+func TestClaimAdmission(t *testing.T) {
+	ctx := t.Context()
+	cfg, admin := localAPIAt(t, "", true)
+	setup := installClaimPolicy(t, cfg, admin)
 	installClaimManifest(t, setup, "../../config/examples/claim-consumer.yaml")
 	// Grant the second test consumer the same verbs, so cross-consumer
 	// failures prove admission isolation rather than missing RBAC.
@@ -76,17 +114,10 @@ func TestClaimAdmission(t *testing.T) {
 		RoleRef:    rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "ClusterRole", Name: "external-nat-claim-consumer"},
 		Subjects:   []rbac.Subject{{Kind: "ServiceAccount", Namespace: "example", Name: "consumer"}},
 	}))
-	as := func(user string) client.Client {
-		conf := rest.CopyConfig(cfg)
-		conf.Impersonate.UserName = user
-		c, err := client.New(conf, client.Options{Scheme: admin.Scheme()})
-		must(t, err)
-		return c
-	}
-	const natUser = "system:serviceaccount:external-nat-system:external-nat-controller"
+	const natUser = fixtureController
 	const otherUser = "system:serviceaccount:example:consumer"
-	nat, other := as(natUser), as(otherUser)
-	lb := as("system:serviceaccount:incus-lb-system:incus-lb-controller")
+	nat, other := claimActor(t, cfg, admin, natUser), claimActor(t, cfg, admin, otherUser)
+	lb := simulatedLB(t, cfg, admin)
 	denyPolicy := func(err error) {
 		t.Helper()
 		if !deniedByPolicy(err) {
@@ -154,13 +185,7 @@ func TestClaimAdmission(t *testing.T) {
 	// subresource to seed the actual prerequisite for consuming unstarted.
 	initialize := func() {
 		t.Helper()
-		data, err := json.Marshal(map[string]any{"status": map[string]any{
-			"result": "Pending", "observedGeneration": c.Generation, "requestID": c.Spec.RequestID,
-			"protection": map[string]any{"version": "v1", "deploymentUID": "lb", "claimUID": c.UID,
-				"generation": c.Generation, "history": "Unconfirmed", "requestID": c.Spec.RequestID, "vip": c.Spec.VIP},
-		}})
-		must(t, err)
-		must(t, lb.Status().Patch(ctx, c, client.RawPatch(types.MergePatchType, data)))
+		seedProtection(t, lb, c)
 		bad := c.DeepCopy()
 		delete(bad.Annotations, unstarted)
 		bad.Spec.Intent, bad.Spec.RequestID = "Release", "unauthorized-release"
@@ -179,9 +204,7 @@ func TestClaimAdmission(t *testing.T) {
 	denyPolicy(nat.Update(ctx, x))
 	receipt := func(result, id string, gen int64) {
 		t.Helper()
-		data, err := json.Marshal(map[string]any{"status": VIPReservationClaimStatus{Result: result, RequestID: id, ObservedGeneration: gen}})
-		must(t, err)
-		must(t, lb.Status().Patch(ctx, c, client.RawPatch(types.MergePatchType, data)))
+		writeReceipt(t, lb, c, result, id, gen)
 	}
 	renew := func() error {
 		next := c.DeepCopy()

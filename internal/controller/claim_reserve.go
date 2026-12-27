@@ -42,17 +42,10 @@ func (e *Engine) prepareReservation(ctx context.Context, db inventory, a *api.NA
 	if v == nil {
 		v = &responsibility{Candidate: p.Candidate, Generation: a.Generation, Policy: p.PolicyVersion, Service: target(a)}
 		if p.Reservation == "Cooperative" {
-			v.Requester = e.Controller
-			v.Intent = "Reserve"
-			v.RequestID = fresh()
 			if ref != nil {
 				if !e.ownsClaim(x) || ref.Service != v.Service || ref.RenewID != "" || !ref.matchesClaim(x) || x.DeletionTimestamp != nil || releasing(x) || x.Annotations[termKey] != e.writer.term {
 					return nil
 				}
-				v.RequestGeneration = ref.RequestGeneration
-				v.RequestID = ref.RequestID
-				v.ReservationUID = ref.ReservationUID
-				v.ReservationGeneration = ref.ReservationGeneration
 				if ref.Owner.MappingUID != r.AppUID {
 					// A late first write is inert. A late second write can be
 					// fenced by changing the receiving Secret's version.
@@ -68,6 +61,7 @@ func (e *Engine) prepareReservation(ctx context.Context, db inventory, a *api.NA
 			} else if x != nil {
 				return nil
 			}
+			v.initializeReservation(e.Controller, ref)
 		} else if x != nil {
 			return nil
 		}
@@ -87,23 +81,21 @@ func (e *Engine) prepareReservation(ctx context.Context, db inventory, a *api.NA
 		return nil
 	}
 	if x == nil {
-		if v.Creating || v.ReservationUID != "" || v.RetryAfter.After(time.Now()) || !current() {
+		if !current() || !v.beginClaimCreate(time.Now()) {
 			return nil
 		}
-		v.Creating = true
 		if err = e.persist(ctx, r); err != nil {
 			return err
 		}
 		if !current() || !e.canReserve(ctx, v.Candidate, v.Service) || !e.writer.check(ctx) {
-			v.Creating = false
+			v.cancelClaimCreate(time.Time{})
 			return e.persist(ctx, r)
 		}
 		obj := &VIPReservationClaim{ObjectMeta: meta.ObjectMeta{Name: endpointName(p.Candidate), Finalizers: []string{finalizer}, Annotations: map[string]string{unstarted: "v1", termKey: e.writer.term, purpose: r.Gateway}}, Spec: v.claimSpec()}
 		createErr := e.Writer.Create(ctx, obj)
 		if errors.IsForbidden(createErr) || errors.IsInvalid(createErr) {
 			// A definitive admission rejection rules out a delayed create.
-			v.Creating = false
-			v.RetryAfter = time.Now().UTC().Add(30 * time.Second)
+			v.cancelClaimCreate(time.Now().UTC().Add(30 * time.Second))
 			return e.persist(ctx, r)
 		}
 		x, err = e.lookupClaim(ctx, p.Candidate)

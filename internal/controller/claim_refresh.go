@@ -51,27 +51,7 @@ func (e *Engine) bindClaim(ctx context.Context, r *record, v *responsibility, x 
 	if !e.ownsClaim(x) || v.Requester != e.Controller || !x.hasOnlyNATFinalizer() || !e.claimReady(ctx, inventory{r.AppUID: r}) {
 		return nil
 	}
-	if v.requestBound() && v.RenewID != "" && v.Withdrawn && v.Invalidated && string(x.UID) == v.ReservationUID && v.nextGeneration(x) {
-		spec := v.claimSpec()
-		spec.RequestID = v.RenewID
-		if spec.equal(x.Spec) {
-			v.renewed(x)
-			if err := e.persist(ctx, r); err != nil {
-				return err
-			}
-		}
-	}
-	if v.Creating && v.claimSpec().equal(x.Spec) && x.UID != "" && (x.Generation == 1 || x.Generation == 2 && x.DeletionTimestamp != nil) && x.Annotations[purpose] == r.Gateway {
-		v.ReservationUID = string(x.UID)
-		v.ReservationGeneration = x.Generation
-		v.Creating = false
-		v.RequestGeneration = 1
-		if err := e.persist(ctx, r); err != nil {
-			return err
-		}
-	}
-	if v.requestBound() && x.DeletionTimestamp != nil && v.ReservationGeneration+1 == x.Generation && v.ReservationUID == string(x.UID) && v.claimSpec().equal(x.Spec) {
-		v.ReservationGeneration = x.Generation
+	if v.observeClaimIdentity(x, r.Gateway) {
 		if err := e.persist(ctx, r); err != nil {
 			return err
 		}
@@ -96,15 +76,16 @@ func (e *Engine) bindClaim(ctx context.Context, r *record, v *responsibility, x 
 // withdrawn, renew a still wanted endpoint without inheriting its status.
 func (e *Engine) renewClaim(ctx context.Context, r *record, v *responsibility, current func() bool) error {
 	x, err := e.lookupClaim(ctx, v.Candidate)
-	if err != nil || !e.ownsClaim(x) || !v.requestBound() || v.Requester != e.Controller || !e.canReserve(ctx, v.Candidate, v.Service) || !v.Invalidated || !v.Withdrawn || x.DeletionTimestamp != nil || releasing(x) || x.Annotations[termKey] != e.writer.term || !x.hasOnlyNATFinalizer() || string(x.UID) != v.ReservationUID {
+	if err != nil || !e.ownsClaim(x) || !v.readyForRenewal() || v.Requester != e.Controller ||
+		!e.canReserve(ctx, v.Candidate, v.Service) || x.DeletionTimestamp != nil || releasing(x) ||
+		x.Annotations[termKey] != e.writer.term || !x.hasOnlyNATFinalizer() || string(x.UID) != v.ReservationUID {
 		return nil
 	}
 	if v.matchesClaim(x) {
 		if !claimConfirmed(x, "Invalidated") {
 			return nil
 		}
-		if v.RenewID == "" {
-			v.RenewID = fresh()
+		if v.stageRenewal() {
 			if err = e.persist(ctx, r); err != nil {
 				return err
 			}
@@ -118,18 +99,14 @@ func (e *Engine) renewClaim(ctx context.Context, r *record, v *responsibility, c
 		}
 		x, err = e.lookupClaim(ctx, v.Candidate)
 	}
-	spec := v.claimSpec()
-	spec.RequestID = v.RenewID
-	if err != nil || !e.ownsClaim(x) || releasing(x) || !x.hasOnlyNATFinalizer() || v.RenewID == "" || !spec.equal(x.Spec) || string(x.UID) != v.ReservationUID || !v.nextGeneration(x) {
+	if err != nil || !e.ownsClaim(x) {
 		return nil
 	}
 	if !e.writer.check(ctx) {
 		return errSync
 	}
-	v.renewed(x)
+	if !v.acceptRenewal(x) {
+		return nil
+	}
 	return e.persist(ctx, r)
-}
-
-func (v *responsibility) renewed(x *VIPReservationClaim) {
-	*v = responsibility{Candidate: v.Candidate, Generation: v.Generation, Policy: v.Policy, Service: v.Service, Requester: v.Requester, RequestGeneration: v.ReservationGeneration + 1, RequestID: v.RenewID, ReservationUID: v.ReservationUID, ReservationGeneration: x.Generation, Intent: "Reserve"}
 }

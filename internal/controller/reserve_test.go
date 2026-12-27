@@ -71,6 +71,7 @@ func TestReserveDeletedBeforeBind(t *testing.T) {
 	must(t, err)
 	v.ReservationUID = ""
 	v.ReservationGeneration = 0
+	v.RequestGeneration = 0
 	v.Creating = true
 	must(t, e.persist(ctx, r))
 	must(t, e.Client.Delete(ctx, x))
@@ -139,6 +140,8 @@ func TestRenewDeletionBeforeBind(t *testing.T) {
 	v.Invalidated = true
 	v.Withdrawn = true
 	v.RenewID = fresh()
+	// A device observation can land before a new term binds the renewal.
+	v.RiskUnknown = true
 	must(t, e.persist(ctx, r))
 	x, err := e.lookupClaim(ctx, p.Candidate)
 	must(t, err)
@@ -149,6 +152,16 @@ func TestRenewDeletionBeforeBind(t *testing.T) {
 	must(t, err)
 	must(t, e.refreshClaims(ctx, db))
 	got := db[string(a.UID)].Entries[p.Mapping.MappingID]
+	if !got.RiskUnknown || !got.Invalidated || got.RequestID != v.RequestID {
+		t.Fatal("renewal erased unresolved device risk")
+	}
+	rev := "3"
+	got.checkRisk(mapping.Facts{Revision: rev, Observation: gateway.Observation{
+		Header: gateway.Header{Revision: &rev}, Coverage: gateway.Coverage{Declarations: true, Runtime: true, Risks: true},
+		Protection: gateway.Protection{Complete: true, EmergencyDisabled: new(bool), Retiring: new(bool)},
+	}}, true)
+	must(t, e.persist(ctx, db[string(a.UID)]))
+	must(t, e.refreshClaims(ctx, db))
 	if got.ReservationGeneration != 3 || got.RequestID != v.RenewID || e.canUseReservation(ctx, got) {
 		t.Fatal("unbound renewal")
 	}

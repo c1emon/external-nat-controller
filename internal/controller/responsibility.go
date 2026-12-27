@@ -83,11 +83,6 @@ func (v *responsibility) register(op *operation) (rollback func()) {
 	return func() { v.Op, v.CreateOp, v.Base = previous, original, base }
 }
 
-func (v *responsibility) invalidateReservation() {
-	v.Invalidated = true
-	v.Cleaning = true
-}
-
 func (v *responsibility) accepted(version string) {
 	v.Version = version
 	v.Rejection = ""

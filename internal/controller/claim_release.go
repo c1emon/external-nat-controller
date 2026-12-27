@@ -50,7 +50,7 @@ func (e *Engine) handoffReservation(ctx context.Context, db inventory, r *record
 			return errSync
 		}
 		x, err := e.lookupClaim(ctx, v.Candidate)
-		if err == nil && x == nil && v.ReservationUID == "" && v.Op == nil {
+		if err == nil && x == nil && v.unboundReservation() {
 			delete(r.Entries, v.Mapping.MappingID)
 			return e.persist(ctx, r)
 		}

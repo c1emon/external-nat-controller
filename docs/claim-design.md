@@ -6,7 +6,7 @@
 
 [调谐](../internal/controller/reconcile.go)协调单网关轮次与全局收尾。[协议类型和直读](../internal/controller/claim_api.go)、[独立监听](../internal/controller/claim_watch.go)、[身份和回执](../internal/controller/claim_identity.go)提供协议基础。[访问与撤权](../internal/controller/claim_access.go)使用[持久化快照](../internal/controller/policy_snapshot.go)。
 
-[申请](../internal/controller/claim_reserve.go)登记责任，[刷新与换号](../internal/controller/claim_refresh.go)处理失效和重试。[共享判断](../internal/controller/endpoint.go)和[风险判据](../internal/controller/endpoint_risk.go)共同约束[释放交接](../internal/controller/claim_release.go)。交接后由[全局收尾](../internal/controller/claim_finalize.go)等待 LB 回执，[映射退出](../internal/controller/mapping_exit.go)可以独立完成。
+[申请](../internal/controller/claim_reserve.go)登记责任，[状态转换](../internal/controller/claim_state.go)集中处理原请求绑定、失效及新请求接续，保持 Secret 格式不变。换号提交后如发现新风险，仍先核清旧设备责任，再绑定已提交的原换号请求。[刷新与换号](../internal/controller/claim_refresh.go)处理失效和重试。[共享判断](../internal/controller/endpoint.go)和[风险判据](../internal/controller/endpoint_risk.go)共同约束[释放交接](../internal/controller/claim_release.go)。交接后由[全局收尾](../internal/controller/claim_finalize.go)等待 LB 回执，[映射退出](../internal/controller/mapping_exit.go)可以独立完成。
 
 ## 对照结论
 

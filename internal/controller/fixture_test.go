@@ -59,7 +59,7 @@ func fixture(t *testing.T, mode string) (*Engine, *api.NATGateway, *api.NATMappi
 func interceptedFixture(t *testing.T, mode string, intercept func(http.ResponseWriter, *http.Request, http.Handler) bool) (*Engine, *api.NATGateway, *api.NATMapping, inventory, mapping.Plan, *gatewaytest.Device) {
 	t.Helper()
 	e, g, a, db, p, d := unpreparedFixture(t, mode, intercept)
-	must(t, e.prepare(t.Context(), db, a, p, func() bool { return true }))
+	must(t, e.prepareReservation(t.Context(), db, a, p, func() bool { return true }))
 	return e, g, a, db, p, d
 }
 

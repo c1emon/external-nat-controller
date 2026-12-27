@@ -19,7 +19,7 @@ type Rule struct {
 	To   []string `json:"to"`
 }
 
-const incusClass = "incus-lb.clemon.icu/ovn"
+const IncusClass = "incus-lb.clemon.icu/ovn"
 
 type deployment struct {
 	Class           string   `json:"class"`
@@ -94,7 +94,7 @@ func validDeployments(owners []deployment) bool {
 	var ranges []ownedPrefix
 	for i, d := range owners {
 		// Only an explicit empty list selects all namespaces.
-		if d.Class != incusClass || len(d.AllowedVIPCIDRs) == 0 || d.WatchNamespaces == nil ||
+		if d.Class != IncusClass || len(d.AllowedVIPCIDRs) == 0 || d.WatchNamespaces == nil ||
 			len(d.WatchNamespaces) == 0 && len(owners) > 1 {
 			return false
 		}
@@ -126,6 +126,17 @@ func validDeployments(owners []deployment) bool {
 	return true
 }
 
+// ReservationMode resolves the Service class without inventing a default class.
+func (p *Policy) ReservationMode(class string) string {
+	if p == nil {
+		return ""
+	}
+	if mode := p.VIP.ByClass[class]; mode != "" {
+		return mode
+	}
+	return p.VIP.Default
+}
+
 func (p *Policy) Cooperative() bool {
 	if p == nil {
 		return false
@@ -143,7 +154,7 @@ func (p *Policy) Cooperative() bool {
 
 // ClaimOwner checks the target Service's namespace independently of mode selection.
 func (p *Policy) ClaimOwner(class, vip, namespace string) bool {
-	if p == nil || class != incusClass || len(validation.IsDNS1123Label(namespace)) != 0 {
+	if p == nil || class != IncusClass || len(validation.IsDNS1123Label(namespace)) != 0 {
 		return false
 	}
 	ip, err := netip.ParseAddr(vip)

@@ -36,7 +36,7 @@ func TestClaimDeniedUpdateAllowsDeviceCleanup(t *testing.T) {
 			ctx := t.Context()
 			r := db[string(a.UID)]
 			active := r.Entries[p.Mapping.MappingID]
-			x, err := e.reservation(ctx, p.Candidate)
+			x, err := e.lookupClaim(ctx, p.Candidate)
 			must(t, err)
 			x.Status = VIPReservationClaimStatus{RequestID: x.Spec.RequestID, ObservedGeneration: x.Generation, Result: "Reserved"}
 			must(t, fixtureAdmin(e).Status().Update(ctx, x))
@@ -53,7 +53,7 @@ func TestClaimDeniedUpdateAllowsDeviceCleanup(t *testing.T) {
 			q.Mapping.TargetPort++
 			q.Mapping, err = mapping.Identify(q.Owner, q.Mapping)
 			must(t, err)
-			must(t, e.prepare(ctx, db, a, q, current))
+			must(t, e.prepareReservation(ctx, db, a, q, current))
 			pending := r.Entries[q.Mapping.MappingID]
 			if pending == nil || pending.ReservationUID == "" {
 				t.Fatal("missing pending reservation")
@@ -68,10 +68,10 @@ func TestClaimDeniedUpdateAllowsDeviceCleanup(t *testing.T) {
 				pending.Cleaning = true
 				pending.withdraw(gateway.Observation{}, true)
 				must(t, e.persist(ctx, r))
-				must(t, e.handoff(ctx, db, r, pending, gateway.Observation{}, nil))
+				must(t, e.handoffReservation(ctx, db, r, pending, gateway.Observation{}, nil))
 			}
 			if stage == "broken-marker" {
-				y, err := e.reservation(ctx, q.Candidate)
+				y, err := e.lookupClaim(ctx, q.Candidate)
 				must(t, err)
 				y.Annotations[releaseKey] = ""
 				must(t, e.Client.Update(ctx, y))
@@ -97,7 +97,7 @@ func TestClaimDeniedUpdateAllowsDeviceCleanup(t *testing.T) {
 			if r.Entries[q.Mapping.MappingID] == nil {
 				t.Fatal("lost release responsibility")
 			}
-			y, err := e.reservation(ctx, q.Candidate)
+			y, err := e.lookupClaim(ctx, q.Candidate)
 			must(t, err)
 			if y == nil || y.Spec.Intent != "Reserve" || y.Spec.RequestID != pending.RequestID {
 				t.Fatal("lost original request")
@@ -112,7 +112,7 @@ func TestClaimDeniedUpdateAllowsDeviceCleanup(t *testing.T) {
 			for range 2 {
 				step(e)
 			}
-			y, err = e.reservation(ctx, q.Candidate)
+			y, err = e.lookupClaim(ctx, q.Candidate)
 			must(t, err)
 			if y == nil || !pending.handedOff(y, g.Name) {
 				t.Fatal("handoff did not resume")

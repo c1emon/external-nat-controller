@@ -41,7 +41,7 @@ func bound(g *api.NATGateway, c closure) bool {
 }
 func (e *Engine) begin(ctx context.Context, g *api.NATGateway) (closure, error) {
 	c := closure{uid: string(g.UID), connection: connection(g.Spec), id: fresh(), limits: bounds(g.Status)}
-	if e.writer != nil && !protectedObject(g) || !bound(g, c) || g.DeletionTimestamp != nil || g.Status.PendingRound != "" || c.limits.All.After(time.Now()) {
+	if e.writer != nil && !hasNATFinalizer(g) || !bound(g, c) || g.DeletionTimestamp != nil || g.Status.PendingRound != "" || c.limits.All.After(time.Now()) {
 		return c, errSync
 	}
 	obj := g.DeepCopy()
@@ -55,7 +55,7 @@ func (e *Engine) begin(ctx context.Context, g *api.NATGateway) (closure, error) 
 	if err := e.Reader.Get(ctx, client.ObjectKeyFromObject(g), &live); err != nil {
 		return c, err
 	}
-	if e.writer != nil && !protectedObject(&live) || !bound(&live, c) || live.Status.PendingRound != c.id || live.Generation != g.Generation || live.DeletionTimestamp != nil || until(live.Status.AllUntil).After(time.Now()) {
+	if e.writer != nil && !hasNATFinalizer(&live) || !bound(&live, c) || live.Status.PendingRound != c.id || live.Generation != g.Generation || live.DeletionTimestamp != nil || until(live.Status.AllUntil).After(time.Now()) {
 		return c, errSync
 	}
 	*g = live

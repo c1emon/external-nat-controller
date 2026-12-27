@@ -2,10 +2,12 @@ package controller
 
 import (
 	"context"
-	api "external-nat.clemon.icu/controller/api/v1alpha1"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 	"slices"
 	"time"
+
+	api "external-nat.clemon.icu/controller/api/v1alpha1"
+
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 func (e *Engine) requestRetirement(ctx context.Context, g *api.NATGateway, x *api.NATGatewayAction) error {
@@ -107,4 +109,19 @@ func (c *cycle) retirementClear(ctx context.Context) (bool, error) {
 		}
 	}
 	return c.sameRecords(ctx, c.db) && c.writeCurrent(ctx), nil
+}
+
+func (e *Engine) finishGateway(ctx context.Context, g *api.NATGateway, db inventory) error {
+	if g == nil || g.DeletionTimestamp == nil || !hasNATFinalizer(g) {
+		return nil
+	}
+	for _, r := range db {
+		if r.Gateway == g.Name && len(r.Entries) > 0 {
+			return nil
+		}
+	}
+	if locked(g.Status) || until(g.Status.AllUntil).After(time.Now()) || until(g.Status.WriteUntil).After(time.Now()) || !e.sameRecords(ctx, db) {
+		return nil
+	}
+	return e.mark(ctx, g, false)
 }

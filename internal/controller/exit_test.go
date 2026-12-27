@@ -25,9 +25,9 @@ func TestRelease(t *testing.T) {
 	v.withdraw(gateway.Observation{}, true)
 	must(t, e.persist(ctx, r))
 	for range 2 {
-		must(t, e.handoff(ctx, db, r, v, gateway.Observation{}, nil))
+		must(t, e.handoffReservation(ctx, db, r, v, gateway.Observation{}, nil))
 	}
-	x, err := e.reservation(ctx, p.Candidate)
+	x, err := e.lookupClaim(ctx, p.Candidate)
 	must(t, err)
 	if len(r.Entries) > 0 || x == nil || x.Spec.Intent != "Release" || x.Spec.RequestID == v.RequestID {
 		t.Fatal("handoff")
@@ -36,18 +36,18 @@ func TestRelease(t *testing.T) {
 	db, err = e.recover(ctx)
 	must(t, err)
 	must(t, e.complete(ctx, a, db))
-	must(t, e.released(ctx, db, "edge"))
+	must(t, e.finalizeReleasedClaims(ctx, db, "edge"))
 	x.Status = VIPReservationClaimStatus{ObservedGeneration: x.Generation, RequestID: x.Spec.RequestID, Result: "Released"}
 	must(t, fixtureAdmin(e).Status().Update(ctx, x))
 	for range 3 {
-		must(t, e.released(ctx, db, "edge"))
+		must(t, e.finalizeReleasedClaims(ctx, db, "edge"))
 	}
-	x, err = e.reservation(ctx, p.Candidate)
+	x, err = e.lookupClaim(ctx, p.Candidate)
 	if err != nil || x != nil {
 		if x == nil {
 			t.Fatal(err)
 		}
-		t.Fatal("retained", x.Generation, x.Status.ObservedGeneration, protectedObject(x), x.DeletionTimestamp != nil, confirmed(x, "Released"), releaseID(x) != "")
+		t.Fatal("retained", x.Generation, x.Status.ObservedGeneration, hasNATFinalizer(x), x.DeletionTimestamp != nil, claimConfirmed(x, "Released"), releaseID(x) != "")
 	}
 }
 
@@ -90,7 +90,7 @@ func testUnsafeRead(t *testing.T, onRead int32) {
 	v.Cleaning = true
 	v.withdraw(gateway.Observation{}, true)
 	must(t, e.persist(ctx, r))
-	must(t, e.handoff(ctx, db, r, v, gateway.Observation{}, nil))
+	must(t, e.handoffReservation(ctx, db, r, v, gateway.Observation{}, nil))
 	c := cycle{Engine: e, batch: Batch{Name: g.Name, Gateway: g}, db: db}
 	f, err := e.managed(ctx, g, candidates(), &authVersions{}, func(cl *gateway.Client, f mapping.Facts) error { return c.run(ctx, cl, f) })
 	if err != nil || !f.InvalidatedRead || f.Additional == nil || len(f.Additional.Risks) != 1 {
@@ -101,8 +101,8 @@ func testUnsafeRead(t *testing.T, onRead int32) {
 	must(t, err)
 	r = db[string(a.UID)]
 	v = r.Entries[p.Mapping.MappingID]
-	must(t, e.handoff(ctx, db, r, v, gateway.Observation{}, nil))
-	x, err := e.reservation(ctx, p.Candidate)
+	must(t, e.handoffReservation(ctx, db, r, v, gateway.Observation{}, nil))
+	x, err := e.lookupClaim(ctx, p.Candidate)
 	must(t, err)
 	if !v.RiskUnknown || !releasing(x) || x.Spec.Intent != "Reserve" {
 		t.Fatal("release after invalidated read")
@@ -117,8 +117,8 @@ func TestReleaseDeletionBeforeHandoff(t *testing.T) {
 	v.Cleaning = true
 	v.withdraw(gateway.Observation{}, true)
 	must(t, e.persist(ctx, r))
-	must(t, e.handoff(ctx, db, r, v, gateway.Observation{}, nil))
-	x, err := e.reservation(ctx, p.Candidate)
+	must(t, e.handoffReservation(ctx, db, r, v, gateway.Observation{}, nil))
+	x, err := e.lookupClaim(ctx, p.Candidate)
 	must(t, err)
 	x.Spec.RequestID = releaseID(x)
 	x.Spec.Intent = "Release"
@@ -128,28 +128,28 @@ func TestReleaseDeletionBeforeHandoff(t *testing.T) {
 	must(t, err)
 	r = db[string(a.UID)]
 	v = r.Entries[p.Mapping.MappingID]
-	must(t, e.refresh(ctx, db))
-	must(t, e.handoff(ctx, db, r, v, gateway.Observation{}, nil))
+	must(t, e.refreshClaims(ctx, db))
+	must(t, e.handoffReservation(ctx, db, r, v, gateway.Observation{}, nil))
 	if len(r.Entries) != 0 {
 		t.Fatal("stuck Release")
 	}
-	x, err = e.reservation(ctx, p.Candidate)
+	x, err = e.lookupClaim(ctx, p.Candidate)
 	must(t, err)
 	if x.Generation != 3 || x.DeletionTimestamp == nil {
 		t.Fatal("fixture")
 	}
 	x.Status = VIPReservationClaimStatus{ObservedGeneration: 2, RequestID: x.Spec.RequestID, Result: "Released"}
 	must(t, fixtureAdmin(e).Status().Update(ctx, x))
-	must(t, e.released(ctx, db, "edge"))
-	x, err = e.reservation(ctx, p.Candidate)
+	must(t, e.finalizeReleasedClaims(ctx, db, "edge"))
+	x, err = e.lookupClaim(ctx, p.Candidate)
 	must(t, err)
 	if x == nil {
 		t.Fatal("stale LB ack")
 	}
 	x.Status.ObservedGeneration = 3
 	must(t, fixtureAdmin(e).Status().Update(ctx, x))
-	must(t, e.released(ctx, db, "edge"))
-	x, err = e.reservation(ctx, p.Candidate)
+	must(t, e.finalizeReleasedClaims(ctx, db, "edge"))
+	x, err = e.lookupClaim(ctx, p.Candidate)
 	must(t, err)
 	if x != nil {
 		t.Fatal("retained")
@@ -164,7 +164,7 @@ func TestFirstReadBlocksRelease(t *testing.T) {
 	v.Cleaning = true
 	v.withdraw(gateway.Observation{}, true)
 	must(t, e.persist(ctx, r))
-	must(t, e.handoff(ctx, db, r, v, gateway.Observation{}, nil))
+	must(t, e.handoffReservation(ctx, db, r, v, gateway.Observation{}, nil))
 	f, err := e.poll(ctx, g, nil)
 	must(t, err)
 	risk := f
@@ -176,16 +176,16 @@ func TestFirstReadBlocksRelease(t *testing.T) {
 	r = db[string(a.UID)]
 	v = r.Entries[p.Mapping.MappingID]
 	v.checkRisk(mapping.Facts{}, true)
-	must(t, e.handoff(ctx, db, r, v, gateway.Observation{}, nil))
-	x, err := e.reservation(ctx, p.Candidate)
+	must(t, e.handoffReservation(ctx, db, r, v, gateway.Observation{}, nil))
+	x, err := e.lookupClaim(ctx, p.Candidate)
 	must(t, err)
 	if !v.risky() || x.Spec.Intent != "Reserve" {
 		t.Fatal("released offline")
 	}
 	v.checkRisk(f, true)
 	must(t, e.changedRecord(ctx, r))
-	must(t, e.handoff(ctx, db, r, v, f.Observation, nil))
-	x, err = e.reservation(ctx, p.Candidate)
+	must(t, e.handoffReservation(ctx, db, r, v, f.Observation, nil))
+	x, err = e.lookupClaim(ctx, p.Candidate)
 	must(t, err)
 	if x.Spec.Intent != "Release" {
 		t.Fatal("still blocked after complete read")

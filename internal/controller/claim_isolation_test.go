@@ -59,7 +59,7 @@ func TestClaimIsolationMissingRoute(t *testing.T) {
 	broken.Reader = missingClaimRoute{e.Reader}
 	current := func() bool { return true }
 	for _, plan := range []mapping.Plan{p, next} {
-		must(t, broken.prepare(ctx, db, a, plan, current))
+		must(t, broken.prepareReservation(ctx, db, a, plan, current))
 		status := broken.results(ctx, mapping.Request{App: a, Gateway: g}, []mapping.Plan{plan}, db, mapping.Facts{}, true)
 		if len(status.Decisions) != 1 || status.Decisions[0].Reason != "ClaimUnavailable" {
 			t.Fatal("missing API diagnostic", status.Decisions)
@@ -69,13 +69,13 @@ func TestClaimIsolationMissingRoute(t *testing.T) {
 		}
 	}
 	// A real name miss with a successful empty list must still make progress.
-	must(t, e.prepare(ctx, db, a, next, current))
+	must(t, e.prepareReservation(ctx, db, a, next, current))
 	v := db[string(a.UID)].Entries[next.Mapping.MappingID]
 	status := broken.results(ctx, mapping.Request{App: a, Gateway: g}, []mapping.Plan{next}, db, mapping.Facts{}, true)
 	if len(status.Decisions) != 1 || status.Decisions[0].Reason != "ClaimUnavailable" {
 		t.Fatal("existing entry missing diagnostic", status.Decisions)
 	}
-	if v == nil || !e.protected(ctx, v) || broken.protected(ctx, v) {
+	if v == nil || !e.canUseReservation(ctx, v) || broken.canUseReservation(ctx, v) {
 		t.Fatal("Independent must distinguish a missing Claim from a missing API")
 	}
 }
@@ -89,7 +89,7 @@ func TestClaimIsolationSharedEndpoint(t *testing.T) {
 	ref := responsibility{Candidate: p.Candidate, Service: target(a), Requester: "system:serviceaccount:example:consumer", Intent: "Reserve", RequestID: fresh()}
 	other := &VIPReservationClaim{ObjectMeta: meta.ObjectMeta{
 		Name: "ext-example-same-endpoint", Finalizers: []string{"example.org/protection"}, Annotations: map[string]string{unstarted: "v1"},
-	}, Spec: ref.spec()}
+	}, Spec: ref.claimSpec()}
 	must(t, e.Client.Create(ctx, other))
 	reserved := func(c *VIPReservationClaim) {
 		t.Helper()
@@ -99,35 +99,35 @@ func TestClaimIsolationSharedEndpoint(t *testing.T) {
 		must(t, fixtureAdmin(e).Status().Update(ctx, c))
 	}
 	reserved(other)
-	must(t, e.prepare(ctx, db, a, p, current))
+	must(t, e.prepareReservation(ctx, db, a, p, current))
 	r := db[string(a.UID)]
 	v := r.Entries[p.Mapping.MappingID]
-	x, err := e.reservation(ctx, p.Candidate)
+	x, err := e.lookupClaim(ctx, p.Candidate)
 	must(t, err)
-	if v == nil || x == nil || x.UID == other.UID || !v.matches(x) || e.protected(ctx, v) {
+	if v == nil || x == nil || x.UID == other.UID || !v.matchesClaim(x) || e.canUseReservation(ctx, v) {
 		t.Fatal("an independent consumer's Reserved receipt must not authorize NAT")
 	}
 	reserved(x)
-	if !e.protected(ctx, v) {
+	if !e.canUseReservation(ctx, v) {
 		t.Fatal("other consumer prevented our reservation")
 	}
 	v.Cleaning = true
 	v.withdraw(gateway.Observation{}, true)
 	must(t, e.persist(ctx, r))
 	for range 2 {
-		must(t, e.handoff(ctx, db, r, v, gateway.Observation{}, nil))
+		must(t, e.handoffReservation(ctx, db, r, v, gateway.Observation{}, nil))
 	}
 	db, err = e.recover(ctx)
 	must(t, err)
-	x, err = e.reservation(ctx, p.Candidate)
+	x, err = e.lookupClaim(ctx, p.Candidate)
 	must(t, err)
 	if len(db[string(a.UID)].Entries) != 0 || x == nil || x.Spec.Intent != "Release" {
 		t.Fatal("expected only the handed-off Claim to retain the endpoint")
 	}
 	blocked := func() {
 		t.Helper()
-		must(t, e.prepare(ctx, db, a, next, current))
-		if len(db[string(a.UID)].Entries) != 0 || e.protected(ctx, &responsibility{Candidate: next.Candidate}) {
+		must(t, e.prepareReservation(ctx, db, a, next, current))
+		if len(db[string(a.UID)].Entries) != 0 || e.canUseReservation(ctx, &responsibility{Candidate: next.Candidate}) {
 			t.Fatal("Independent bypassed an outstanding Release")
 		}
 		status := e.results(ctx, mapping.Request{App: a, Gateway: g}, []mapping.Plan{next}, db, mapping.Facts{}, true)
@@ -144,10 +144,10 @@ func TestClaimIsolationSharedEndpoint(t *testing.T) {
 	must(t, fixtureAdmin(e).Status().Update(ctx, x))
 	must(t, e.mark(ctx, x, false))
 	blocked()
-	must(t, e.released(ctx, db, ""))
-	must(t, e.prepare(ctx, db, a, next, current))
+	must(t, e.finalizeReleasedClaims(ctx, db, ""))
+	must(t, e.prepareReservation(ctx, db, a, next, current))
 	got := db[string(a.UID)].Entries[next.Mapping.MappingID]
-	if got == nil || !e.protected(ctx, got) || !drained(t, e, db) {
+	if got == nil || !e.canUseReservation(ctx, got) || !drained(t, e, db) {
 		t.Fatal("other consumer blocked reuse after the NAT Claim disappeared")
 	}
 	var untouched VIPReservationClaim

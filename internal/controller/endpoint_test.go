@@ -59,24 +59,31 @@ func TestClaimEndpointAndRequestGeneration(t *testing.T) {
 	v.Intent = "Reserve"
 	v.RequestGeneration = 1
 	v.ReservationGeneration = 1
-	x := &VIPReservationClaim{Spec: v.spec()}
+	x := &VIPReservationClaim{Spec: v.claimSpec()}
 	x.Name, x.UID, x.Generation, x.Finalizers = name, "original", 1, []string{finalizer}
 	x.Status = VIPReservationClaimStatus{RequestID: "A", ObservedGeneration: 1, Result: "Reserved"}
-	if !v.matches(x) || !confirmed(x, "Reserved") {
+	if !v.matchesClaim(x) || !claimConfirmed(x, "Reserved") {
 		t.Fatal("original receipt")
+	}
+	for _, finalizers := range [][]string{nil, {"other"}, {finalizer, "other"}} {
+		copy := x.DeepCopy()
+		copy.Finalizers = finalizers
+		if v.matchesClaim(copy) {
+			t.Fatal("accepted an unexpected finalizer set")
+		}
 	}
 	// Reusing ID A after B cannot transfer A's old receipt to generation 3.
 	x.Generation = 3
-	if v.matches(x) || confirmed(x, "Reserved") {
+	if v.matchesClaim(x) || claimConfirmed(x, "Reserved") {
 		t.Fatal("old A receipt matched new A")
 	}
 	current := *v
 	current.RequestGeneration, current.ReservationGeneration = 3, 3
-	if !current.matches(x) || sameProtection(v, &current) {
+	if !current.matchesClaim(x) || sameReservationIdentity(v, &current) {
 		t.Fatal("unrelated request generations merged")
 	}
 	x.Status.ObservedGeneration = 3
-	if !confirmed(x, "Reserved") {
+	if !claimConfirmed(x, "Reserved") {
 		t.Fatal("current A rejected")
 	}
 }

@@ -17,7 +17,7 @@ type reads interface {
 	Check(context.Context, g.CheckRequest) (g.Checks, error)
 }
 
-func protected(p g.Protection) bool {
+func gatewayProtectionActive(p g.Protection) bool {
 	return p.Complete && p.EmergencyDisabled != nil && !*p.EmergencyDisabled && p.Retiring != nil && !*p.Retiring && len(p.Incidents) == 0
 }
 func profile(c g.Capabilities) bool {
@@ -77,7 +77,7 @@ func probe(ctx context.Context, r reads, requests []mapping.Request) mapping.Fac
 	}
 	f.Observation = obs
 	f.Revision = rev
-	if !protected(status.Protection) || !protected(obs.Protection) || !mapping.CompleteCoverage(obs.Coverage) || status.Health != "Ready" {
+	if !gatewayProtectionActive(status.Protection) || !gatewayProtectionActive(obs.Protection) || !mapping.CompleteCoverage(obs.Coverage) || status.Health != "Ready" {
 		f.Reason = "ProtectionUnknown"
 		return f
 	}
@@ -160,7 +160,7 @@ func probe(ctx context.Context, r reads, requests []mapping.Request) mapping.Fac
 		if err == nil {
 			f.Additional = &o
 		}
-		if failed(err) || !same(o.Header) || !clearView(o) || !protected(o.Protection) {
+		if failed(err) || !same(o.Header) || !clearView(o) || !gatewayProtectionActive(o.Protection) {
 			// Both reads may contain negative evidence. Neither can authorize
 			// a withdrawal, handoff or positive status in this round.
 			f.InvalidatedRead = true

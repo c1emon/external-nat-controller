@@ -112,7 +112,7 @@ func TestClosedLoop(t *testing.T) {
 			defer func() {
 				if t.Failed() {
 					get(a)
-					t.Log(a.Status.Reason, a.Status.Eligible, a.Status.Decisions, len(a.Status.Mappings), protectedObject(a), a.Status.StartedUID != "", count(), len(d.Calls()))
+					t.Log(a.Status.Reason, a.Status.Eligible, a.Status.Decisions, len(a.Status.Mappings), hasNATFinalizer(a), a.Status.StartedUID != "", count(), len(d.Calls()))
 				}
 			}()
 			eventually(t, "waiting", func() bool { return get(a) && a.Status.Reason == "WaitingService" })
@@ -126,7 +126,7 @@ func TestClosedLoop(t *testing.T) {
 			must(t, c.Status().Update(ctx, svc))
 			must(t, c.Create(ctx, g))
 			eventually(t, "gateway", func() bool {
-				return c.Get(ctx, client.ObjectKey{Name: g.Name}, g) == nil && protectedObject(g) && g.Status.ConfirmationID != ""
+				return c.Get(ctx, client.ObjectKey{Name: g.Name}, g) == nil && hasNATFinalizer(g) && g.Status.ConfirmationID != ""
 			})
 			if mode == "Independent" {
 				d.DropNextApply()
@@ -256,7 +256,7 @@ func TestClosedLoop(t *testing.T) {
 				before := failed.Load()
 				start()
 				eventually(t, "offline after restart", func() bool { return failed.Load() > before })
-				if count() != 3 || !reserve("Reserve") || x.UID != activeUID || x.Spec.RequestID != activeRequest || !protectedObject(&x) {
+				if count() != 3 || !reserve("Reserve") || x.UID != activeUID || x.Spec.RequestID != activeRequest || !hasNATFinalizer(&x) {
 					t.Fatal("lost protection during outage")
 				}
 				offline.Store(false)

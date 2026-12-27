@@ -27,7 +27,7 @@ func (c *cycle) publishPlans(ctx context.Context, onPlans func(string, []mapping
 
 func (c *cycle) publishRequest(ctx context.Context, r mapping.Request, plans []mapping.Plan) error {
 	a := r.App
-	if c.writer != nil && a.DeletionTimestamp != nil && a.Status.StartedUID == "" && protectedObject(a) {
+	if c.writer != nil && a.DeletionTimestamp != nil && a.Status.StartedUID == "" && hasNATFinalizer(a) {
 		return c.abort(ctx, a, c.db)
 	}
 	if !c.writeEnabled {

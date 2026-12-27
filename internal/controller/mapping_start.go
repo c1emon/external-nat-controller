@@ -15,7 +15,7 @@ const finalizer = "external-nat.clemon.icu/protection"
 const termKey = "external-nat.clemon.icu/term"
 const releaseKey = "external-nat.clemon.icu/release"
 
-func protectedObject(a client.Object) bool { return slices.Contains(a.GetFinalizers(), finalizer) }
+func hasNATFinalizer(a client.Object) bool { return slices.Contains(a.GetFinalizers(), finalizer) }
 func (e *Engine) mark(ctx context.Context, a client.Object, add bool) error {
 	if add && a.GetDeletionTimestamp() != nil {
 		return errSync
@@ -24,7 +24,7 @@ func (e *Engine) mark(ctx context.Context, a client.Object, add bool) error {
 	if uid == "" || a.GetResourceVersion() == "" {
 		return errSync
 	}
-	if protectedObject(a) != add {
+	if hasNATFinalizer(a) != add {
 		o := a.DeepCopyObject().(client.Object)
 		f := o.GetFinalizers()
 		if add {
@@ -39,7 +39,7 @@ func (e *Engine) mark(ctx context.Context, a client.Object, add bool) error {
 	if !add && errors.IsNotFound(err) {
 		return nil
 	}
-	if err != nil || a.GetUID() != uid || a.GetGeneration() != gen || protectedObject(a) != add || add && a.GetDeletionTimestamp() != nil {
+	if err != nil || a.GetUID() != uid || a.GetGeneration() != gen || hasNATFinalizer(a) != add || add && a.GetDeletionTimestamp() != nil {
 		return errSync
 	}
 	return nil
@@ -81,7 +81,7 @@ func (e *Engine) start(ctx context.Context, a *api.NATMapping, g *api.NATGateway
 		}
 		r = newRecord(e.Namespace, a, g)
 	}
-	if r.App != client.ObjectKeyFromObject(a) || r.GatewayUID != string(g.UID) || r.Connection != connection(g.Spec) || !protectedObject(g) || !fits(a, r, n) || a.DeletionTimestamp != nil {
+	if r.App != client.ObjectKeyFromObject(a) || r.GatewayUID != string(g.UID) || r.Connection != connection(g.Spec) || !hasNATFinalizer(g) || !fits(a, r, n) || a.DeletionTimestamp != nil {
 		return errSync
 	}
 	if err := e.mark(ctx, a, true); err != nil {
@@ -116,7 +116,7 @@ func (e *Engine) start(ctx context.Context, a *api.NATMapping, g *api.NATGateway
 	return nil
 }
 func started(a *api.NATMapping, r *record) bool {
-	return r != nil && a.DeletionTimestamp == nil && protectedObject(a) && a.Status.CompletedUID == "" && a.Status.StartedUID == string(a.UID) && r.AppUID == string(a.UID) && r.UID != "" && a.Status.StartBinding == r.binding() && string(r.secret.UID) == r.UID
+	return r != nil && a.DeletionTimestamp == nil && hasNATFinalizer(a) && a.Status.CompletedUID == "" && a.Status.StartedUID == string(a.UID) && r.AppUID == string(a.UID) && r.UID != "" && a.Status.StartBinding == r.binding() && string(r.secret.UID) == r.UID
 }
 func (e *Engine) capacity(ctx context.Context, a *api.NATMapping, n int64) bool {
 	if a.Status.StartedUID == "" {

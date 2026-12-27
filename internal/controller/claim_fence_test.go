@@ -47,7 +47,7 @@ func TestClaimHandoffFencesDelayedRemoval(t *testing.T) {
 	var err error
 	q.Mapping, err = mapping.Identify(q.Owner, q.Mapping)
 	must(t, err)
-	must(t, e.prepare(ctx, db, b, q, func() bool { return true }))
+	must(t, e.prepareReservation(ctx, db, b, q, func() bool { return true }))
 	for _, plan := range []mapping.Plan{p, q} {
 		r := db[plan.Owner.MappingUID]
 		v := r.Entries[plan.Mapping.MappingID]
@@ -62,7 +62,7 @@ func TestClaimHandoffFencesDelayedRemoval(t *testing.T) {
 	// A delegates to B. Hold the actual outgoing A update past its timeout.
 	ra := db[string(a.UID)]
 	w := &delayJournalUpdate{Writer: e.Writer, key: client.ObjectKeyFromObject(ra.secret)}
-	err = withTestWriter(e, w).handoff(ctx, db, ra, ra.Entries[p.Mapping.MappingID], gateway.Observation{}, nil)
+	err = withTestWriter(e, w).handoffReservation(ctx, db, ra, ra.Entries[p.Mapping.MappingID], gateway.Observation{}, nil)
 	if !errors.Is(err, errSync) || w.pending == nil {
 		t.Fatal("missing delayed A update")
 	}
@@ -76,7 +76,7 @@ func TestClaimHandoffFencesDelayedRemoval(t *testing.T) {
 	db, err = e.recover(ctx)
 	must(t, err)
 	rb := db[string(b.UID)]
-	must(t, e.handoff(ctx, db, rb, rb.Entries[q.Mapping.MappingID], gateway.Observation{}, nil))
+	must(t, e.handoffReservation(ctx, db, rb, rb.Entries[q.Mapping.MappingID], gateway.Observation{}, nil))
 	if err := e.Client.Update(ctx, w.pending); !apierrors.IsConflict(err) {
 		t.Fatalf("API server must reject delayed A removal, got %v", err)
 	}
@@ -84,15 +84,15 @@ func TestClaimHandoffFencesDelayedRemoval(t *testing.T) {
 	must(t, err)
 	ra = db[string(a.UID)]
 	v := ra.Entries[p.Mapping.MappingID]
-	x, err := e.reservation(ctx, p.Candidate)
+	x, err := e.lookupClaim(ctx, p.Candidate)
 	must(t, err)
-	if len(db[string(b.UID)].Entries) != 0 || v == nil || !v.matches(x) || releasing(x) {
+	if len(db[string(b.UID)].Entries) != 0 || v == nil || !v.matchesClaim(x) || releasing(x) {
 		t.Fatal("A must remain responsible for the original Reserve")
 	}
 	for range 2 {
-		must(t, e.handoff(ctx, db, ra, v, gateway.Observation{}, nil))
+		must(t, e.handoffReservation(ctx, db, ra, v, gateway.Observation{}, nil))
 	}
-	after, err := e.reservation(ctx, p.Candidate)
+	after, err := e.lookupClaim(ctx, p.Candidate)
 	must(t, err)
 	if len(ra.Entries) != 0 || after == nil || after.UID != x.UID || !v.handedOff(after, g.Name) {
 		t.Fatal("last reference did not hand off to Release")
@@ -122,7 +122,7 @@ func TestClaimHandoffFencesDelayedAddition(t *testing.T) {
 			q.Mapping, err = mapping.Identify(q.Owner, q.Mapping)
 			must(t, err)
 			w := &delayJournalUpdate{skip: skip, Writer: e.Writer, key: client.ObjectKeyFromObject(db[string(b.UID)].secret)}
-			if withTestWriter(e, w).prepare(ctx, db, b, q, func() bool { return true }) == nil || w.pending == nil {
+			if withTestWriter(e, w).prepareReservation(ctx, db, b, q, func() bool { return true }) == nil || w.pending == nil {
 				t.Fatal("no delay")
 			}
 			pending, err := decode(w.pending)
@@ -137,7 +137,7 @@ func TestClaimHandoffFencesDelayedAddition(t *testing.T) {
 			v.Cleaning = true
 			v.withdraw(gateway.Observation{}, true)
 			must(t, e.persist(ctx, r))
-			must(t, e.handoff(ctx, db, r, v, gateway.Observation{}, nil))
+			must(t, e.handoffReservation(ctx, db, r, v, gateway.Observation{}, nil))
 			if skip == 0 {
 				// A late preparation can land but has no reference or dispatch authority.
 				must(t, e.Client.Update(ctx, w.pending))
@@ -147,8 +147,8 @@ func TestClaimHandoffFencesDelayedAddition(t *testing.T) {
 			db, err = e.recover(ctx)
 			must(t, err)
 			r = db[string(a.UID)]
-			must(t, e.handoff(ctx, db, r, r.Entries[p.Mapping.MappingID], gateway.Observation{}, nil))
-			x, err := e.reservation(ctx, p.Candidate)
+			must(t, e.handoffReservation(ctx, db, r, r.Entries[p.Mapping.MappingID], gateway.Observation{}, nil))
+			x, err := e.lookupClaim(ctx, p.Candidate)
 			must(t, err)
 			if len(r.Entries) != 0 || len(db[string(b.UID)].Entries) != 0 || x == nil || !v.handedOff(x, g.Name) {
 				t.Fatal("original gateway did not finish release")

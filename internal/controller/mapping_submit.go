@@ -14,7 +14,7 @@ import (
 
 func writable(g *api.NATGateway, f mapping.Facts, create bool) bool {
 	c := f.Capabilities
-	if g == nil || !protectedObject(g) || g.Status.PendingRound == "" || !gateway.ValidVersion(f.Revision) {
+	if g == nil || !hasNATFinalizer(g) || g.Status.PendingRound == "" || !gateway.ValidVersion(f.Revision) {
 		return false
 	}
 	if !slices.Contains(c.Permissions, "Read") || !slices.Contains(c.Permissions, "Write") || c.Compatibility != "Full" && c.Compatibility != "CleanupOnly" {
@@ -31,7 +31,7 @@ func writable(g *api.NATGateway, f mapping.Facts, create bool) bool {
 	}
 	return c.Compatibility == "Full" && f.Reason == "" && g.Status.ConfirmedBy != "" &&
 		!g.Status.Paused && !g.Status.Retiring && !g.Status.Retired && !g.Status.DeviceRetiring &&
-		protected(f.Status.Protection) && protected(f.Observation.Protection)
+		gatewayProtectionActive(f.Status.Protection) && gatewayProtectionActive(f.Observation.Protection)
 }
 
 // Only the matching management round may discount its own pending marker.
@@ -58,7 +58,7 @@ func (e *Engine) submit(ctx context.Context, cl *gateway.Client, g *api.NATGatew
 		if restore && (!v.restorable(f) || previous.RetryAfter.After(time.Now())) {
 			return nil
 		}
-		if _, ok := db.share(v.Candidate); !ok || !e.claimReady(ctx, db) || !started(a, r) || previous != nil && previous.Pending && !v.sameRestore(f) || !e.protected(ctx, v) || !fits(a, r, 0) {
+		if _, ok := db.share(v.Candidate); !ok || !e.claimReady(ctx, db) || !started(a, r) || previous != nil && previous.Pending && !v.sameRestore(f) || !e.canUseReservation(ctx, v) || !fits(a, r, 0) {
 			return nil
 		}
 		for _, rec := range db {
@@ -120,7 +120,7 @@ func (e *Engine) submit(ctx context.Context, cl *gateway.Client, g *api.NATGatew
 			live.Status.PendingRound != op.Round || !writable(&live, f, create) || !e.sameRecords(ctx, db) {
 			return false
 		}
-		if create && (!e.claimReady(ctx, db) || !e.protected(ctx, v) || !fits(a, r, 0)) {
+		if create && (!e.claimReady(ctx, db) || !e.canUseReservation(ctx, v) || !fits(a, r, 0)) {
 			return false
 		}
 		return current() && e.writer.check(ctx)

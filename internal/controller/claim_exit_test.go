@@ -56,8 +56,8 @@ func orphanedRelease(t *testing.T) (*Engine, *VIPReservationClaim) {
 	v.Cleaning = true
 	v.withdraw(gateway.Observation{}, true)
 	must(t, e.persist(ctx, r))
-	must(t, e.handoff(ctx, db, r, v, gateway.Observation{}, nil))
-	x, err := e.reservation(ctx, p.Candidate)
+	must(t, e.handoffReservation(ctx, db, r, v, gateway.Observation{}, nil))
+	x, err := e.lookupClaim(ctx, p.Candidate)
 	must(t, err)
 	if x == nil {
 		t.Fatal("missing Claim after registering release")
@@ -67,7 +67,7 @@ func orphanedRelease(t *testing.T) (*Engine, *VIPReservationClaim) {
 		t.Fatal("release marker alone must not complete handoff")
 	}
 	w := &claimExitWriter{Writer: e.Writer}
-	_ = withTestWriter(e, w).handoff(ctx, db, r, v, gateway.Observation{}, nil)
+	_ = withTestWriter(e, w).handoffReservation(ctx, db, r, v, gateway.Observation{}, nil)
 	if !w.lostRelease {
 		t.Fatal("Release did not reach the API server")
 	}
@@ -75,11 +75,11 @@ func orphanedRelease(t *testing.T) (*Engine, *VIPReservationClaim) {
 	must(t, err)
 	r = db[string(a.UID)]
 	if v = r.Entries[p.Mapping.MappingID]; v != nil {
-		must(t, e.handoff(ctx, db, r, v, gateway.Observation{}, nil))
+		must(t, e.handoffReservation(ctx, db, r, v, gateway.Observation{}, nil))
 	}
-	x, err = e.reservation(ctx, p.Candidate)
+	x, err = e.lookupClaim(ctx, p.Candidate)
 	must(t, err)
-	if len(r.Entries) != 0 || x == nil || x.Spec.Intent != "Release" || x.Spec.RequestID != id || !protectedObject(x) || x.Annotations[unstarted] != "v1" {
+	if len(r.Entries) != 0 || x == nil || x.Spec.Intent != "Release" || x.Spec.RequestID != id || !hasNATFinalizer(x) || x.Annotations[unstarted] != "v1" {
 		t.Fatal("lost reply must recover the original Release")
 	}
 	must(t, e.complete(ctx, a, db))
@@ -125,22 +125,22 @@ func TestClaimGlobalRelease(t *testing.T) {
 		t.Fatal("waiting for device risk should be periodic", after, err)
 	}
 	must(t, e.Reader.Get(ctx, key, x))
-	if !protectedObject(x) {
+	if !hasNATFinalizer(x) {
 		t.Fatal("finalized with outstanding device risk")
 	}
 	// Stop after the finalizer update, before any DELETE reaches the server.
 	w := &claimExitWriter{Writer: e.Writer, onDelete: func(*VIPReservationClaim, client.DeleteOptions) error {
 		return errors.New("delete not sent")
 	}}
-	_ = withTestWriter(e, w).released(ctx, inventory{}, "")
+	_ = withTestWriter(e, w).finalizeReleasedClaims(ctx, inventory{}, "")
 	x = &VIPReservationClaim{}
 	must(t, e.Reader.Get(ctx, key, x))
-	if protectedObject(x) || x.DeletionTimestamp != nil || x.Annotations[unstarted] != "" {
+	if hasNATFinalizer(x) || x.DeletionTimestamp != nil || x.Annotations[unstarted] != "" {
 		t.Fatal("global sweep must remove only its finalizer before deletion")
 	}
 	x.Status.Result = "Unknown"
 	must(t, fixtureAdmin(e).Status().Update(ctx, x))
-	must(t, e.released(ctx, inventory{}, ""))
+	must(t, e.finalizeReleasedClaims(ctx, inventory{}, ""))
 	must(t, e.Reader.Get(ctx, key, x))
 	x.Status.Result = "Released"
 	must(t, fixtureAdmin(e).Status().Update(ctx, x))
@@ -155,8 +155,8 @@ func TestClaimGlobalRelease(t *testing.T) {
 		must(t, e.Client.Delete(ctx, got, &o))
 		return errors.New("lost delete reply")
 	}
-	_ = withTestWriter(e, w).released(ctx, inventory{}, "")
-	must(t, e.released(ctx, inventory{}, ""))
+	_ = withTestWriter(e, w).finalizeReleasedClaims(ctx, inventory{}, "")
+	must(t, e.finalizeReleasedClaims(ctx, inventory{}, ""))
 	if deletes != 1 || !apierrors.IsNotFound(e.Reader.Get(ctx, key, x)) {
 		t.Fatal("interrupted delete did not converge")
 	}
@@ -170,9 +170,9 @@ func TestClaimTerminatingRelease(t *testing.T) {
 	x.Annotations["external-nat.clemon.icu/released"] = string(x.UID) + "/" + x.Spec.RequestID + "/" + strconv.FormatInt(x.Generation, 10)
 	must(t, e.Client.Update(ctx, x))
 	must(t, e.Client.Delete(ctx, x))
-	must(t, e.released(ctx, inventory{}, ""))
+	must(t, e.finalizeReleasedClaims(ctx, inventory{}, ""))
 	must(t, e.Reader.Get(ctx, key, x))
-	if x.DeletionTimestamp == nil || !protectedObject(x) || x.Generation == x.Status.ObservedGeneration {
+	if x.DeletionTimestamp == nil || !hasNATFinalizer(x) || x.Generation == x.Status.ObservedGeneration {
 		t.Fatal("stale receipt removed the finalizer")
 	}
 	x.Status.ObservedGeneration = x.Generation
@@ -181,7 +181,7 @@ func TestClaimTerminatingRelease(t *testing.T) {
 		t.Fatal("terminating Claim received another DELETE")
 		return nil
 	}}
-	must(t, withTestWriter(e, w).released(ctx, inventory{}, ""))
+	must(t, withTestWriter(e, w).finalizeReleasedClaims(ctx, inventory{}, ""))
 	if !apierrors.IsNotFound(e.Reader.Get(ctx, key, x)) {
 		t.Fatal("current Released did not finish the pending deletion")
 	}
@@ -202,8 +202,8 @@ func TestClaimReleaseSuccessor(t *testing.T) {
 		}
 		return err
 	}}
-	_ = withTestWriter(e, w).released(ctx, inventory{}, "")
-	must(t, e.released(ctx, inventory{}, ""))
+	_ = withTestWriter(e, w).finalizeReleasedClaims(ctx, inventory{}, "")
+	must(t, e.finalizeReleasedClaims(ctx, inventory{}, ""))
 	x = &VIPReservationClaim{}
 	must(t, e.Reader.Get(ctx, client.ObjectKeyFromObject(next), x))
 	if next.UID == "" || x.UID != next.UID || x.ResourceVersion != next.ResourceVersion || x.DeletionTimestamp != nil {
@@ -228,9 +228,9 @@ func TestClaimOfflineCancellation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	x, err := e.reservation(ctx, p.Candidate)
+	x, err := e.lookupClaim(ctx, p.Candidate)
 	must(t, err)
-	if x == nil || x.Spec.Intent != "Release" || !protectedObject(x) || !apierrors.IsNotFound(e.Reader.Get(ctx, client.ObjectKeyFromObject(a), a)) {
+	if x == nil || x.Spec.Intent != "Release" || !hasNATFinalizer(x) || !apierrors.IsNotFound(e.Reader.Get(ctx, client.ObjectKeyFromObject(a), a)) {
 		t.Fatal("unsubmitted cancellation waited for management or LB")
 	}
 }

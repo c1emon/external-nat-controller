@@ -108,7 +108,7 @@ func (l *labM2) verified(x endpointM2) {
 	}
 	l.registered(x, m.MappingID, v.Op)
 	o := readLab(l, l.device.Observe)
-	if !clearView(o) || !protected(o.Protection) || len(o.Mappings) != 1 || len(o.Mappings[0].Endpoints) != 1 {
+	if !clearView(o) || !gatewayProtectionActive(o.Protection) || len(o.Mappings) != 1 || len(o.Mappings[0].Endpoints) != 1 {
 		l.Fatal("unexpected device view")
 	}
 	d := o.Mappings[0]

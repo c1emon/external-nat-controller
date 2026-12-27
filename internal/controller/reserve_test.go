@@ -20,9 +20,9 @@ func TestReserve(t *testing.T) {
 	ctx := t.Context()
 	r := db[string(a.UID)]
 	v := r.Entries[p.Mapping.MappingID]
-	x, err := e.reservation(ctx, p.Candidate)
+	x, err := e.lookupClaim(ctx, p.Candidate)
 	must(t, err)
-	if x == nil || !v.matches(x) || x.Spec.LoadBalancerClass != fixtureLBClass || e.protected(ctx, v) {
+	if x == nil || !v.matchesClaim(x) || x.Spec.LoadBalancerClass != fixtureLBClass || e.canUseReservation(ctx, v) {
 		t.Fatal("reserve")
 	}
 	if x.Spec.Requester != fixtureController || !x.Spec.RequireAllocated || x.Spec.ReleasePolicy != "Explicit" || x.Annotations["incus-lb.clemon.icu/unstarted"] != "v1" {
@@ -33,12 +33,12 @@ func TestReserve(t *testing.T) {
 	}
 	x.Status = VIPReservationClaimStatus{RequestID: v.RequestID, ObservedGeneration: 2, Result: "Reserved"}
 	must(t, fixtureAdmin(e).Status().Update(ctx, x))
-	if e.protected(ctx, v) {
+	if e.canUseReservation(ctx, v) {
 		t.Fatal("wrong generation")
 	}
 	x.Status.ObservedGeneration = 1
 	must(t, fixtureAdmin(e).Status().Update(ctx, x))
-	if !e.protected(ctx, v) {
+	if !e.canUseReservation(ctx, v) {
 		t.Fatal("missing confirmation")
 	}
 	other := p.Candidate
@@ -49,15 +49,15 @@ func TestReserve(t *testing.T) {
 	}
 	x.Status.Result = "Invalidated"
 	must(t, fixtureAdmin(e).Status().Update(ctx, x))
-	must(t, e.refresh(ctx, db))
-	if !v.Cleaning || e.protected(ctx, v) || len(d.Calls()) > 0 {
+	must(t, e.refreshClaims(ctx, db))
+	if !v.Cleaning || e.canUseReservation(ctx, v) || len(d.Calls()) > 0 {
 		t.Fatal("invalidation")
 	}
 	original := v.RequestID
 	v.Withdrawn = true
 	must(t, e.persist(ctx, r))
-	must(t, e.renew(ctx, r, v, func() bool { return true }))
-	if v.RequestID == original || e.protected(ctx, v) {
+	must(t, e.renewClaim(ctx, r, v, func() bool { return true }))
+	if v.RequestID == original || e.canUseReservation(ctx, v) {
 		t.Fatal("stale confirmation")
 	}
 }
@@ -67,22 +67,22 @@ func TestReserveDeletedBeforeBind(t *testing.T) {
 	ctx := t.Context()
 	r := db[string(a.UID)]
 	v := r.Entries[p.Mapping.MappingID]
-	x, err := e.reservation(ctx, p.Candidate)
+	x, err := e.lookupClaim(ctx, p.Candidate)
 	must(t, err)
 	v.ReservationUID = ""
 	v.ReservationGeneration = 0
 	v.Creating = true
 	must(t, e.persist(ctx, r))
 	must(t, e.Client.Delete(ctx, x))
-	must(t, e.refresh(ctx, db))
-	if v.Creating || v.ReservationUID != string(x.UID) || v.ReservationGeneration != 2 || e.protected(ctx, v) {
+	must(t, e.refreshClaims(ctx, db))
+	if v.Creating || v.ReservationUID != string(x.UID) || v.ReservationGeneration != 2 || e.canUseReservation(ctx, v) {
 		t.Fatal("lost in-flight reserve")
 	}
 	v.Cleaning = true
 	v.withdraw(gateway.Observation{}, true)
 	must(t, e.persist(ctx, r))
 	for range 2 {
-		must(t, e.handoff(ctx, db, r, v, gateway.Observation{}, nil))
+		must(t, e.handoffReservation(ctx, db, r, v, gateway.Observation{}, nil))
 	}
 	if len(r.Entries) != 0 {
 		t.Fatal("stuck handoff")
@@ -109,7 +109,7 @@ func TestReserveDefinitiveRejection(t *testing.T) {
 	r := db[string(a.UID)]
 	w := &deniedReserve{Writer: e.Writer, err: apierrors.NewForbidden(claimGV.WithResource("vipreservationclaims").GroupResource(), "test", errors.New("no access"))}
 	e = withTestWriter(e, w)
-	prepare := func() error { return e.prepare(ctx, db, a, p, func() bool { return true }) }
+	prepare := func() error { return e.prepareReservation(ctx, db, a, p, func() bool { return true }) }
 	must(t, prepare())
 	v := r.Entries[p.Mapping.MappingID]
 	if v.Creating || v.RetryAfter.IsZero() {
@@ -140,16 +140,16 @@ func TestRenewDeletionBeforeBind(t *testing.T) {
 	v.Withdrawn = true
 	v.RenewID = fresh()
 	must(t, e.persist(ctx, r))
-	x, err := e.reservation(ctx, p.Candidate)
+	x, err := e.lookupClaim(ctx, p.Candidate)
 	must(t, err)
 	x.Spec.RequestID = v.RenewID
 	must(t, e.Client.Update(ctx, x))
 	must(t, e.Client.Delete(ctx, x))
 	db, err = e.recover(ctx)
 	must(t, err)
-	must(t, e.refresh(ctx, db))
+	must(t, e.refreshClaims(ctx, db))
 	got := db[string(a.UID)].Entries[p.Mapping.MappingID]
-	if got.ReservationGeneration != 3 || got.RequestID != v.RenewID || e.protected(ctx, got) {
+	if got.ReservationGeneration != 3 || got.RequestID != v.RenewID || e.canUseReservation(ctx, got) {
 		t.Fatal("unbound renewal")
 	}
 }
@@ -167,13 +167,13 @@ func TestClaimCreateCrashBeforeDispatch(t *testing.T) {
 	must(t, err)
 	r = db[string(a.UID)]
 	v = r.Entries[p.Mapping.MappingID]
-	must(t, e.refresh(ctx, db))
-	must(t, e.prepare(ctx, db, a, p, func() bool { return true }))
+	must(t, e.refreshClaims(ctx, db))
+	must(t, e.prepareReservation(ctx, db, a, p, func() bool { return true }))
 	s := e.results(ctx, mapping.Request{App: a, Gateway: g}, []mapping.Plan{p}, db, mapping.Facts{}, true)
 	if len(s.Decisions) != 1 || s.Decisions[0].Reason != "ClaimCreateUnknown" || v.RequestID != id || !v.Creating {
 		t.Fatal("unknown create lost", s.Decisions)
 	}
-	x, err := e.reservation(ctx, p.Candidate)
+	x, err := e.lookupClaim(ctx, p.Candidate)
 	must(t, err)
 	if x != nil {
 		t.Fatal("replayed POST")
@@ -184,10 +184,10 @@ func TestClaimCreateCrashBeforeDispatch(t *testing.T) {
 		t.Fatal("lost unresolved creation")
 	}
 	// Only the original, positively correlated request can resolve the ambiguity online.
-	x = &VIPReservationClaim{ObjectMeta: meta.ObjectMeta{Name: endpointName(p.Candidate), Finalizers: []string{finalizer}, Annotations: map[string]string{unstarted: "v1", termKey: e.writer.term, purpose: r.Gateway}}, Spec: v.spec()}
+	x = &VIPReservationClaim{ObjectMeta: meta.ObjectMeta{Name: endpointName(p.Candidate), Finalizers: []string{finalizer}, Annotations: map[string]string{unstarted: "v1", termKey: e.writer.term, purpose: r.Gateway}}, Spec: v.claimSpec()}
 	must(t, e.Writer.Create(ctx, x))
-	must(t, e.refresh(ctx, db))
-	if v.Creating || !v.matches(x) || !v.Cleaning {
+	must(t, e.refreshClaims(ctx, db))
+	if v.Creating || !v.matchesClaim(x) || !v.Cleaning {
 		t.Fatal("late create did not bind for cleanup")
 	}
 }

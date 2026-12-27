@@ -44,7 +44,7 @@ func (v *responsibility) checkRisk(f mapping.Facts, current bool) {
 		return
 	}
 	if !current || !v.risky() || o.Revision == nil || *o.Revision != f.Revision || !gateway.ValidVersion(f.Revision) ||
-		!clearView(o) || !protected(o.Protection) {
+		!clearView(o) || !gatewayProtectionActive(o.Protection) {
 		return
 	}
 	for _, op := range []*operation{v.CreateOp, v.Op} {

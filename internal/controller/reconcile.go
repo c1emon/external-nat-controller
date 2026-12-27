@@ -59,7 +59,7 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (after time.Du
 	if b.Name == "" {
 		if e.writer != nil && e.ClaimAccess {
 			if e.watchReady() {
-				if err := e.released(ctx, db, ""); err != nil {
+				if err := e.finalizeReleasedClaims(ctx, db, ""); err != nil {
 					return 0, err
 				}
 				if err := e.resetClaims(ctx, db, e.claimsDrained); err != nil {

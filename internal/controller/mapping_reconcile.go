@@ -20,7 +20,7 @@ func (c *cycle) request(uid string) mapping.Request {
 
 // Account local withdrawals before depending on a management request.
 func (c *cycle) local(ctx context.Context) error {
-	if err := c.refresh(ctx, c.db); err != nil {
+	if err := c.refreshClaims(ctx, c.db); err != nil {
 		return err
 	}
 	for _, r := range c.db {
@@ -33,8 +33,8 @@ func (c *cycle) local(ctx context.Context) error {
 				v.Cleaning = true
 			}
 			if !v.Cleaning && v.Base == "" && v.Reservation == "Cooperative" {
-				x, err := c.reservation(ctx, v.Candidate)
-				if err == nil && x != nil && v.matches(x) && x.DeletionTimestamp != nil {
+				x, err := c.lookupClaim(ctx, v.Candidate)
+				if err == nil && x != nil && v.matchesClaim(x) && x.DeletionTimestamp != nil {
 					v.Cleaning = true
 				}
 			}
@@ -61,12 +61,12 @@ func (c *cycle) offlineExit(ctx context.Context) (bool, error) {
 				if v.Reservation != "Cooperative" || !v.Withdrawn || !v.Cleaning || v.Base != "" || v.Version != "" || v.Op != nil || v.CreateOp != nil || v.Review != nil || v.risky() || v.Creating || v.Invalidated && a.DeletionTimestamp == nil {
 					continue
 				}
-				if err := c.handoff(ctx, c.db, r, v, gateway.Observation{}, nil); err != nil {
+				if err := c.handoffReservation(ctx, c.db, r, v, gateway.Observation{}, nil); err != nil {
 					return false, err
 				}
 			}
 		}
-		if a.DeletionTimestamp != nil && protectedObject(a) && a.Status.StartedUID == string(a.UID) && (r == nil || len(r.Entries) == 0) {
+		if a.DeletionTimestamp != nil && hasNATFinalizer(a) && a.Status.StartedUID == string(a.UID) && (r == nil || len(r.Entries) == 0) {
 			if !c.writer.check(ctx) || !c.sameRecords(ctx, c.db) {
 				return false, errSync
 			}
@@ -121,7 +121,7 @@ func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) er
 			continue
 		}
 		v := r.Entries[p.Mapping.MappingID]
-		if v == nil || v.RetryAfter.After(time.Now()) || v.Cleaning || v.Reservation != p.Reservation || !c.protected(ctx, v) {
+		if v == nil || v.RetryAfter.After(time.Now()) || v.Cleaning || v.Reservation != p.Reservation || !c.canUseReservation(ctx, v) {
 			continue
 		}
 		if p.Reason == "Existing" && (!v.restorable(f) || v.Op.RetryAfter.After(time.Now())) {
@@ -179,7 +179,7 @@ func (c *cycle) observeEntries(ctx context.Context, f mapping.Facts, plans []map
 			if f.Additional != nil {
 				v.negative(*f.Additional)
 			}
-			v.inspect(f.Observation, eligible(q, v, f, plans, c.snap.Current) && c.protection(ctx, v, false))
+			v.inspect(f.Observation, eligible(q, v, f, plans, c.snap.Current) && c.reservationReason(ctx, v, false) == "")
 			v.withdraw(f.Observation, c.writer.check(ctx))
 			if v.Review != nil && v.Review.ConfirmedBy == "" && (!v.reviewable() || v.Review.EntryID != v.entryID()) {
 				v.Review = nil
@@ -228,7 +228,7 @@ func (c *cycle) exit(ctx context.Context, f mapping.Facts) error {
 				}
 				return false
 			}
-			if err := c.handoff(ctx, c.db, r, v, f.Observation, renew); err != nil {
+			if err := c.handoffReservation(ctx, c.db, r, v, f.Observation, renew); err != nil {
 				return err
 			}
 		}
@@ -237,7 +237,7 @@ func (c *cycle) exit(ctx context.Context, f mapping.Facts) error {
 }
 
 func (c *cycle) preparePlan(ctx context.Context, a *api.NATMapping, p mapping.Plan) error {
-	return c.prepare(ctx, c.db, a, p, func() bool { return c.writeCurrent(ctx) && c.sameRecords(ctx, c.db) })
+	return c.prepareReservation(ctx, c.db, a, p, func() bool { return c.writeCurrent(ctx) && c.sameRecords(ctx, c.db) })
 }
 
 func (c *cycle) send(ctx context.Context, cl *gateway.Client, g *api.NATGateway, a *api.NATMapping, v *responsibility, f mapping.Facts, check func() bool) error {

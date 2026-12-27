@@ -61,7 +61,7 @@ func TestClaimDrainIndependentRisk(t *testing.T) {
 	e, g, a, db, p, _ := unpreparedFixture(t, "Cooperative", nil)
 	ctx := t.Context()
 	p = mixedIndependentPlan(t, e, p)
-	must(t, e.prepare(ctx, db, a, p, func() bool { return true }))
+	must(t, e.prepareReservation(ctx, db, a, p, func() bool { return true }))
 	key := endpointName(p.Candidate)
 	r := db[string(a.UID)]
 	v := r.Entries[p.Mapping.MappingID]

@@ -18,10 +18,10 @@ C3 的目标是在隔离环境把 C2 的 `8443 → 443` 决策变成可恢复的
 
 | 要检查的行为 | 入口与边界 |
 | --- | --- |
-| 何时能写 | [组装](../internal/controller/engine.go)选择写入者。[单轮调谐](../internal/controller/reconcile.go)先恢复策略和责任，再解析申请。仅隔离测试明确指定的网关进入[受保护操作](../internal/controller/loop.go)。发送后结束本轮，下轮重读 |
+| 何时能写 | [组装](../internal/controller/engine.go)选择写入者。[单轮调谐](../internal/controller/reconcile.go)先恢复策略和责任，再解析申请。仅隔离测试明确指定的网关进入[受保护操作](../internal/controller/mapping_reconcile.go)。发送后结束本轮，下轮重读 |
 | 如何决定新增 | [计划](../internal/mapping/plan.go)先登记存量。[失效](../internal/mapping/invalidation.go)只采用独立证据，[冲突](../internal/mapping/conflict.go)限定未知影响范围，[仲裁](../internal/mapping/arbitration.go)在全部候选收齐后决定新增 |
-| 何时登记和核清 | [提交](../internal/controller/submit.go)组织写前复核、调用及持久化。[责任转换](../internal/controller/responsibility.go)处理登记、回退、回执和撤净，[观察](../internal/controller/observe.go)处理读回及反证。[记录格式](../internal/controller/journal.go)与 [Secret 读写](../internal/controller/journal_store.go)分开 |
-| 哪些结果可见 | [申请处理](../internal/controller/application.go)复核当前依赖后推进保护或完成退出。[状态发布](../internal/controller/status.go)保留启动和完成标记，统一处理提前失效、正常发布和异常撤权。首次等待 Service 时资格未知，已确认原目标消失且仍有清理责任时资格为 False |
+| 何时登记和核清 | [提交](../internal/controller/mapping_submit.go)组织写前复核、调用及持久化。[责任转换](../internal/controller/responsibility.go)处理登记、回退、回执和撤净，[观察](../internal/controller/observe.go)处理读回及反证。[记录格式](../internal/controller/journal.go)与 [Secret 读写](../internal/controller/journal_store.go)分开 |
+| 哪些结果可见 | [申请处理](../internal/controller/mapping_publish.go)复核当前依赖后推进保护或完成退出。[状态发布](../internal/controller/mapping_status.go)保留启动和完成标记，统一处理提前失效、正常发布和异常撤权。首次等待 Service 时资格未知，已确认原目标消失且仍有清理责任时资格为 False |
 | 如何修改网关接入 | [引用保护](../internal/controller/access.go)、[身份](../internal/controller/gateway_identity.go)、[连接与凭据版本](../internal/controller/gateway_client.go)、[管理操作](../internal/controller/gateway_action.go)分别处理。管理操作先持久化网关变化，再确认操作结果 |
 
 ## 从 C2 接入
@@ -29,9 +29,9 @@ C3 的目标是在隔离环境把 C2 的 `8443 → 443` 决策变成可恢复的
 | 现有位置 | 需要改变的行为 |
 | --- | --- |
 | [调度](../internal/controller/runtime.go)和[调谐](../internal/controller/reconcile.go) | 保留按网关键串行。启动时把网关、申请、历史责任和未完成保留并集入队。补充保留 spec、status、删除和记录元数据监听，删除最后一份申请后仍能推进。自身状态、登记和收尾不形成轮询循环 |
-| [策略](../internal/controller/policy.go)和[接入保护](../internal/controller/access.go) | 用持久事实替代测试用 History。把读取失败、范围不全与已核实为空分开。Webhook 直接读 Kubernetes，只读判断引用、历史风险、保护标记和容量，绝不访问设备 |
+| [策略](../internal/controller/policy_snapshot.go)和[接入保护](../internal/controller/access.go) | 用持久事实替代测试用 History。把读取失败、范围不全与已核实为空分开。Webhook 直接读 Kubernetes，只读判断引用、历史风险、保护标记和容量，绝不访问设备 |
 | [计划](../internal/mapping/plan.go)与[证据](../internal/mapping/evidence.go) | 输入已核实的原身份、版本、历史反证和清理决定。Keep 继续观察，Wait 不放行，Cleanup 按原记录核实，Add 仅进入保护准备。OnPlans 只用于观察测试结果，不能直接发送 |
-| [轮次](../internal/controller/round.go)、[预检](../internal/controller/probe.go)和[通用客户端](../internal/gateway/operations.go) | 复用管理轮次登记。读接口仍只读，写调用只交给核实登记和复核结果的执行路径。每轮使用同一绑定的客户端，重新建连须重新发现能力、版本和限制 |
+| [轮次](../internal/controller/gateway_round.go)、[预检](../internal/controller/gateway_probe.go)和[通用客户端](../internal/gateway/operations.go) | 复用管理轮次登记。读接口仍只读，写调用只交给核实登记和复核结果的执行路径。每轮使用同一绑定的客户端，重新建连须重新发现能力、版本和限制 |
 | [准入](../internal/admission/hook.go)和[API 类型](../api/v1alpha1/types.go) | 扩展受保护元数据和状态，生成 DeepCopy、CRD。当前整份替换最小申请 status 的做法改为按最新对象合并，业务脱敏不能抹掉启动或完成标记 |
 
 按网关串行不能替代端点互斥。按规范化 VIP、协议、Service 端口定位端点，注册引用、复用和登记释放在同一端点串行，处理一项后释放锁再处理下一项，不带锁等待外部确认。保留对象无关联申请时由其自身事件及定期重列驱动。内存锁不跨重启，重启从记录和对象版本恢复。C3 只允许一个明确的写入者，启动任期绑定本次进程，停止时先禁止新操作、取消并等待在途调用。不能证明前一写入者已退出或发现其他网关责任时，阻止有关创建、接管、复用和释放，不能将本地锁、进程重启或一个新任期当成旧主隔离证据。

@@ -40,11 +40,11 @@ func TestClaimReserveIdentity(t *testing.T) {
 	e = withTestWriter(e, e.Writer)
 	ctx := t.Context()
 	v := db[string(a.UID)].Entries[p.Mapping.MappingID]
-	x, err := e.reservation(ctx, p.Candidate)
+	x, err := e.lookupClaim(ctx, p.Candidate)
 	must(t, err)
 	x.Status = VIPReservationClaimStatus{Result: "Reserved", Reason: "Active", RequestID: v.RequestID, ObservedGeneration: x.Generation}
 	must(t, fixtureAdmin(e).Status().Update(ctx, x))
-	if !e.protected(ctx, v) {
+	if !e.canUseReservation(ctx, v) {
 		t.Fatal("valid receipt rejected")
 	}
 	reader := e.Reader
@@ -69,7 +69,7 @@ func TestClaimReserveIdentity(t *testing.T) {
 		"missing finalizer": func(c *VIPReservationClaim) { c.Finalizers = nil },
 	} {
 		e.Reader = claimReadFault{reader, change}
-		if e.protected(ctx, v) {
+		if e.canUseReservation(ctx, v) {
 			t.Errorf("accepted %s", name)
 		}
 	}
@@ -81,7 +81,7 @@ func TestClaimReserveRenewReceipt(t *testing.T) {
 	ctx := t.Context()
 	r := db[string(a.UID)]
 	v := r.Entries[p.Mapping.MappingID]
-	x, err := e.reservation(ctx, p.Candidate)
+	x, err := e.lookupClaim(ctx, p.Candidate)
 	must(t, err)
 	id := v.RequestID
 	receipt := func(result, reason, request string, generation int64) {
@@ -91,15 +91,15 @@ func TestClaimReserveRenewReceipt(t *testing.T) {
 	}
 	for _, reason := range []string{"PreviouslyReserved", "ReserveUnverified", "ReserveHistoryUnknown", "ReleaseInProgress", "Other"} {
 		receipt("Unknown", reason, id, x.Generation)
-		must(t, e.refresh(ctx, db))
-		if e.protected(ctx, v) || v.Invalidated || v.Cleaning || v.RequestID != id || v.RenewID != "" {
+		must(t, e.refreshClaims(ctx, db))
+		if e.canUseReservation(ctx, v) || v.Invalidated || v.Cleaning || v.RequestID != id || v.RenewID != "" {
 			t.Fatalf("Unknown %s authorized or retired the reservation", reason)
 		}
 	}
 	// A persisted invalidation cannot authorize an update if the live
 	// oldObject no longer carries the corresponding Invalidated receipt.
 	receipt("Invalidated", "", id, x.Generation)
-	must(t, e.refresh(ctx, db))
+	must(t, e.refreshClaims(ctx, db))
 	v.Withdrawn = true
 	must(t, e.persist(ctx, r))
 	current := func() bool { return true }
@@ -115,8 +115,8 @@ func TestClaimReserveRenewReceipt(t *testing.T) {
 		{"Invalidated", id, x.Generation + 1},
 	} {
 		receipt(test.result, "", test.request, test.generation)
-		must(t, e.renew(ctx, r, v, current))
-		got, err := e.reservation(ctx, p.Candidate)
+		must(t, e.renewClaim(ctx, r, v, current))
+		got, err := e.lookupClaim(ctx, p.Candidate)
 		must(t, err)
 		if got == nil || got.Spec.RequestID != id || v.RequestID != id || v.RenewID != "" || !v.Invalidated {
 			t.Fatalf("renewed without exact Invalidated receipt: %+v", test)
@@ -128,12 +128,12 @@ func TestClaimReserveRenewReceipt(t *testing.T) {
 	engine.claimSynced.Store(false)
 	// Exercise a full handoff decision after withdrawal, while GET is
 	// available but the watch is not synchronized.
-	must(t, engine.handoff(ctx, db, r, v, gateway.Observation{}, current))
+	must(t, engine.handoffReservation(ctx, db, r, v, gateway.Observation{}, current))
 	if denied.attempts != 0 || v.RenewID != "" {
 		t.Fatal("started renewal before watch synchronization")
 	}
 	engine.claimSynced.Store(true)
-	must(t, engine.handoff(ctx, db, r, v, gateway.Observation{}, current))
+	must(t, engine.handoffReservation(ctx, db, r, v, gateway.Observation{}, current))
 	retry := v.RenewID
 	if denied.attempts != 1 || retry == "" || !v.Invalidated || v.RequestID != id {
 		t.Fatal("lost renewal after rejected update")
@@ -142,8 +142,8 @@ func TestClaimReserveRenewReceipt(t *testing.T) {
 	must(t, err)
 	r = db[string(a.UID)]
 	v = r.Entries[p.Mapping.MappingID]
-	must(t, e.renew(ctx, r, v, current))
-	if v.RequestID != retry || v.RequestID == id || v.Invalidated || e.protected(ctx, v) {
+	must(t, e.renewClaim(ctx, r, v, current))
+	if v.RequestID != retry || v.RequestID == id || v.Invalidated || e.canUseReservation(ctx, v) {
 		t.Fatal("renewal must start a fresh unconfirmed request")
 	}
 }
@@ -164,15 +164,15 @@ func TestClaimReserveOwnerScope(t *testing.T) {
 	}
 	current := func() bool { return true }
 	commit(strings.Replace(policy, "[default]", "[other]", 1))
-	_ = e.prepare(ctx, db, a, p, current)
-	x, err := e.reservation(ctx, p.Candidate)
+	_ = e.prepareReservation(ctx, db, a, p, current)
+	x, err := e.lookupClaim(ctx, p.Candidate)
 	must(t, err)
 	if x != nil {
 		t.Fatal("created a Claim outside the deployment namespace scope")
 	}
 	commit(policy)
-	must(t, e.prepare(ctx, db, a, p, current))
-	x, err = e.reservation(ctx, p.Candidate)
+	must(t, e.prepareReservation(ctx, db, a, p, current))
+	x, err = e.lookupClaim(ctx, p.Candidate)
 	must(t, err)
 	if x == nil {
 		t.Fatal("no Claim after fixing the scope")
@@ -180,11 +180,11 @@ func TestClaimReserveOwnerScope(t *testing.T) {
 	v := db[string(a.UID)].Entries[p.Mapping.MappingID]
 	x.Status = VIPReservationClaimStatus{RequestID: v.RequestID, ObservedGeneration: x.Generation, Result: "Reserved"}
 	must(t, fixtureAdmin(e).Status().Update(ctx, x))
-	if !e.protected(ctx, v) {
+	if !e.canUseReservation(ctx, v) {
 		t.Fatal("valid scoped reservation")
 	}
 	commit(strings.Replace(policy, "192.0.2.0", "192.0.3.0", 1))
-	if e.protected(ctx, v) {
+	if e.canUseReservation(ctx, v) {
 		t.Fatal("stale owner scope allowed a new mapping")
 	}
 }
@@ -193,7 +193,7 @@ func TestClaimDiagnostics(t *testing.T) {
 	e, g, a, db, p, _ := fixture(t, "Cooperative")
 	e = withTestWriter(e, e.Writer)
 	ctx := t.Context()
-	x, err := e.reservation(ctx, p.Candidate)
+	x, err := e.lookupClaim(ctx, p.Candidate)
 	must(t, err)
 	check := func(records inventory, reason, eligible string) {
 		t.Helper()
@@ -238,7 +238,7 @@ func TestClaimInvalidationRecovery(t *testing.T) {
 		m, err := mapping.Identify(q.Owner, q.Mapping)
 		must(t, err)
 		q.Mapping = m
-		must(t, e.prepare(ctx, db, b, q, func() bool { return true }))
+		must(t, e.prepareReservation(ctx, db, b, q, func() bool { return true }))
 		v := db[q.Owner.MappingUID].Entries[m.MappingID]
 		if v == nil || v.ReservationUID == "" {
 			t.Fatal("missing Claim binding")
@@ -248,12 +248,12 @@ func TestClaimInvalidationRecovery(t *testing.T) {
 	shared, isolated := prepare(p.Mapping.TargetPort), prepare(p.Mapping.TargetPort+1)
 	r := db[string(a.UID)]
 	first := r.Entries[p.Mapping.MappingID]
-	if !sameProtection(first, shared) || shared.ReservationUID == isolated.ReservationUID {
+	if !sameReservationIdentity(first, shared) || shared.ReservationUID == isolated.ReservationUID {
 		t.Fatal("unexpected endpoint grouping")
 	}
 	signal := func(v *responsibility, result string) *VIPReservationClaim {
 		t.Helper()
-		x, err := e.reservation(ctx, v.Candidate)
+		x, err := e.lookupClaim(ctx, v.Candidate)
 		must(t, err)
 		x.Status = VIPReservationClaimStatus{RequestID: v.RequestID, ObservedGeneration: x.Generation, Result: result}
 		must(t, fixtureAdmin(e).Status().Update(ctx, x))
@@ -263,7 +263,7 @@ func TestClaimInvalidationRecovery(t *testing.T) {
 	signal(shared, "Reserved")
 	// Stop immediately after the first bind in refresh. Recovery must
 	// propagate the durable observation even if the Claim API is now down.
-	must(t, e.bind(ctx, r, first, signal(first, "Invalidated")))
+	must(t, e.bindClaim(ctx, r, first, signal(first, "Invalidated")))
 	db, err := e.recover(ctx)
 	must(t, err)
 	if !db[r.AppUID].Entries[first.Mapping.MappingID].Invalidated || db[string(b.UID)].Entries[shared.Mapping.MappingID].Invalidated {
@@ -271,7 +271,7 @@ func TestClaimInvalidationRecovery(t *testing.T) {
 	}
 	restarted := withTestWriter(e, e.Writer)
 	restarted.Reader = claimReadFault{Reader: e.Reader}
-	must(t, restarted.refresh(ctx, db))
+	must(t, restarted.refreshClaims(ctx, db))
 	db, err = e.recover(ctx)
 	must(t, err)
 	for _, ref := range []*responsibility{first, shared} {
@@ -281,7 +281,7 @@ func TestClaimInvalidationRecovery(t *testing.T) {
 		}
 	}
 	v := db[string(b.UID)].Entries[isolated.Mapping.MappingID]
-	if v.Invalidated || v.Cleaning || !e.protected(ctx, v) {
+	if v.Invalidated || v.Cleaning || !e.canUseReservation(ctx, v) {
 		t.Fatal("unrelated port lost its valid protection")
 	}
 }

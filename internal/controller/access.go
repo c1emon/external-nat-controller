@@ -53,7 +53,7 @@ func groups(s api.NATGatewaySpec) map[api.GroupName]api.ExternalIPGroup {
 	return out
 }
 
-func (e *Engine) protect(ctx context.Context, r admission.Request) bool {
+func (e *Engine) protectAdmission(ctx context.Context, r admission.Request) bool {
 	if r.Kind.Kind == "NATGatewayAction" {
 		var x api.NATGatewayAction
 		return json.Unmarshal(r.OldObject.Raw, &x) == nil && completed(x.Status)

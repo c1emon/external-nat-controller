@@ -216,13 +216,7 @@ func (r Request) resolveIPv4(g api.MappingGroup, want netip.Addr, port, external
 			owner.GroupID = id.GroupID
 		}
 	}
-	reservation := ""
-	if r.Policy != nil {
-		reservation = r.Policy.VIP.ByClass[owner.Class]
-		if reservation == "" {
-			reservation = r.Policy.VIP.Default
-		}
-	}
+	reservation := r.Policy.ReservationMode(owner.Class)
 	seen := map[netip.Addr]bool{}
 	for _, in := range svc.Status.LoadBalancer.Ingress {
 		ip, e := netip.ParseAddr(in.IP)

@@ -2,6 +2,12 @@
 
 **接入基线。** NAT 从 `2fac573` 切换到 LB `08623d9` 的公开协议。复核至 `854c9e4`，API、CRD、共享准入与消费者示例未变。LB 新增的未决操作和 NodePort 复用核实由 LB 侧处理。验证范围见[隔离结果](acceptance.md#claim-隔离验证结果)。
 
+## 代码入口
+
+[调谐](../internal/controller/reconcile.go)协调单网关轮次与全局收尾。[协议类型和直读](../internal/controller/claim_api.go)、[独立监听](../internal/controller/claim_watch.go)、[身份和回执](../internal/controller/claim_identity.go)提供协议基础。[访问与撤权](../internal/controller/claim_access.go)使用[持久化快照](../internal/controller/policy_snapshot.go)。
+
+[申请](../internal/controller/claim_reserve.go)登记责任，[刷新与换号](../internal/controller/claim_refresh.go)处理失效和重试。[共享判断](../internal/controller/endpoint.go)和[风险判据](../internal/controller/endpoint_risk.go)共同约束[释放交接](../internal/controller/claim_release.go)。交接后由[全局收尾](../internal/controller/claim_finalize.go)等待 LB 回执，[映射退出](../internal/controller/mapping_exit.go)可以独立完成。
+
 ## 对照结论
 
 以 LB 仓库的 `docs/vip-reservation.md`、`docs/claims.md`、`openspec/changes/add-vip-reservation-claims/{design.md,specs/vip-reservation-claims/spec.md}` 为语义依据。实际接口见该仓库 `api/v1alpha1/types.go`、`config/claims/{crd/claim.yaml,admission.yaml}` 和 `config/examples/{consumer-patch.yaml,consumer-rbac.yaml}`、`examples/consumer/preflight.go`。
@@ -13,10 +19,10 @@ API 和安装材料已在 `2c8025e` 落地，`f4403e8` 增加 Incus 持久记录
 | [类型](../api/v1alpha1/types.go)、[spec](../api/v1alpha1/spec.go)、[生成目录](../charts/external-nat-controller/crds)含第四种自有资源 | 移除 VIPReservation 的类型、Scheme、生成物和旧 CRD 文件。重新生成、核对三种 NAT 资源。LB 提供集群级 `incus-lb.clemon.icu/v1alpha1` 的 `vipreservationclaims` |
 | [Hook](../internal/admission/hook.go)按 kind 特许控制器写内部注解及预置 Finalizer，[校验](../internal/admission/validate.go)含旧 spec | 移除特许和旧校验，NAT Webhook 只匹配本组资源。保留 NAT 自有 Finalizer 更新身份、内部元数据防伪、容量、网关删除和改接保护。Claim 准入由 LB 共享策略负责 |
 | [策略](../internal/mapping/policy.go)只有类名与默认模式，[入口](../cmd/controller/main.go)的 controller-user 可为空 | 明确部署身份和 LB 范围。策略选中协作不能证明有人处理请求 |
-| [runtime](../internal/controller/runtime.go)无条件 Watches，[reserve](../internal/controller/reserve.go)在 Independent 前 Get，[loop](../internal/controller/loop.go)、[exit](../internal/controller/exit.go)、[retire](../internal/controller/retire.go)有收尾和退出 List | 分离纯独立和需访问 Claim 的部署。协作依赖故障不能卡住基本调谐和可证明安全的设备删除 |
+| [runtime](../internal/controller/runtime.go)无条件 Watches，[reserve](../internal/controller/claim_reserve.go)在 Independent 前 Get，[loop](../internal/controller/mapping_reconcile.go)、[收尾](../internal/controller/claim_finalize.go)、[retire](../internal/controller/gateway_retire.go)有收尾和退出 List | 分离纯独立和需访问 Claim 的部署。协作依赖故障不能卡住基本调谐和可证明安全的设备删除 |
 | [endpoint](../internal/controller/endpoint.go)同一键用于共享、模式、偏差、UnsafeEndpoints 和跨任期风险 | 统一改用新端点键，保留 `*` 和旧轮次范围未知时的阻塞。切换前核清旧风险，运行时遇到格式未知的持久键按范围不明处理，禁止静默失配 |
-| [reserve](../internal/controller/reserve.go)整值比较 spec，renew 信任本地 Invalidated。状态路径只得到布尔保护结果 | 按字段核对指针值、申请者、目标和请求。重发前直读当前失效回执。区分配置、准入、拒绝、未知、明确失效和等待删除 |
-| [exit](../internal/controller/exit.go)按网关注解和 Finalizer 过滤，写 released 注解后先删，允许上一代回执 | 保留写入任期及两步 Release。独立发现已交接 Claim，先移除 Finalizer，后按原 UID 和新版本删除。取消删除确认注解和上一代特例 |
+| [reserve](../internal/controller/claim_reserve.go)整值比较 spec，renew 信任本地 Invalidated。状态路径只得到布尔保护结果 | 按字段核对指针值、申请者、目标和请求。重发前直读当前失效回执。区分配置、准入、拒绝、未知、明确失效和等待删除 |
+| [收尾](../internal/controller/claim_finalize.go)按网关注解和 Finalizer 过滤，写 released 注解后先删，允许上一代回执 | 保留写入任期及两步 Release。独立发现已交接 Claim，先移除 Finalizer，后按原 UID 和新版本删除。取消删除确认注解和上一代特例 |
 
 继续使用 [C4/C5](c4-c5-design.md) 的 Lease、单写串行段、每申请 Secret、启动及删除标记、版本屏障与完整设备证据。默认命令未开放网关写入，`Options.writeGateway/writeGateways` 仅供隔离入口。接入 Claim 不增加设备写授权，不改变插件和公网能力。
 
@@ -34,7 +40,7 @@ LB 的 08623d9 尚无本地可见的远端引用。为保持单仓独立构建�
 
 管理员先配置 LB 的共享策略、Deny Binding 和独占 `ext-nat-` 前缀。变更账号须同步更新补丁的消费者列表、NAT 身份判断和 RBAC subjects。先检查策略编译和 Binding，再用已有主资源权限的测试身份 dry-run 普通申请和冒用保留前缀，确认实际由该策略拒绝越权。无权限用户的 Forbidden 不能证明准入生效。之后才授予 NAT 主资源 get/list/watch/create/update/patch/delete。启动调谐前再以实际身份复核允许、跨消费者拒绝及状态写入拒绝。NAT 不管理共享策略或 CRD，无 status 写、deletecollection 权限。示例中的第二个消费者无需一并授权。准入只检查前缀，完整摘要和 NAT 内部标记仍由 NAT 核实。集群读取可见其他消费者，路由和清理先过滤归属，不能信任任意对象的网关注解。
 
-在原 `policy.yaml` 增加以下静态清单，与模式规则一起严格解析、整体提交到[现有快照](../internal/controller/policy.go)。示例是当前格式，旧版本会拒绝新字段。
+在原 `policy.yaml` 增加以下静态清单，与模式规则一起严格解析、整体提交到[现有快照](../internal/controller/policy_snapshot.go)。示例是当前格式，旧版本会拒绝新字段。
 
 ```yaml
 vipReservation:
@@ -76,10 +82,10 @@ vipReservation:
 ## 端点与回执
 
 1. 以规范化 VIP、大写协议和十进制 Service port 为输入，沿用 SHA-256 前 28 字节小写十六进制。统一经 `endpointName` 生成 `ext-nat-` 键，覆盖 `deviationTarget`、`affectsEndpoint`、`trackUnsafe`、`unresolvedEndpoint`、`share/mode/handoff`、保护和收尾。不得用公网端口替换目标端口。原 `vipr-` 键不做自动转换。NAT 按端点聚合，Incus 当前按整址互斥。
-2. 保留 [start](../internal/controller/start.go) 的 Finalizer、Secret UID、启动绑定与容量检查。[记录](../internal/controller/journal.go)保存原 Service 引用、UID、类名、端点、模式、请求 ID、Claim UID 和代次，补记 requester 与本轮最初提交时的 generation。遵循 LB `openspec/changes/refactor-vip-protection-state-model/specs/vip-reservation-claims/spec.md`，仅删除引起的代次变化不改变原始请求代次。测试 A@1、B@2、A@3 不串用旧证据。协作记录缺乏必要身份不能推断或补认。先写 Reserve ID 和 Creating，再创建带专用 Finalizer、任期和网关线索的 Claim。创建响应未知时同名直读核对原请求及创建上下文。明确拒绝可按原 ID 重试，超时或一次空读不能清除 Creating 或另发新 ID。
+2. 保留 [start](../internal/controller/mapping_start.go) 的 Finalizer、Secret UID、启动绑定与容量检查。[记录](../internal/controller/journal.go)保存原 Service 引用、UID、类名、端点、模式、请求 ID、Claim UID 和代次，补记 requester 与本轮最初提交时的 generation。遵循 LB `openspec/changes/refactor-vip-protection-state-model/specs/vip-reservation-claims/spec.md`，仅删除引起的代次变化不改变原始请求代次。测试 A@1、B@2、A@3 不串用旧证据。协作记录缺乏必要身份不能推断或补认。先写 Reserve ID 和 Creating，再创建带专用 Finalizer、任期和网关线索的 Claim。创建响应未知时同名直读核对原请求及创建上下文。明确拒绝可按原 ID 重试，超时或一次空读不能清除 Creating 或另发新 ID。
 3. 拆开固定目标、请求身份、状态回执、操作许可四层判断。先判 `serviceRef != nil`，逐值比较 namespace/name/UID、VIP、协议、端口、原类、requester、`requireAllocated=true` 和 `releasePolicy=Explicit`。再核对名称、非空 UID、意图、非空 ID、当前代次与记录。不同指针指向相同值应通过。所有肯定回执都必须匹配当前 status ID、observedGeneration 和结果。对象因删除改变代次时只可在核实同一 UID、目标与请求后推进记录，再等本代回执。不得将 spec 写入关联中的代次增量当成状态豁免。
-4. 新增和重建要求未删除、唯一正确 Finalizer、本任期已接管、无待释放或未决换号，且当前 Reserve 得到 Reserved。与原 Service、策略、设备判断一起在 [submit](../internal/controller/submit.go) 登记前和发送前复查。已接纳入口只读核对允许误删中的当前有效 Reserved。无后端仍可确认，三个 VIP 进度字段、ingress 或旧成功不能替代回执。没有 TTL。
-5. Pending 等待，Rejected 报告拒绝，Unknown 或不可读保留责任并停止新增和成功核对。四种 Unknown reason 只作诊断。[状态投影](../internal/controller/status.go)对获授权条目输出有限原因，不透传 LB message、其他申请详情或内部记录。明确失效或撤权优先，不能被网关失联和旧成功覆盖。
+4. 新增和重建要求未删除、唯一正确 Finalizer、本任期已接管、无待释放或未决换号，且当前 Reserve 得到 Reserved。与原 Service、策略、设备判断一起在 [submit](../internal/controller/mapping_submit.go) 登记前和发送前复查。已接纳入口只读核对允许误删中的当前有效 Reserved。无后端仍可确认，三个 VIP 进度字段、ingress 或旧成功不能替代回执。没有 TTL。
+5. Pending 等待，Rejected 报告拒绝，Unknown 或不可读保留责任并停止新增和成功核对。四种 Unknown reason 只作诊断。[状态投影](../internal/controller/mapping_status.go)对获授权条目输出有限原因，不透传 LB message、其他申请详情或内部记录。明确失效或撤权优先，不能被网关失联和旧成功覆盖。
 
 ### 失效与新一轮 Reserve
 
@@ -89,7 +95,7 @@ vipReservation:
 
 ## 最后引用与删除恢复
 
-**交接前**沿用 [设备清理判据](lifecycle.md#清理完成判据)和 [handoff](../internal/controller/exit.go)。跨网关检查相同保护、Secret 版本、所有能开放或恢复的声明、未决操作、错误转发、最新与前次负面观察、旧任期及未落盘风险。只有其他同一保护的可靠记录仍承担责任时，单项可退出而不 Release。仅等待新申请不计入旧责任。未写过设备且无在途风险的项不等待网关恢复。首次 Reserve 未确认也要显式释放，除非能证明从未创建且不会迟到。
+**交接前**沿用 [设备清理判据](lifecycle.md#清理完成判据)和 [交接](../internal/controller/claim_release.go)。跨网关检查相同保护、Secret 版本、所有能开放或恢复的声明、未决操作、错误转发、最新与前次负面观察、旧任期及未落盘风险。只有其他同一保护的可靠记录仍承担责任时，单项可退出而不 Release。仅等待新申请不计入旧责任。未写过设备且无在途风险的项不等待网关恢复。首次 Reserve 未确认也要显式释放，除非能证明从未创建且不会迟到。
 
 **共享新增的迟到写。** 跨 Secret 共享前先在接收方按原版本登记 Join，值为端点名称和本次唯一标识。该标记没有开放或承接权限。复核后按登记所得版本写入实际引用并同步清除 Join。最后一项退出或换号前，先条件清除该端点遗留的 Join 并复核全量记录。迟到的引用写入将发生版本冲突。若引用先成功，清除操作会冲突，重读后按共享责任处理。
 

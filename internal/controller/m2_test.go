@@ -144,7 +144,7 @@ func (l *labM2) preflight() {
 	f := probe(l.ctx, l.device, []mapping.Request{{Choices: []mapping.Choice{{Options: []mapping.Candidate{{Mapping: m}}}}}})
 	cap := f.Capabilities
 	if f.Reason != "" || cap.PluginVersion != "0.6.7" || cap.PlatformVersion != "26.7" || cap.Compatibility != "Full" || !profile(cap) || !slices.Equal(cap.Permissions, []string{"Read", "Write"}) || !f.Available[wan] || f.Decisions[m.MappingID] != "Allow" || cap.Limits.MaxEndpoints != 1 || cap.Limits.MaxMappings != 1 {
-		l.Log("health", f.Status.Health, "protected", protected(f.Status.Protection), protected(f.Observation.Protection), "coverage", f.Observation.Coverage)
+		l.Log("health", f.Status.Health, "protected", gatewayProtectionActive(f.Status.Protection), gatewayProtectionActive(f.Observation.Protection), "coverage", f.Observation.Coverage)
 		l.Fatalf("preflight reason=%q compatibility=%q available=%v decision=%q", f.Reason, cap.Compatibility, f.Available[wan], f.Decisions[m.MappingID])
 	}
 	l.empty()
@@ -155,7 +155,7 @@ func (l *labM2) empty() {
 	l.Helper()
 	s := readLab(l, l.device.Status)
 	v := readLab(l, l.device.Observe)
-	if !clearView(v) || !protected(v.Protection) || len(v.Mappings) != 0 || s.Health != "Ready" || !protected(s.Protection) || s.Usage.Mappings == nil || *s.Usage.Mappings != 0 || s.Usage.Endpoints == nil || *s.Usage.Endpoints != 0 || s.Revision == nil || v.Revision == nil || *s.Revision != *v.Revision {
+	if !clearView(v) || !gatewayProtectionActive(v.Protection) || len(v.Mappings) != 0 || s.Health != "Ready" || !gatewayProtectionActive(s.Protection) || s.Usage.Mappings == nil || *s.Usage.Mappings != 0 || s.Usage.Endpoints == nil || *s.Usage.Endpoints != 0 || s.Revision == nil || v.Revision == nil || *s.Revision != *v.Revision {
 		l.Fatal("expected healthy empty device")
 	}
 	l.Log("empty device at revision", *s.Revision)
@@ -167,7 +167,7 @@ func (l *labM2) confirm(g *api.NATGateway) {
 	condition := func(name string) bool { return meta.IsStatusConditionTrue(g.Status.Conditions, name) }
 	l.wait("unconfirmed gateway", func() bool {
 		must(l.T, l.k.Get(l.ctx, key, g))
-		return protectedObject(g) && g.Status.ConfirmationID != "" && condition("Connected") && condition("Compatible") && condition("PermissionsValid")
+		return hasNATFinalizer(g) && g.Status.ConfirmationID != "" && condition("Connected") && condition("Compatible") && condition("PermissionsValid")
 	})
 	if g.Status.GatewayUID != string(g.UID) || g.Status.Connection != connection(g.Spec) || g.Status.ConfirmedBy != "" || condition("AccessConfirmed") || condition("Ready") {
 		l.Fatal("unexpected gateway identity or authorization")

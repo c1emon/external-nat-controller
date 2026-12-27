@@ -23,7 +23,7 @@ func TestAccess(t *testing.T) {
 	e := &Engine{Store: &Store{Reader: c, Writer: c, Namespace: "default"}, Client: c}
 	var opts envtest.WebhookInstallOptions
 	w := install(t, &opts)
-	w.Register("/validate", &admission.Webhook{Handler: check.Hook{Reader: c, Protect: e.protect, Policy: func(ctx context.Context) *mapping.Policy { return e.Read(ctx).Policy }}})
+	w.Register("/validate", &admission.Webhook{Handler: check.Hook{Reader: c, Protect: e.protectAdmission, Policy: func(ctx context.Context) *mapping.Policy { return e.Read(ctx).Policy }}})
 	run, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- w.Start(run) }()

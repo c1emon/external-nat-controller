@@ -60,7 +60,7 @@ func Wire(m ctrl.Manager, o Options) error {
 	w := m.GetWebhookServer()
 
 	w.Register("/validate", &admission.Webhook{Handler: check.Hook{
-		Reader: e.Reader, Capacity: e.capacity, Controller: o.Controller, Protect: e.protect,
+		Reader: e.Reader, Capacity: e.capacity, Controller: o.Controller, Protect: e.protectAdmission,
 		Policy: func(ctx context.Context) *mapping.Policy { return e.Read(ctx).Policy },
 	}})
 	started := w.StartedChecker()

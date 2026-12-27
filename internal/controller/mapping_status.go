@@ -203,14 +203,14 @@ func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping
 			if p.Action == mapping.Add && (p.Reservation == "Cooperative" || p.Reservation == "Independent" && e.ClaimAccess) && decision.DesiredMode == "" && p.Reason != "Denied" {
 				if p.Reservation == "Cooperative" && !e.canReserve(ctx, p.Candidate, target(r.App)) {
 					decision.Reason = "ClaimOwnerUnknown"
-				} else if x, err := e.reservation(ctx, p.Candidate); err != nil {
+				} else if x, err := e.lookupClaim(ctx, p.Candidate); err != nil {
 					decision.Reason = "ClaimUnavailable"
-				} else if x != nil && p.Reservation == "Independent" && e.owns(x) {
+				} else if x != nil && p.Reservation == "Independent" && e.ownsClaim(x) {
 					decision.ReservationMode = "Cooperative"
 					decision.DesiredMode = "Independent"
 					decision.Reason = "ReservationModeChangePending"
 				} else if x != nil {
-					if ref, ok := db.share(p.Candidate); !ok || ref == nil || !e.owns(x) || !ref.matches(x) {
+					if ref, ok := db.share(p.Candidate); !ok || ref == nil || !e.ownsClaim(x) || !ref.matchesClaim(x) {
 						decision.Reason = "ClaimConflict"
 					}
 				}
@@ -231,7 +231,7 @@ func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping
 			decision.Eligible = "False"
 			continue
 		}
-		reason := e.protectionReason(ctx, v, false)
+		reason := e.reservationReason(ctx, v, false)
 		ready := eligible(r, v, f, plans, current) && reason == ""
 		if ready {
 			decision.Eligible = "True"

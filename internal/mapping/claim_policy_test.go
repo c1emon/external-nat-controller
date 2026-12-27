@@ -14,12 +14,12 @@ func TestCooperativePolicy(t *testing.T) {
 		{"{default: Independent, byClass: {incus-lb.clemon.icu/ovn: Cooperative}}", true},
 	} {
 		p := ParsePolicy(prefix + tt.vip)
-		if p == nil || p.Cooperative() != tt.want || p.ClaimOwner(incusClass, "192.0.2.10", "git") {
+		if p == nil || p.Cooperative() != tt.want || p.ClaimOwner(IncusClass, "192.0.2.10", "git") {
 			t.Errorf("unexpected policy without deployments: %s", tt.vip)
 		}
 	}
 	var p *Policy
-	if p.Cooperative() || p.ClaimOwner(incusClass, "192.0.2.10", "git") {
+	if p.Cooperative() || p.ClaimOwner(IncusClass, "192.0.2.10", "git") {
 		t.Fatal("missing policy allowed cooperation")
 	}
 }
@@ -45,12 +45,12 @@ func TestClaimOwner(t *testing.T) {
 		class, vip, ns string
 		want           bool
 	}{
-		{incusClass, "192.0.2.128", "git", true},
-		{incusClass, "192.0.2.127", "mail", true},
-		{incusClass, "2001:db8::1", "tools", true},
-		{incusClass, "192.0.2.127", "git", false},
-		{incusClass, "192.0.2.128", "mail", false},
-		{incusClass, "192.0.3.128", "git", false},
+		{IncusClass, "192.0.2.128", "git", true},
+		{IncusClass, "192.0.2.127", "mail", true},
+		{IncusClass, "2001:db8::1", "tools", true},
+		{IncusClass, "192.0.2.127", "git", false},
+		{IncusClass, "192.0.2.128", "mail", false},
+		{IncusClass, "192.0.3.128", "git", false},
 		{"", "192.0.2.128", "git", false},
 		{"example.org/other", "192.0.2.128", "git", false},
 	} {
@@ -59,7 +59,7 @@ func TestClaimOwner(t *testing.T) {
 		}
 	}
 	p.VIP.Deployments = append(p.VIP.Deployments, p.VIP.Deployments[0])
-	if p.ClaimOwner(incusClass, "192.0.2.128", "git") {
+	if p.ClaimOwner(IncusClass, "192.0.2.128", "git") {
 		t.Fatal("ambiguous owner accepted")
 	}
 }
@@ -70,7 +70,7 @@ func TestClaimOwnerCountsDeployments(t *testing.T) {
       allowedVIPCIDRs: ["192.0.2.0/25", "192.0.2.0/24", "192.0.2.0/25"]
       watchNamespaces: [git, git]`
 	p := ParsePolicy(first)
-	if !p.ClaimOwner(incusClass, "192.0.2.10", "git") || !p.ClaimOwner(incusClass, "192.0.2.250", "git") {
+	if !p.ClaimOwner(IncusClass, "192.0.2.10", "git") || !p.ClaimOwner(IncusClass, "192.0.2.250", "git") {
 		t.Fatal("overlapping ranges in one deployment should match once")
 	}
 	if ParsePolicy(first+`
@@ -86,11 +86,11 @@ func TestClaimOwnerAllNamespaces(t *testing.T) {
     - class: incus-lb.clemon.icu/ovn
       allowedVIPCIDRs: ["::/0", "0.0.0.0/0"]
       watchNamespaces: []`)
-	if !p.ClaimOwner(incusClass, "192.0.2.10", "git") || p.ClaimOwner(incusClass, "192.0.2.10", "") {
+	if !p.ClaimOwner(IncusClass, "192.0.2.10", "git") || p.ClaimOwner(IncusClass, "192.0.2.10", "") {
 		t.Fatal("explicit cluster-wide scope")
 	}
 	for _, vip := range []string{"", "192.0.2.010", "2001:DB8::1", "2001:0db8::1", "::ffff:192.0.2.10", "fe80::1%eth0"} {
-		if p.ClaimOwner(incusClass, vip, "git") {
+		if p.ClaimOwner(IncusClass, vip, "git") {
 			t.Errorf("accepted noncanonical VIP %q", vip)
 		}
 	}
@@ -115,5 +115,20 @@ func TestInvalidClaimDeployments(t *testing.T) {
 		if ParsePolicy(claimPolicy+d) != nil {
 			t.Errorf("accepted invalid deployment: %s", d)
 		}
+	}
+}
+
+func TestReservationMode(t *testing.T) {
+	var p *Policy
+	if p.ReservationMode(IncusClass) != "" {
+		t.Fatal("missing policy")
+	}
+	p = ParsePolicy("defaultFamilies: [IPv4]\nvipReservation: {default: Independent, byClass: {incus-lb.clemon.icu/ovn: Cooperative}}")
+	if p.ReservationMode(IncusClass) != "Cooperative" || p.ReservationMode("") != "Independent" || p.ReservationMode("example.org/test") != "Independent" {
+		t.Fatal("incorrect class precedence")
+	}
+	p.VIP.Default = ""
+	if p.ReservationMode("") != "" {
+		t.Fatal("invented default")
 	}
 }

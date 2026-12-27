@@ -1,0 +1,72 @@
+package controller
+
+import (
+	"context"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/watch"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
+)
+
+// Keep this watch out of the manager's cache readiness barrier. A broken
+// Claim API must not prevent startup, webhook service or safe withdrawal.
+func watchClaims(m ctrl.Manager, synced *atomic.Bool, user string) (<-chan event.GenericEvent, error) {
+	c, err := client.NewWithWatch(m.GetConfig(), client.Options{Scheme: m.GetScheme()})
+	if err != nil {
+		return nil, err
+	}
+	ch := make(chan event.GenericEvent, 1)
+	wake := func() {
+		select {
+		case ch <- event.GenericEvent{Object: &VIPReservationClaim{}}:
+		default:
+		}
+	}
+	run := func(ctx context.Context) {
+		var list VIPReservationClaimList
+		if c.List(ctx, &list) != nil {
+			return
+		}
+		w, err := c.Watch(ctx, &VIPReservationClaimList{}, &client.ListOptions{Raw: &meta.ListOptions{ResourceVersion: list.ResourceVersion}})
+		if err != nil {
+			return
+		}
+		defer w.Stop()
+		synced.Store(true)
+		defer synced.Store(false)
+		wake()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case ev, ok := <-w.ResultChan():
+				if !ok || ev.Type == watch.Error {
+					return
+				}
+				if x, ok := ev.Object.(*VIPReservationClaim); ok && (strings.HasPrefix(x.Name, claimPrefix) || x.Spec.Requester == user) {
+					wake()
+				}
+			}
+		}
+	}
+	return ch, m.Add(manager.RunnableFunc(func(ctx context.Context) error {
+		for ctx.Err() == nil {
+			run(ctx)
+			wake()
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(5 * time.Second):
+			}
+		}
+		return nil
+	}))
+}
+
+func (e *Engine) watchReady() bool { return e.claimSynced.Load() }

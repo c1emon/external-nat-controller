@@ -35,7 +35,7 @@ func (l *labM2) serviceFirst(x endpointM2) endpointM2 {
 	l.refresh(x)
 	r := l.record(x)
 	v := r.Entries[id]
-	if x.app.DeletionTimestamp == nil || !protectedObject(x.app) || r.UID != old.UID || v == nil || v.Withdrawn || !v.Cleaning || v.Owner.ServiceUID != string(x.service.UID) || v.Mapping.TargetAddress != x.vip || v.Mapping.TargetPort != 443 || v.Reservation != "Independent" || y.app.Status.Eligible == "True" {
+	if x.app.DeletionTimestamp == nil || !hasNATFinalizer(x.app) || r.UID != old.UID || v == nil || v.Withdrawn || !v.Cleaning || v.Owner.ServiceUID != string(x.service.UID) || v.Mapping.TargetAddress != x.vip || v.Mapping.TargetPort != 443 || v.Reservation != "Independent" || y.app.Status.Eligible == "True" {
 		l.Fatal("lost old responsibility or enabled replacement before cleanup")
 	}
 	l.pf(x.vip)

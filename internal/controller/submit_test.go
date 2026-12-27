@@ -250,7 +250,7 @@ func TestOversizeSkipsToNext(t *testing.T) {
 	var err error
 	short.Mapping, err = mapping.Identify(p.Owner, short.Mapping)
 	must(t, err)
-	must(t, e.prepare(ctx, db, a, short, func() bool { return true }))
+	must(t, e.prepareReservation(ctx, db, a, short, func() bool { return true }))
 	q := mapping.Request{App: a, Gateway: g, Choices: []mapping.Choice{{Options: []mapping.Candidate{p.Candidate}}, {Index: 1, Options: []mapping.Candidate{short.Candidate}}}}
 	in := mapping.Input{Gateway: g, Current: true, Requests: []mapping.Request{q}}
 	c := cycle{Engine: e, batch: Batch{Name: g.Name, Gateway: g}, db: db, snap: s, input: in, refs: &authVersions{}}

@@ -29,7 +29,7 @@ func TestStaticPairRecovery(t *testing.T) {
 	manager := fixtureManagerConfig(t, cfg, true)
 	d := gatewaytest.NewWithProtocols("TCP", "UDP")
 	var offline, drop atomic.Bool
-	var writes, failed atomic.Int32
+	var writes, failed, operations atomic.Int32
 	config, auth := gatewaytest.TLS(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if offline.Load() {
 			failed.Add(1)
@@ -38,6 +38,9 @@ func TestStaticPairRecovery(t *testing.T) {
 		}
 		if r.URL.Path == gateway.Root+"apply" {
 			writes.Add(1)
+			if !countApply(t, w, r, &operations) {
+				return
+			}
 			if drop.CompareAndSwap(true, false) {
 				offline.Store(true)
 				d.DropNextApply()
@@ -148,13 +151,15 @@ func TestStaticPairRecovery(t *testing.T) {
 	}
 	tcp, udp := grant("TCP"), grant("UDP")
 	pair := active(2)
-	if tcp.Name == udp.Name || pair["TCP"].MappingID == pair["UDP"].MappingID || writes.Load() != 2 {
+	// Both grants can reach the manager before a single dispatch.
+	initialWrites := writes.Load()
+	if tcp.Name == udp.Name || pair["TCP"].MappingID == pair["UDP"].MappingID || operations.Load() != 2 || initialWrites < 1 || initialWrites > 2 {
 		t.Fatal("pair identity")
 	}
 	drop.Store(true)
 	selectProtocols("TCP")
 	eventually(t, "pending UDP delete", func() bool {
-		return offline.Load() && writes.Load() == 3 && c.Get(ctx, client.ObjectKey{Name: g.Name}, g) == nil && g.Status.PendingRound == ""
+		return offline.Load() && writes.Load() == initialWrites+1 && operations.Load() == 3 && c.Get(ctx, client.ObjectKey{Name: g.Name}, g) == nil && g.Status.PendingRound == ""
 	})
 	stop()
 	before := failed.Load()
@@ -172,7 +177,7 @@ func TestStaticPairRecovery(t *testing.T) {
 	offline.Store(false)
 	release(udp)
 	unchanged(tcp, pair["TCP"], active(1)["TCP"])
-	if writes.Load() != 3 {
+	if writes.Load() != initialWrites+1 || operations.Load() != 3 {
 		t.Fatal("replayed withdrawal")
 	}
 	selectProtocols("TCP", "UDP")
@@ -184,7 +189,7 @@ func TestStaticPairRecovery(t *testing.T) {
 	must(t, c.Delete(ctx, a))
 	release(udp)
 	eventually(t, "application removed", func() bool { return errors.IsNotFound(c.Get(ctx, key, a)) })
-	if writes.Load() != 6 {
-		t.Fatal("unexpected apply count", writes.Load())
+	if writes.Load() != initialWrites+4 || operations.Load() != 6 {
+		t.Fatal("unexpected apply count", writes.Load(), operations.Load())
 	}
 }

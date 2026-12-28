@@ -3,8 +3,10 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -16,6 +18,23 @@ import (
 	core "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
+
+// Count logical mutations independently of HTTP grouping. The fixture
+// still processes the original request, including lost-reply injections.
+func countApply(t *testing.T, w http.ResponseWriter, r *http.Request, n *atomic.Int32) bool {
+	t.Helper()
+	raw, err := io.ReadAll(r.Body)
+	var req gateway.ApplyRequest
+	if err != nil || json.Unmarshal(raw, &req) != nil || !req.Valid() || len(req.Delete) > 0 && len(req.Upsert) > 0 ||
+		slices.ContainsFunc(req.Upsert, func(u gateway.Upsert) bool { return u.Intent != req.Upsert[0].Intent }) {
+		t.Error("malformed or mixed write")
+		w.WriteHeader(http.StatusBadRequest)
+		return false
+	}
+	n.Add(int32(len(req.Delete) + len(req.Upsert)))
+	r.Body = io.NopCloser(bytes.NewReader(raw))
+	return true
+}
 
 // Simulate a device committing both creates but losing only one result.
 // Recovery must use observe, never recreate an acknowledged neighbour.

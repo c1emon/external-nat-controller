@@ -3,9 +3,6 @@
 package controller
 
 import (
-	"bytes"
-	"encoding/json/v2"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -61,15 +58,9 @@ func runDualScenario(t *testing.T, peer http.Handler, facts func(string)) {
 		}
 		if r.URL.Path == gateway.Root+"apply" {
 			writes.Add(1)
-			raw, err := io.ReadAll(r.Body)
-			var req gateway.ApplyRequest
-			if err != nil || json.Unmarshal(raw, &req) != nil || !req.Valid() || len(req.Delete) > 0 && len(req.Upsert) > 0 {
-				t.Error("malformed or mixed write")
-				w.WriteHeader(http.StatusBadRequest)
+			if !countApply(t, w, r, &operations) {
 				return
 			}
-			operations.Add(int32(len(req.Delete) + len(req.Upsert)))
-			r.Body = io.NopCloser(bytes.NewReader(raw))
 			if lose.CompareAndSwap(true, false) {
 				// The peer must really process the write. Discard its response.
 				rec := httptest.NewRecorder()

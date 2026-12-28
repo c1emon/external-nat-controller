@@ -31,20 +31,8 @@ type labCase struct {
 	wan6, vip6        string
 }
 
-func pairRead(t *testing.T, dir, name string) []byte {
-	path := dir + name
-	s, err := os.Lstat(path)
-	must(t, err)
-	if !s.Mode().IsRegular() || s.Mode().Perm() != 0600 {
-		t.Fatal("unsafe lab file", name)
-	}
-	data, err := os.ReadFile(path)
-	must(t, err)
-	return data
-}
-
 type pairLab struct {
-	*labM2
+	*labFixture
 	labCase
 	wc      client.WithWatch
 	app     *api.NATMapping
@@ -61,7 +49,7 @@ func (l *pairLab) checkpoint(stage string) {
 		if _, err := os.Lstat(l.dir + "continue"); os.IsNotExist(err) {
 			continue
 		}
-		if strings.TrimSpace(string(pairRead(l.T, l.dir, "continue"))) != stage {
+		if strings.TrimSpace(string(labFile(l.T, l.dir, "continue"))) != stage {
 			l.Fatal("wrong checkpoint")
 		}
 		must(l.T, os.Remove(l.dir+"continue"))
@@ -73,7 +61,7 @@ func (l *pairLab) checkpoint(stage string) {
 func (l *pairLab) checkCluster() {
 	var ns core.Namespace
 	must(l.T, l.k.Get(l.ctx, client.ObjectKey{Name: "kube-system"}, &ns))
-	if ns.UID == "" || string(ns.UID) != strings.TrimSpace(string(pairRead(l.T, l.dir, "cluster-uid"))) {
+	if ns.UID == "" || string(ns.UID) != strings.TrimSpace(string(labFile(l.T, l.dir, "cluster-uid"))) {
 		l.Fatal("wrong API identity")
 	}
 	var nodes core.NodeList
@@ -97,17 +85,7 @@ func (l *pairLab) checkCluster() {
 
 func (l *pairLab) connect() (gateway.Config, gateway.Credentials) {
 	b := gateway.Binding{Provider: "OPNsense", Host: "10.93.0.30", Port: 19443, TLSServerName: "opnsense.internal", CARef: "pair-ca"}
-	user, pass, ok := strings.Cut(string(pairRead(l.T, l.dir, "api")), ":")
-	if !ok || strings.ContainsAny(user+pass, "\r\n") {
-		l.Fatal("invalid lab credential file")
-	}
-	cfg := gateway.Config{Binding: b, CAPEM: pairRead(l.T, l.dir, "ca.crt"), ReadTimeout: 20 * time.Second}
-	cred := gateway.Credentials{Binding: b, Type: string(core.SecretTypeBasicAuth), Username: user, Password: pass}
-	dev, err := gateway.New(cfg, cred)
-	must(l.T, err)
-	l.device = dev
-	l.Cleanup(dev.Close)
-	return cfg, cred
+	return l.connectDevice(l.dir, b)
 }
 
 func (l *pairLab) declaration(k dualKey, id string) gateway.Mapping {
@@ -193,7 +171,7 @@ func openPair(t *testing.T, target labCase) (*pairLab, *rest.Config) {
 			t.Fatal("stale checkpoint")
 		}
 	}
-	cfg := pairConfig(pairRead(t, target.dir, "kubeconfig"))
+	cfg := pairConfig(labFile(t, target.dir, "kubeconfig"))
 	if cfg == nil {
 		t.Fatal("invalid lab config")
 	}
@@ -201,7 +179,7 @@ func openPair(t *testing.T, target labCase) (*pairLab, *rest.Config) {
 	must(t, err)
 	c, err := client.NewWithWatch(cfg, client.Options{Scheme: m.GetScheme()})
 	must(t, err)
-	l := &pairLab{labM2: &labM2{T: t, ctx: t.Context(), k: c}, wc: c, labCase: target}
+	l := &pairLab{labFixture: &labFixture{T: t, ctx: t.Context(), k: c, reads: m4Reads}, wc: c, labCase: target}
 	l.checkCluster()
 	return l, cfg
 }
@@ -257,7 +235,7 @@ func (l *pairLab) outage(g *api.NATGateway, restart func(), first map[dualKey]pa
 	l.offline()
 	l.selectGroups(groups...)
 	l.wait("UDP cleanup persisted", func() bool {
-		r := l.record(endpointM2{app: l.app})
+		r := l.record(l.app)
 		v := r.Entries[first[pending].id]
 		return v != nil && v.Cleaning && !v.Withdrawn
 	})
@@ -407,7 +385,7 @@ func (l *pairLab) active(keys ...dualKey) map[dualKey]pairEndpoint {
 		}
 		return true
 	})
-	r := l.record(endpointM2{app: &app})
+	r := l.record(&app)
 	if !started(&app, r) || len(r.Entries) != len(keys) {
 		l.Fatal("journal count or binding")
 	}
@@ -446,28 +424,6 @@ func (l *pairLab) unchanged(old, now pairEndpoint) {
 	}
 }
 
-// Independent reads can contend with the writer on the device. Never
-// retry a mutation, a partial observation or an unexpected error.
-func (l *pairLab) observe(ctx context.Context) (gateway.Observation, error) {
-	for i := 0; ; i++ {
-		o, err := l.device.Observe(ctx)
-		h, ok := err.(*gateway.HTTPError)
-		if !ok || h.Status != 503 || h.Code != "EvidenceIncomplete" || i >= 3 {
-			return o, err
-		}
-		delay := max(time.Second<<i, time.Until(h.Retry.All))
-		if delay > 10*time.Second {
-			return o, err
-		}
-		l.Log("independent Observe 503 EvidenceIncomplete, retry after", delay)
-		select {
-		case <-ctx.Done():
-			return gateway.Observation{}, ctx.Err()
-		case <-time.After(delay):
-		}
-	}
-}
-
 func (l *pairLab) verifyDevice(pair map[dualKey]pairEndpoint) {
 	o, err := l.observe(l.ctx)
 	must(l.T, err)
@@ -494,7 +450,7 @@ func (l *pairLab) verifyDevice(pair map[dualKey]pairEndpoint) {
 }
 
 func (l *pairLab) checkOffline(pair map[dualKey]pairEndpoint, pending dualKey) {
-	r := l.record(endpointM2{app: l.app})
+	r := l.record(l.app)
 	if len(r.Entries) != len(pair) {
 		l.Fatal("offline journal size")
 	}

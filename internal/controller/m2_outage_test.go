@@ -12,7 +12,7 @@ import (
 // WAN remain usable while the controller cannot establish its connection.
 func (l *labM2) serviceFirst(x endpointM2, restart func()) endpointM2 {
 	id := x.app.Status.Mappings[0].MappingID
-	old := l.record(x)
+	old := l.record(x.app)
 	ca := &core.ConfigMap{ObjectMeta: labObject("m2-ca")}
 	must(l.T, l.k.Get(l.ctx, client.ObjectKeyFromObject(ca), ca))
 	must(l.T, l.k.Delete(l.ctx, ca))
@@ -26,7 +26,7 @@ func (l *labM2) serviceFirst(x endpointM2, restart func()) endpointM2 {
 	l.gone(x.service)
 	l.wait("retained old service responsibility", func() bool {
 		l.refresh(x)
-		v := l.record(x).Entries[id]
+		v := l.record(x.app).Entries[id]
 		return v != nil && v.Cleaning && !v.Withdrawn && x.app.Status.Reason == "WaitingService" && x.app.Status.Eligible == "False"
 	})
 	must(l.T, l.k.Delete(l.ctx, x.app))
@@ -42,7 +42,7 @@ func (l *labM2) serviceFirst(x endpointM2, restart func()) endpointM2 {
 	y := l.apply("again", vip, banner)
 	l.conflict(y)
 	l.refresh(x)
-	r := l.record(x)
+	r := l.record(x.app)
 	v := r.Entries[id]
 	if x.app.DeletionTimestamp == nil || !hasNATFinalizer(x.app) || r.UID != old.UID || v == nil || v.Withdrawn || !v.Cleaning || v.Owner.ServiceUID != string(x.service.UID) || v.Mapping.TargetAddress != x.vip || v.Mapping.TargetPort != 443 || v.Reservation != "Independent" || y.app.Status.Eligible == "True" {
 		l.Fatal("lost old responsibility or enabled replacement before cleanup")

@@ -23,7 +23,7 @@ func (v *responsibility) restorable(f mapping.Facts) bool {
 		return false
 	}
 	ev := mapping.Inspect(v.intent(), o, nil)
-	if ev.Accepted != mapping.Yes || ev.Phase != "Stopped" {
+	if ev.Accepted != mapping.Yes || ev.EndpointMismatch || ev.Phase != "Stopped" {
 		return false
 	}
 	for _, d := range o.Mappings {

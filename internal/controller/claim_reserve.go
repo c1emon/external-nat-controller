@@ -67,9 +67,14 @@ func (e *Engine) prepareReservation(ctx context.Context, db inventory, a *api.NA
 		} else if x != nil {
 			return nil
 		}
+		format := r.Format
+		if format == 1 && v.Mapping.AddressType == "Direct" {
+			r.Format = 2
+		}
 		r.Entries[id] = v
 		if !fits(a, r, 0) {
 			delete(r.Entries, id)
+			r.Format = format
 			return errSync
 		}
 		if err = e.persist(ctx, r); err != nil {

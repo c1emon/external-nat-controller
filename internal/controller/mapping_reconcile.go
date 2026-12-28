@@ -29,7 +29,15 @@ func (c *cycle) local(ctx context.Context) error {
 		}
 		q := c.request(r.AppUID)
 		for _, v := range r.Entries {
-			if v.unusedIndependent(c.snap) || c.input.Invalid(q, v.prior()) {
+			// Remember a mode switch even if the policy flips back during
+			// withdrawal or the LB invalidates the Claim concurrently.
+			if g := c.input.Gateway; g != nil && v.Reservation == "Cooperative" && v.Mapping.Family == "IPv6" {
+				mode := mapping.EntryMode(g.Spec, gateway.ParseAddress(v.Mapping.TargetAddress))
+				if mode != v.Mapping.Mode {
+					r.Format, v.ModeChanged = 2, true
+				}
+			}
+			if v.ModeChanged || v.unusedIndependent(c.snap) || c.input.Invalid(q, v.prior()) {
 				v.Cleaning = true
 			}
 			if !v.Cleaning && v.Base == "" && v.Reservation == "Cooperative" {
@@ -58,7 +66,7 @@ func (c *cycle) offlineExit(ctx context.Context) (bool, error) {
 		r := c.db[string(a.UID)]
 		if r != nil {
 			for _, v := range r.Entries {
-				if v.Reservation != "Cooperative" || !v.Withdrawn || !v.Cleaning || v.Base != "" || v.Version != "" || v.Op != nil || v.CreateOp != nil || v.Review != nil || v.risky() || v.Creating || v.Invalidated && a.DeletionTimestamp == nil {
+				if v.Reservation != "Cooperative" || !v.Withdrawn || !v.Cleaning || v.Base != "" || v.Version != "" || v.Op != nil || v.CreateOp != nil || v.Review != nil || v.risky() || v.Creating || v.Invalidated && !v.ModeChanged && a.DeletionTimestamp == nil {
 					continue
 				}
 				if err := c.handoffReservation(ctx, c.db, r, v, gateway.Observation{}, nil); err != nil {

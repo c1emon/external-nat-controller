@@ -1,6 +1,6 @@
 # 首版验收场景
 
-[需求总览](requirements.md) · [多厂商隔离记录](gateway-api-validation.md) · [迁移索引](gateway-baseline-changes.md#验收迁移索引)
+[M4A 整体验收](m4a-acceptance.md) · [需求总览](requirements.md) · [多厂商隔离记录](gateway-api-validation.md) · [迁移索引](gateway-baseline-changes.md#验收迁移索引)
 
 本页记录预期行为。先验证目标网关，再验证控制器行为。隔离实验不能替代目标设备验收。保留原场景编号，其中 39–42、131、136 仅作历史索引。结合[平台补充验收](#网关插件补充验收)和[OPNsense 插件验收](#opnsense-插件验收)按风险选例。未特别说明的撤权指平台授权被收回。插件本地撤权按停止并保留声明验收。
 

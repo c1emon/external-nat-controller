@@ -72,7 +72,7 @@
 
 正式程序日志中按类别去重的 503 告警有 18 条来自 capabilities，interfaces、status、check 各 1 条，均为 EvidenceIncomplete。未记录 ProtectionUnknown 或 Degraded 4/4。独立客户端的两次 503 均记录退避 1 秒。末轮 15:15:29 出现 GatewayHealthUnknown，Ready=True 的转换时间为 15:15:30。各检查点最终收敛，未逐次测量告警持续时间，也不能从同一错误码断定各次均由锁竞争引起。
 
-[原生包摘要与设备边界](../../opnsense-external-nat/docs/m4a6-lb.md)。本次结论限单网关、单节点、上述组合和独立新流。没有测试存量连接强制中断、真实运营商或生产资格。M4A 整体验收尚未启动。
+[原生包摘要与设备边界](../../opnsense-external-nat/docs/m4a6-lb.md)。本次结论限单网关、单节点、上述组合和独立新流。没有测试存量连接强制中断、真实运营商或生产资格。联测结束时尚未启动整体验收。后续结论见 [M4A 整体验收](m4a-acceptance.md)。
 
 ## 清理
 

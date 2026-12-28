@@ -1,6 +1,6 @@
 # External NAT Controller 开发路线图
 
-**2026-12-27 · C1–C5（含 C3.8）本地验证完成，M1 静态契约一致性通过，[M2 静态 IPv4 隔离联验](docs/m2.md)通过，[M3 单网关联测](docs/m3.md)通过。** [M0 需求与可行性研究](README.md#验证与历史资料)已完成。[OPNsense P1](../opnsense-external-nat/docs/m14-validation.md) 的 0.3.1 至 0.3.4 静态实验沿用 v1-d1 初版 `42d4ef6`，记录提交为 `6ce77d6`。本次 [M1 验收](docs/acceptance.md#m1-静态契约一致性)采用 [v1-d2](docs/gateway-api.md) 和[同版样例](contracts/gateway/v1/examples/README.md)。
+**2026-12-28 · [M4A 单网关隔离验收](docs/m4a-acceptance.md)限定通过。C1–C5（含 C3.8）本地验证完成，M1 静态契约一致性通过，[M2 静态 IPv4 隔离联验](docs/m2.md)通过，[M3 单网关联测](docs/m3.md)通过。** [M0 需求与可行性研究](README.md#验证与历史资料)已完成。[OPNsense P1](../opnsense-external-nat/docs/m14-validation.md) 的 0.3.1 至 0.3.4 静态实验沿用 v1-d1 初版 `42d4ef6`，记录提交为 `6ce77d6`。本次 [M1 验收](docs/acceptance.md#m1-静态契约一致性)采用 [v1-d2](docs/gateway-api.md) 和[同版样例](contracts/gateway/v1/examples/README.md)。
 
 **首个可演示结果**　在隔离环境中，应用通过一份 `NATMapping` 将公网 TCP 8443 转发到 Service VIP 的 TCP 443。重复调谐不改规则，删除申请能确认转发已撤销，再交还端点。先用这条路径验证写入和退出，再扩展协议与平台。
 
@@ -12,7 +12,7 @@
 
 ## Controller 开发阶段
 
-按以下顺序组织工作。各阶段用本仓测试或替身验证交付结果，联合验收另记。C1 已完成[本地验证](docs/acceptance.md#c1-本地结果与-p1-对照)，C2 已完成[隔离决策验证](docs/acceptance.md#c2-本地验证结果)，C3 已完成[隔离静态闭环验证](docs/acceptance.md#c3-本地验证结果)，[C4、C5 方案与分步验收](docs/c4-c5-design.md)已完成本地验证，C6 的 IPv4 静态 UDP 子项已完成[本地回归](docs/m4a-handoff.md#已完成的本地验证)和[隔离联测](docs/m4a1.md)，C7 未开始编码。
+按以下顺序组织工作。各阶段用本仓测试或替身验证交付结果，联合验收另记。C1 已完成[本地验证](docs/acceptance.md#c1-本地结果与-p1-对照)，C2 已完成[隔离决策验证](docs/acceptance.md#c2-本地验证结果)，C3 已完成[隔离静态闭环验证](docs/acceptance.md#c3-本地验证结果)，[C4、C5 方案与分步验收](docs/c4-c5-design.md)已完成本地验证，C6 已完成 [M4A 的 OPNsense 联合验收](docs/m4a-acceptance.md)，跨平台能力留给 M4B，C7 未开始编码。
 
 | 阶段 | 开发内容 | 本仓完成判据 |
 | --- | --- | --- |
@@ -85,7 +85,7 @@ C1 限本地单元测试、隔离 envtest 和测试替身。业务调谐、实�
 | M4B 跨平台 | C6 | OpenWrt 独立插件 | 同一客户端与样例在两平台得出一致业务结论 |
 | M5 首版交付 | C7 | P7、P8 和 OpenWrt 交付包 | 两种 Controller 部署方式与两平台插件可安装、维护、升级和退役 |
 
-表中列出各节点新增的开发前置，沿用前序成果。M1 通过后验 M2，M2 通过后验 M3。M4A 和 M4B 可并行准备，分别结合 M3 的保护条件验收，互不等待。M5 汇合 M3、M4A 和 M4B。M1 静态分测与 M2 隔离联验已通过，M3 已覆盖单网关 IPv4 TCP 恢复与同址交接，M4、M5 尚未验收。
+表中列出各节点新增的开发前置，沿用前序成果。M1 通过后验 M2，M2 通过后验 M3。M4A 和 M4B 可并行准备，分别结合 M3 的保护条件验收，互不等待。M5 汇合 M3、M4A 和 M4B。M1 静态分测与 M2 隔离联验已通过，M3 已覆盖单网关 IPv4 TCP 恢复与同址交接，M4A 在单网关隔离范围限定通过，M4B 与 M5 尚未验收。
 
 ## M1 先验证两端契约
 
@@ -138,7 +138,7 @@ M4A.1 已完成两端[本地验证](docs/m4a-handoff.md#已完成的本地验证
 
 [M4A.5a 至 5f](docs/m4a5.md) 已完成动态选址、稳定期、逐址存储与自主跟随、Controller 证据保护及[跨仓本地验证](docs/m4a5.md#5f-跨仓本地复验)。[5g 初测](docs/m4a5-lab.md)按原判据未通过。[设备复测](docs/m4a5-retest.md)后按[正常换址边界](docs/external-addresses.md#匹配方式与换址)重评，留下重载后父级调用点缺失一项阻断。[5g-R1～R4](docs/m4a5.md) 完成本地修复与跨仓回归，[R5 定向复测](docs/m4a5-r5.md)通过。5g 在隔离固定后端范围通过。[5h 正式 LB](docs/m4a5-h.md) 完成十组隔离联测。M4A.5 阶段通过，默认资格保持关闭。
 
-[M4A.6a～6c 本地综合回归](docs/m4a6.md)修正离线撤单和混合入口仲裁，复验跨仓协议与状态波动。[6d～6e 隔离综合联测](docs/m4a6-lab.md)已完成，M4A 整体验收待开展。
+[M4A.6a～6c 本地综合回归](docs/m4a6.md)修正离线撤单和混合入口仲裁，复验跨仓协议与状态波动。[6d～6e 隔离综合联测](docs/m4a6-lab.md)已完成，[M4A 整体验收](docs/m4a-acceptance.md)限定通过，默认设备资格不变。
 
 - 验证 TCP / UDP、端口范围与列表、双栈 VIP 选择、多个静态地址、IPv6 DNAT 及 Firewall 直连。验证权限、冲突、额度、部分成功和模式切换。
 - 验证设备事件、巡检、逻辑接口改绑、动态空集接纳、断联首次开放、同址重现、混合能力限制、两种设备额度与申请逻辑上限，Controller 使用接口快照规划静态成员，动态跟随由插件完成。

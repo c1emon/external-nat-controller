@@ -175,7 +175,7 @@ spec:
 
 ## 协议选择
 
-M4A.1 已实现单个端口对、单个静态外部 IPv4 地址的 TCP 和 UDP DNAT。两种协议分别匹配设备公布的完整组合。缺少某协议时，该项报告 `UnsupportedProfile`，不发该项预检、创建或恢复。仅能力消失不撤销存量，也不解除清理责任。已确认 Service 删除了某个协议端口时，只撤销对应映射。
+[M4A](m4a-acceptance.md) 已覆盖端口列表和范围、多地址、双栈 Static 与 Dynamic DNAT 以及 IPv6 Direct Firewall。TCP 和 UDP 分别匹配设备公布的完整组合。缺少某协议时，该项报告 `UnsupportedProfile`，不发该项预检、创建或恢复。仅能力消失不撤销存量，也不解除清理责任。已确认 Service 删除了某个协议端口时，只撤销对应映射。
 
 同组决策使用 `status.decisions[].family` 和 `protocol` 区分地址族和协议。控制器展开对应维度后，只有申请显式指定该维度（包括用 IP 指定地址族）或解析得到已授权候选时才填写。`status.cleanupReviews[].protocol` 同样可选，清理项通过授权后才展示。升级 CRD 后可查看这些字段，旧记录缺字段时不能据此猜测地址族或协议。
 

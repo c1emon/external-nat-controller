@@ -21,31 +21,12 @@ func (a *planner) collectCandidates() {
 func (a *planner) planChoice(r Request, choice Choice) Plan {
 	p := a.in.base(r)
 	p.Index = choice.Index
-	p.decisionProtocol = choice.Protocol
-	// A choice varies only the target VIP. Missing support is local to
-	// this profile and never revokes an existing declaration.
-	f := a.in.Facts
-	if len(choice.Options) > 0 && f.Revision != "" && f.Capabilities.Compatibility == "Full" && !f.Capabilities.Supports(choice.Options[0].Mapping) {
-		p.Reason = "UnsupportedProfile"
-		return p
-	}
-	decisions := a.decisions(choice, &p)
-	c, why := choice.Select(decisions)
-	// An unavailable gateway cannot select a new target. Retain the
-	// identity of a unique, locally authorized existing result for
-	// publication only. Keep Unknown so it cannot qualify or contend.
-	if (why == "Unknown" || why == "Denied" && len(p.Depends) == 0) && len(choice.Options) == 1 && a.old[choice.Options[0].Mapping.MappingID] {
+	p.choice = choice
+	c, why := a.selectCandidate(r, choice, &p)
+	// Preserve one locally authorized existing identity for publication
+	// only. Keep the failure so it cannot qualify or contend.
+	if (why == "Unknown" || why == "Denied" || why == "UnsupportedProfile") && len(choice.Options) == 1 && a.old[choice.Options[0].Mapping.MappingID] {
 		c = choice.Options[0]
-	}
-	if why == "Denied" && len(p.Depends) > 0 {
-		why = "Conflict"
-	}
-	if why == "Unknown" && len(choice.Options) > 0 && a.in.gate(r, choice.Options[0]) == "" {
-		for _, o := range choice.Options {
-			if decisions[o.Mapping.MappingID] != "Deny" {
-				a.unknown = append(a.unknown, o)
-			}
-		}
 	}
 
 	if id := c.Mapping.MappingID; id != "" {
@@ -69,8 +50,38 @@ func (a *planner) planChoice(r Request, choice Choice) Plan {
 			}
 		}
 	}
+	// Refine only the diagnostic, after unknown alternatives have retained
+	// their conflict scope and the prior identity has been projected. All
+	// options of a static choice share the same interface and entry address.
+	if why == "Unknown" && len(choice.Options) > 0 {
+		if block := a.in.Facts.CheckBlock(choice.Options[0].Mapping); block != "" {
+			why = block
+		}
+	}
 	p.Reason = why
 	return p
+}
+
+func (a *planner) selectCandidate(r Request, choice Choice, p *Plan) (Candidate, string) {
+	// A choice varies only the target VIP. Missing support is local to
+	// this profile and never revokes an existing declaration.
+	f := a.in.Facts
+	if len(choice.Options) > 0 && f.Revision != "" && f.Capabilities.Compatibility == "Full" && !f.Capabilities.Supports(choice.Options[0].Mapping) {
+		return Candidate{}, "UnsupportedProfile"
+	}
+	decisions := a.decisions(choice, p)
+	c, why := choice.Select(decisions)
+	if why == "Denied" && len(p.Depends) > 0 {
+		why = "Conflict"
+	}
+	if why == "Unknown" && len(choice.Options) > 0 && a.in.gate(r, choice.Options[0]) == "" {
+		for _, o := range choice.Options {
+			if decisions[o.Mapping.MappingID] != "Deny" {
+				a.unknown = append(a.unknown, o)
+			}
+		}
+	}
+	return c, why
 }
 
 func (a *planner) decisions(choice Choice, p *Plan) map[string]string {
@@ -104,7 +115,7 @@ func (a *planner) heldConflict(p *Plan) string {
 	// collisions with the selected candidate block it here.
 	priorDeps := len(p.Depends)
 	for _, h := range a.held {
-		if !a.cleaning[h.Mapping.MappingID] || h.Owner.MappingUID != c.Owner.MappingUID || h.Mapping.Protocol != c.Mapping.Protocol {
+		if !a.cleaning[h.Mapping.MappingID] || h.Owner.MappingUID != c.Owner.MappingUID || h.Mapping.Protocol != c.Mapping.Protocol || h.Mapping.Family != c.Mapping.Family {
 			continue
 		}
 		if collision(h.Mapping, c.Mapping) || h.Mapping.ExternalPort == c.Mapping.ExternalPort && h.Mapping.TargetPort == c.Mapping.TargetPort {

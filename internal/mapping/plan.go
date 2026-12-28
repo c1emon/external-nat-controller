@@ -27,16 +27,19 @@ type Input struct {
 
 type Plan struct {
 	Candidate
-	decisionProtocol string
-	// Selected records an unambiguous choice after local exclusions. It
-	// does not authorize a write. Only Action == Add can do that.
+	// Keep the resolved choice with its decision. Index names the public
+	// group, which can contain several independently missing VIPs.
+	choice Choice
+	// Selection can survive a blocked action. Conversely an unselected
+	// candidate can carry an existing identity for display alone.
 	Selected                                                        bool
 	Index                                                           int
 	Generation                                                      int64
 	GatewayUID, Connection, PolicyVersion, Revision, ServiceVersion string
-	Action, Reason                                                  string
-	Evidence                                                        Evidence
-	Depends                                                         []string
+	// Only Add proposes a new write, still subject to live checks.
+	Action, Reason string
+	Evidence       Evidence
+	Depends        []string
 }
 
 const (
@@ -198,7 +201,7 @@ func Public(r Request, plans []Plan) api.NATMappingStatus {
 		return s
 	}
 	for _, p := range plans {
-		if decision, ok := p.DecisionFor(r); ok {
+		if decision, _, ok := p.DecisionFor(r); ok {
 			s.Decisions = append(s.Decisions, decision)
 		}
 	}
@@ -207,9 +210,9 @@ func Public(r Request, plans []Plan) api.NATMappingStatus {
 
 // DecisionFor excludes prior records and other applicants from both
 // the read-only decision list and protected status projection.
-func (p Plan) DecisionFor(r Request) (api.Decision, bool) {
+func (p Plan) DecisionFor(r Request) (api.Decision, Choice, bool) {
 	if r.Reason != "" || p.Index < 0 || p.Owner.MappingUID != string(r.App.UID) {
-		return api.Decision{}, false
+		return api.Decision{}, Choice{}, false
 	}
-	return api.Decision{Index: int32(p.Index), Protocol: p.decisionProtocol, Reason: p.Reason}, true
+	return api.Decision{Index: int32(p.Index), Family: p.choice.Family, Protocol: p.choice.Protocol, Reason: p.Reason}, p.choice, true
 }

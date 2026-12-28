@@ -3,6 +3,7 @@ package admission
 import (
 	"encoding/json/v2"
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	"external-nat.clemon.icu/controller/internal/gateway"
 	m "external-nat.clemon.icu/controller/internal/mapping"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -102,11 +103,7 @@ func Valid(raw []byte, kind string) bool {
 func label(s api.Name) bool { return len(validation.IsDNS1123Label(string(s))) == 0 }
 func name(s api.Name) bool  { return len(validation.IsDNS1123Subdomain(string(s))) == 0 }
 func address(s api.Name) netip.Addr {
-	a, _ := netip.ParseAddr(string(s))
-	if a.Zone() != "" || a.Is4In6() {
-		return netip.Addr{}
-	}
-	return a
+	return gateway.ParseAddress(string(s))
 }
 func gatewayValid(s api.NATGatewaySpec) bool {
 	for _, v := range []api.Name{s.Host, s.TLSServerName} {

@@ -1,4 +1,4 @@
-//go:build integration && m4a1
+//go:build integration
 
 package controller
 
@@ -15,6 +15,7 @@ import (
 	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/mapping"
 	core "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -34,27 +35,35 @@ func (old pairEndpoint) recreated(next pairEndpoint) bool {
 // The manager's transport is instrumented only in this test. Independent
 // clients read the journal and device before forwarding a Release intent.
 type releaseWitness struct {
-	reader              client.Reader
-	observe             func(context.Context) (gateway.Observation, error)
-	mu                  sync.Mutex
+	reader   client.Reader
+	observe  func(context.Context) (gateway.Observation, error)
+	mu       sync.Mutex
+	expected map[types.UID]*releaseProof
+	failed   chan struct{}
+}
+
+type releaseProof struct {
 	old                 pairEndpoint
 	requestID, revision string
-	failed              chan struct{}
 }
 
 func (w *releaseWitness) expect(old pairEndpoint) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.old, w.requestID, w.revision = old, "", ""
+	if w.expected == nil {
+		w.expected = make(map[types.UID]*releaseProof)
+	}
+	w.expected[old.claim.UID] = &releaseProof{old: old}
 }
 
 func (w *releaseWitness) proof(x *VIPReservationClaim) string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.old.claim.UID != x.UID || w.requestID != x.Spec.RequestID {
+	p := w.expected[x.UID]
+	if p == nil || p.requestID != x.Spec.RequestID {
 		return ""
 	}
-	return w.revision
+	return p.revision
 }
 
 type witnessedTransport struct {
@@ -104,7 +113,11 @@ func (w *releaseWitness) verify(req *http.Request) (ok bool) {
 	if x.Spec.Intent == "Reserve" {
 		return true
 	}
-	old := w.old
+	p := w.expected[x.UID]
+	if p == nil {
+		return false
+	}
+	old := p.old
 	expected := old.claim.Spec
 	expected.Intent, expected.RequestID = "Release", x.Spec.RequestID
 	if old.claim.UID == "" || x.UID != old.claim.UID || x.Name != old.claim.Name || !expected.equal(x.Spec) ||
@@ -114,7 +127,7 @@ func (w *releaseWitness) verify(req *http.Request) (ok bool) {
 	// The last metadata update removes the finalizer after the journal
 	// has already been retired. It must match the previously proved request.
 	if !hasNATFinalizer(&x) {
-		return w.requestID == x.Spec.RequestID && claimConfirmed(&x, "Released")
+		return p.requestID == x.Spec.RequestID && claimConfirmed(&x, "Released")
 	}
 	var s core.Secret
 	ctx, cancel := context.WithTimeout(req.Context(), 10*time.Second)
@@ -137,10 +150,10 @@ func (w *releaseWitness) verify(req *http.Request) (ok bool) {
 		return false
 	}
 	for _, d := range o.Mappings {
-		if d.Mapping.Protocol == v.Mapping.Protocol {
+		if d.Mapping.Protocol == v.Mapping.Protocol && d.Mapping.Family == v.Mapping.Family {
 			return false
 		}
 	}
-	w.requestID, w.revision = x.Spec.RequestID, *o.Revision
+	p.requestID, p.revision = x.Spec.RequestID, *o.Revision
 	return true
 }

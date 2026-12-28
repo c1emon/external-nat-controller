@@ -227,7 +227,7 @@ func Contrary(i Intent, o gateway.Observation, prev Evidence) Evidence {
 			continue
 		}
 		for _, ep := range d.Endpoints {
-			if ep.Address != i.Mapping.ExternalAddress || ep.Runtime.Result != "Missing" && ep.Runtime.Result != "Mismatch" {
+			if !sameAddress(ep.Address, i.Mapping.ExternalAddress) || ep.Runtime.Result != "Missing" && ep.Runtime.Result != "Mismatch" {
 				continue
 			}
 			k := EndpointKey{i.Mapping.MappingID, d.MappingVersion, netip.MustParseAddr(ep.Address), ep.EndpointVersion}

@@ -36,7 +36,7 @@ func (s *Store) matchesClaims(requester string, p *mapping.Policy) bool {
 // for new work. This gate never contacts the optional Claim API.
 func (s *Store) claimReady(ctx context.Context, db inventory) bool {
 	st := s.Read(ctx)
-	if st.Policy == nil || !s.matchesClaims(st.claimRequester, st.Policy) {
+	if !s.claimPolicyReady(st) {
 		return false
 	}
 	for _, r := range db {
@@ -47,6 +47,10 @@ func (s *Store) claimReady(ctx context.Context, db inventory) bool {
 		}
 	}
 	return true
+}
+
+func (s *Store) claimPolicyReady(st Snapshot) bool {
+	return st.Policy != nil && s.matchesClaims(st.claimRequester, st.Policy)
 }
 
 // Called from the serialized global sweep. drained must check the complete

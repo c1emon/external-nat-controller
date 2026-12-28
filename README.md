@@ -10,6 +10,7 @@
 | --- | --- |
 | 当前进度、下一步开发任务和各阶段验收条件 | [首版开发路线图](ROADMAP.md) |
 | IPv4 TCP 和 UDP 同号联测、重启与独立撤销 | [M4A.1d 结果](docs/m4a1.md) · [M4A 开发交接](docs/m4a-handoff.md) |
+| 双栈 VIP 与 IPv6 静态 DNAT | [M4A.2a 至 2e 本地结果](docs/m4a2.md) · [2f 隔离联测](docs/m4a2-lab.md) |
 | 复用 lab-host、找联测记录、重建临时网关与双栈环境 | [隔离实验室手册](docs/lab-host.md) |
 | C2 如何计算静态映射、处理竞争并交给 C3 | [业务调谐工程设计](docs/c2-design.md) |
 | C3 如何保护端点、核实写入和移交释放责任 | [端点保护与静态映射闭环设计](docs/c3-design.md) |

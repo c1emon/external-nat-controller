@@ -85,7 +85,7 @@ func inactiveStatus(r mapping.Request, reason string, rec *record) api.NATMappin
 	if r.Reason == "" && (reason == "Withdrawn" || reason == "Cleaning") {
 		for _, ch := range r.Choices {
 			if cleaningChoice(r, ch, rec) {
-				s.Decisions = append(s.Decisions, api.Decision{Index: int32(ch.Index), Protocol: ch.Protocol, Reason: "Cleaning", Eligible: "False"})
+				s.Decisions = append(s.Decisions, api.Decision{Index: int32(ch.Index), Family: ch.Family, Protocol: ch.Protocol, Reason: "Cleaning", Eligible: "False"})
 			}
 		}
 	}
@@ -158,62 +158,56 @@ func stamp(t time.Time) string {
 	return t.UTC().Format(time.RFC3339Nano)
 }
 
-func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping.Plan, db inventory, f mapping.Facts, current bool) api.NATMappingStatus {
+func decisionOnly(reason string) bool {
+	switch reason {
+	case "Conflict", "Withdrawn", "Duplicate", "UnsupportedFeature", "NoMatchingMode":
+		return true
+	}
+	return false
+}
+
+// Projection uses only this request's authorized plan and display facts.
+func projectStatus(r mapping.Request, plans []mapping.Plan, db inventory, f mapping.Facts, current bool, reservations map[string]reservationStatus) api.NATMappingStatus {
 	rec := db[string(r.App.UID)]
 	if reason := unavailableReason(r); reason != "" {
 		return inactiveStatus(r, reason, rec)
 	}
 	s := api.NATMappingStatus{ObservedGeneration: r.App.Generation, Eligible: "Unknown"}
 	for _, p := range plans {
-		d, ok := p.DecisionFor(r)
+		d, choice, ok := p.DecisionFor(r)
 		if !ok {
-			continue
-		}
-		// Plans emits one decision per choice in resolution order. Several
-		// distinct VIPs can share the same group index.
-		slot := len(s.Decisions)
-		if d.Reason == "WaitingVIP" && slot < len(r.Choices) && cleaningChoice(r, r.Choices[slot], rec) {
-			d.Reason, d.Eligible = "Cleaning", "False"
-			s.Decisions = append(s.Decisions, d)
 			continue
 		}
 		s.Decisions = append(s.Decisions, d)
 		decision := &s.Decisions[len(s.Decisions)-1]
 		decision.Eligible = "Unknown"
-		switch p.Reason {
-		case "Denied":
+		switch {
+		case d.Reason == "WaitingVIP" && cleaningChoice(r, choice, rec):
+			decision.Reason, decision.Eligible = "Cleaning", "False"
+			continue
+		case p.Reason == "Denied":
 			decision.Eligible = "False"
 			if rec == nil || rec.Entries[p.Mapping.MappingID] == nil || f.Decisions[p.Mapping.MappingID] != "Deny" {
 				continue
 			}
 			decision.Reason = "LocalDenied"
-		case "Conflict", "Withdrawn", "Duplicate", "UnsupportedProfile":
+		case p.Reason == "UnsupportedProfile":
+			// A lost capability blocks writes but does not establish absence.
+			decision.Eligible = "False"
+		case decisionOnly(p.Reason):
 			decision.Eligible = "False"
 			continue
 		}
-		if p.Mapping.MappingID != "" {
-			if prior := db.mode(p.Candidate); prior != "" && prior != p.Reservation && p.Reservation != "" {
-				decision.ReservationMode = prior
-				decision.DesiredMode = p.Reservation
-				decision.Reason = "ReservationModeChangePending"
-			}
-		}
 		m := p.Mapping
+		reservation, observed := reservations[m.MappingID]
+		if prior := reservation.priorMode; prior != "" && prior != p.Reservation && p.Reservation != "" {
+			decision.ReservationMode = prior
+			decision.DesiredMode = p.Reservation
+			decision.Reason = "ReservationModeChangePending"
+		}
 		if rec == nil || rec.Entries[m.MappingID] == nil {
-			if p.Action == mapping.Add && (p.Reservation == "Cooperative" || p.Reservation == "Independent" && e.ClaimAccess) && decision.DesiredMode == "" && p.Reason != "Denied" {
-				if p.Reservation == "Cooperative" && !e.canReserve(ctx, p.Candidate, target(r.App)) {
-					decision.Reason = "ClaimOwnerUnknown"
-				} else if x, err := e.lookupClaim(ctx, p.Candidate); err != nil {
-					decision.Reason = "ClaimUnavailable"
-				} else if x != nil && p.Reservation == "Independent" && e.ownsClaim(x) {
-					decision.ReservationMode = "Cooperative"
-					decision.DesiredMode = "Independent"
-					decision.Reason = "ReservationModeChangePending"
-				} else if x != nil {
-					if ref, ok := db.share(p.Candidate); !ok || ref == nil || !e.ownsClaim(x) || !ref.matchesClaim(x) {
-						decision.Reason = "ClaimConflict"
-					}
-				}
+			if reservation.reason != "" && decision.DesiredMode == "" {
+				decision.Reason = reservation.reason
 			}
 			continue
 		}
@@ -231,13 +225,13 @@ func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping
 			decision.Eligible = "False"
 			continue
 		}
-		reason := e.reservationReason(ctx, v, false)
-		ready := eligible(r, v, f, plans, current) && reason == ""
+		reason := reservation.reason
+		ready := observed && reason == "" && eligible(r, v, f, plans, current)
 		if ready {
 			decision.Eligible = "True"
 		}
 		v.projectReason(decision, f)
-		if (v.Reservation == "Cooperative" || e.ClaimAccess && strings.HasPrefix(reason, "Claim")) && reason != "" && decision.DesiredMode == "" && p.Reason != "Denied" {
+		if reservation.showReason && decision.DesiredMode == "" && p.Reason != "Denied" {
 			decision.Reason = reason
 			if strings.HasPrefix(reason, "ClaimRejected") || reason == "ClaimInvalidated" {
 				decision.Eligible = "False"

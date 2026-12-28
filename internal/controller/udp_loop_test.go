@@ -24,7 +24,7 @@ func TestStaticPairRecovery(t *testing.T) {
 	cfg, c := localAPIAt(t, "", true)
 	cfg.QPS, cfg.Burst = 500, 500
 	seedSnapshot(t, c, true)
-	installClaimPolicy(t, cfg, c)
+	installClaimPolicyPatch(t, cfg, c, labConsumerPatch)
 	lb := simulatedLB(t, cfg, c)
 	manager := fixtureManagerConfig(t, cfg, true)
 	d := gatewaytest.NewWithProtocols("TCP", "UDP")
@@ -58,6 +58,7 @@ func TestStaticPairRecovery(t *testing.T) {
 	must(t, c.Create(ctx, svc))
 	svc.Status.LoadBalancer.Ingress = []core.LoadBalancerIngress{{IP: "192.0.2.1"}}
 	must(t, c.Status().Update(ctx, svc))
+	checkPairAdmission(t, manager, c, svc)
 	must(t, c.Create(ctx, g))
 	eventually(t, "gateway confirmation", func() bool {
 		return c.Get(ctx, client.ObjectKey{Name: g.Name}, g) == nil && hasNATFinalizer(g) && g.Status.ConfirmationID != ""

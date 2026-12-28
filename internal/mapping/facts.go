@@ -11,7 +11,59 @@ type Facts struct {
 	Observation        gateway.Observation
 	Decisions          map[string]string
 	Revision, Reason   string
-	Available          map[string]bool
+	Interfaces         map[gateway.Query]gateway.Snapshot
+}
+
+// Direct targets the Service VIP, which need not be held by the WAN.
+func InterfaceQuery(m gateway.Mapping) (gateway.Query, bool) {
+	return gateway.Query{Interface: m.Interface, Family: m.Family}, m.Mode == "DNAT"
+}
+
+// CheckBlock only determines whether to ask for a device decision. Neither
+// address readiness nor its loss says anything about ownership or withdrawal.
+func (f Facts) CheckBlock(m gateway.Mapping) string {
+	if f.InvalidatedRead || f.Revision == "" {
+		return "Unknown"
+	}
+	switch {
+	case m.Mode == "Firewall" && m.AddressType == "Direct":
+		return ""
+	case m.Mode == "DNAT" && m.AddressType == "Dynamic":
+		// The gateway checks logical authorization even without an address.
+		return ""
+	case m.Mode != "DNAT" || m.AddressType != "Static":
+		return "UnsupportedProfile"
+	}
+	q, _ := InterfaceQuery(m)
+	s := f.Interfaces[q]
+	switch s.State {
+	case "NotReady":
+		return "InterfaceNotReady"
+	case "Ready":
+		for _, a := range s.Addresses {
+			if a.State == "Available" && sameAddress(a.Address, m.ExternalAddress) {
+				return ""
+			}
+		}
+		return "StaticAddressUnavailable"
+	default:
+		return "Unknown"
+	}
+}
+
+// CheckCandidates preserves the gateway-wide unknown result when every
+// candidate depends on an untrusted read. A known neighbour stays independent.
+func (f Facts) CheckCandidates(candidates []gateway.Mapping) ([]gateway.Mapping, bool) {
+	known := len(candidates) == 0
+	var checks []gateway.Mapping
+	for _, m := range candidates {
+		block := f.CheckBlock(m)
+		known = known || block != "Unknown"
+		if block == "" {
+			checks = append(checks, m)
+		}
+	}
+	return checks, known
 }
 
 // CompleteCoverage applies the same reason-code boundary as Inspect.

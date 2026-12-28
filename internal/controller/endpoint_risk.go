@@ -17,7 +17,11 @@ func deviationTarget(d gateway.Deviation) string {
 	if d.TargetAddress == nil || d.TargetPort == nil || d.Protocol == nil {
 		return "*"
 	}
-	return endpointName(mapping.Candidate{Mapping: gateway.Mapping{TargetAddress: *d.TargetAddress, TargetPort: *d.TargetPort, Protocol: *d.Protocol}})
+	ip := gateway.ParseAddress(*d.TargetAddress)
+	if !ip.IsValid() {
+		return "*"
+	}
+	return endpointName(mapping.Candidate{Mapping: gateway.Mapping{TargetAddress: ip.String(), TargetPort: *d.TargetPort, Protocol: *d.Protocol}})
 }
 
 func scopedRisk(r gateway.Risk) bool {

@@ -245,13 +245,17 @@ const (
 )
 
 func (a Access) Match(rules []api.Policy) Match {
+	return a.match(rules, "")
+}
+
+func (a Access) match(rules []api.Policy, f api.Family) Match {
 	for _, r := range rules {
 		if !matches(r.AllowedNamespaces, a.Namespace) || !matches(r.AllowedModes, a.Mode) || !matches(r.AllowedProtocols, a.Protocol) || a.Mode != "Firewall" && !matches(r.AllowedExternalIPGroups, a.Group) || !allows(r.AllowedExternalPorts, a.External) || !allows(r.AllowedServicePorts, a.Service) {
 			continue
 		}
 		for _, v := range r.AllowedVIPCIDRs {
 			p, e := netip.ParsePrefix(string(v))
-			if v == "*" || e == nil && (!a.VIP.IsValid() || p.Contains(a.VIP)) {
+			if v == "*" || e == nil && (f == "" || family(p.Addr()) == f) && (!a.VIP.IsValid() || p.Contains(a.VIP)) {
 				if !a.VIP.IsValid() || a.Namespace == "" || a.Mode == "" || a.Mode == "DNAT" && a.Group == "" || a.Protocol == "" || a.Service == 0 || a.External == 0 {
 					return Possible
 				}
@@ -282,14 +286,18 @@ func nonNull(x any) bool {
 	return true
 }
 
-func Group(s api.NATGatewaySpec, g api.MappingGroup, f api.Family) api.ExternalIPGroup {
-	var explicit *api.GroupName
+func groupRef(g api.MappingGroup, f api.Family) *api.GroupName {
 	if r := g.ExternalIPGroupRefs; r != nil {
-		explicit = r.IPv4
 		if f == "IPv6" {
-			explicit = r.IPv6
+			return r.IPv6
 		}
+		return r.IPv4
 	}
+	return nil
+}
+
+func Group(s api.NATGatewaySpec, g api.MappingGroup, f api.Family) api.ExternalIPGroup {
+	explicit := groupRef(g, f)
 	var out api.ExternalIPGroup
 	for _, v := range s.ExternalIPGroups {
 		if v.Family != f {

@@ -17,7 +17,6 @@ import (
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	core "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -42,15 +41,6 @@ func (l *labM2) apply(name, vip, banner string) endpointM2 {
 func (l *labM2) refresh(x endpointM2) {
 	l.Helper()
 	must(l.T, l.k.Get(l.ctx, client.ObjectKeyFromObject(x.app), x.app))
-}
-
-func (l *labM2) record(x endpointM2) *record {
-	l.Helper()
-	var s core.Secret
-	must(l.T, l.k.Get(l.ctx, client.ObjectKey{Namespace: "default", Name: prefix + string(x.app.UID)}, &s))
-	r, err := decode(&s)
-	must(l.T, err)
-	return r
 }
 
 // Read the actual Kubernetes watch history, even when a pending operation
@@ -101,13 +91,14 @@ func (l *labM2) verified(x endpointM2) {
 	})
 	m := x.app.Status.Mappings[0]
 	ep := m.Endpoints[0]
-	r := l.record(x)
+	r := l.record(x.app)
 	v := r.Entries[m.MappingID]
 	if !started(x.app, r) || v == nil || v.Op == nil || v.Op.Pending || v.Op.Outcome != "Accepted" || v.risky() || v.Version != m.MappingVersion || m.TargetAddress != x.vip || m.Protocol != "TCP" || m.TargetPort != 443 || m.ExternalPort != 8443 || ep.Address != wan {
 		l.Fatal("unexpected accepted mapping")
 	}
 	l.registered(x, m.MappingID, v.Op)
-	o := readLab(l, l.device.Observe)
+	o, err := l.observe(l.ctx)
+	must(l.T, err)
 	if !clearView(o) || !gatewayProtectionActive(o.Protection) || len(o.Mappings) != 1 || len(o.Mappings[0].Endpoints) != 1 {
 		l.Fatal("unexpected device view")
 	}
@@ -178,18 +169,6 @@ func dialM2(t *testing.T, addr, want string) {
 	}
 }
 
-func (l *labM2) gone(o client.Object) {
-	l.Helper()
-	key := client.ObjectKeyFromObject(o)
-	l.wait("deletion of "+key.Name, func() bool {
-		err := l.k.Get(l.ctx, key, o)
-		if apierrors.IsNotFound(err) {
-			return true
-		}
-		must(l.T, err)
-		return false
-	})
-}
 func (l *labM2) withdraw(x endpointM2) {
 	l.Helper()
 	must(l.T, l.k.Delete(l.ctx, x.app))

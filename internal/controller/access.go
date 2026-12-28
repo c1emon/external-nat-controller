@@ -149,73 +149,15 @@ func (e *Engine) noReferences(ctx context.Context, old api.NATGateway, move bool
 		if client.IgnoreNotFound(err) != nil {
 			return false
 		}
+		r := mapping.Request{App: &x, Gateway: &old, Policy: p}
 		if err == nil {
-			x.Spec.Mappings = possibleGroups(x, old, svc, p)
+			r.Service = &svc
 		}
-		if references(x, old.Spec, p, move, changed) {
+		if r.References(move, changed) {
 			return false
 		}
 	}
 	return true
-}
-
-func references(x api.NATMapping, s api.NATGatewaySpec, p *mapping.Policy, move bool, changed map[api.GroupName]bool) bool {
-	for _, g := range x.Spec.Mappings {
-		var a = mapping.Access{Namespace: x.Namespace, Mode: "DNAT"}
-		if len(g.Protocols) == 1 {
-			a.Protocol = string(g.Protocols[0])
-		}
-		if g.ServicePorts != nil {
-			if n, v, _ := mapping.Ports(g.ServicePorts.String()); n == 1 {
-				a.Service = v
-			}
-		}
-		if g.ExternalPorts == nil {
-			a.External = a.Service
-		} else if n, v, _ := mapping.Ports(g.ExternalPorts.String()); n == 1 {
-			a.External = v
-		}
-		families := g.Families
-		if len(families) == 0 && len(g.IPs) == 0 && p != nil {
-			families = p.Families
-		}
-		if len(g.IPs) > 0 {
-			for _, v := range g.IPs {
-				a.VIP, _ = netip.ParseAddr(string(v))
-				if a.VIP.Is4() {
-					families = append(families, "IPv4")
-				} else {
-					families = append(families, "IPv6")
-				}
-			}
-			if len(g.IPs) > 1 {
-				a.VIP = netip.Addr{}
-			}
-		}
-		if len(families) == 0 {
-			families = []api.Family{"IPv4", "IPv6"}
-		}
-		for _, f := range families {
-			if f == "IPv6" {
-				if move {
-					a.Mode = "Firewall"
-					if a.Match(s.Policies) != mapping.Excluded {
-						return true
-					}
-					a.Mode = "DNAT"
-				}
-				if !a.VIP.IsValid() && !move {
-					continue
-				}
-			}
-			group := mapping.Group(s, g, f)
-			a.Group = string(group.Name)
-			if (move || changed[group.Name]) && (move || group.Name != "") && a.Match(s.Policies) != mapping.Excluded {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func frozenChange(old api.NATGateway, next api.NATGatewaySpec) bool {

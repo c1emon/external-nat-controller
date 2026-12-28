@@ -93,6 +93,21 @@ func (db inventory) Prior(name string) (p []mapping.Prior) {
 	return
 }
 
+// Format 1 tracks a single static DNAT entry in a named group. Keep this
+// scope stable even if the gateway contract or advertised profiles change.
+func validFormat1Candidate(id string, c mapping.Candidate) bool {
+	m := c.Mapping
+	if m.Mode != "DNAT" || m.AddressType != "Static" || c.Group == "" ||
+		m.Family != "IPv4" && m.Family != "IPv6" || m.Protocol != "TCP" && m.Protocol != "UDP" {
+		return false
+	}
+	// Identify checks the owner's group identity and wire invariants before
+	// normalization. The journal itself must already be canonical.
+	canonical, err := mapping.Identify(c.Owner, m)
+	return err == nil && id == canonical.MappingID && id == m.MappingID &&
+		canonical.TargetAddress == m.TargetAddress && canonical.ExternalAddress == m.ExternalAddress
+}
+
 func (j journal) valid() bool {
 	if j.Format != 1 || j.AppUID == "" || j.App.Name == "" || j.App.Namespace == "" ||
 		j.Gateway == "" || j.GatewayUID == "" || j.Connection == "" || j.Entries == nil ||
@@ -101,13 +116,8 @@ func (j journal) valid() bool {
 	}
 	for id, v := range j.Entries {
 		if v == nil || v.Owner.MappingUID != j.AppUID || v.Owner.GatewayUID != j.GatewayUID ||
-			v.Generation < 1 || v.Policy == "" || v.Service.Name == "" || v.Service.Namespace == "" || v.Group == "" ||
-			v.Reservation != "Independent" && v.Reservation != "Cooperative" {
-			return false
-		}
-		m, err := mapping.Identify(v.Owner, v.Mapping)
-		if err != nil || id != m.MappingID || id != v.Mapping.MappingID ||
-			m.Mode != "DNAT" || m.Family != "IPv4" || (m.Protocol != "TCP" && m.Protocol != "UDP") || m.AddressType != "Static" {
+			v.Generation < 1 || v.Policy == "" || v.Service.Name == "" || v.Service.Namespace == "" ||
+			v.Reservation != "Independent" && v.Reservation != "Cooperative" || !validFormat1Candidate(id, v.Candidate) {
 			return false
 		}
 		if v.Version != "" && (!gateway.ValidVersion(v.Base) || !gateway.ValidVersion(v.Version) || gateway.Compare(v.Version, v.Base) <= 0) ||

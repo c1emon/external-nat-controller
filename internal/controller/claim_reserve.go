@@ -13,14 +13,16 @@ import (
 )
 
 func (e *Engine) canReserve(ctx context.Context, c mapping.Candidate, service client.ObjectKey) bool {
-	if !e.ClaimAccess || !e.validController() || c.Owner.ServiceUID == "" || service.Name == "" {
-		return false
-	}
-	s := e.Read(ctx)
-	if !s.Current || !s.Policy.ClaimOwner(c.Owner.Class, c.Mapping.TargetAddress, service.Namespace) {
-		return false
-	}
-	return s.Policy.ReservationMode(c.Owner.Class) == "Cooperative" && s.claimRequester == e.Controller
+	return e.validRequester(c, service) && e.Read(ctx).allowsReservation(e.Controller, c, service)
+}
+
+func (e *Engine) validRequester(c mapping.Candidate, service client.ObjectKey) bool {
+	return e.ClaimAccess && e.validController() && c.Owner.ServiceUID != "" && service.Name != ""
+}
+
+func (s Snapshot) allowsReservation(controller string, c mapping.Candidate, service client.ObjectKey) bool {
+	return s.Current && s.claimRequester == controller && s.Policy.ClaimOwner(c.Owner.Class, c.Mapping.TargetAddress, service.Namespace) &&
+		s.Policy.ReservationMode(c.Owner.Class) == "Cooperative"
 }
 
 // Called under the single writer's serialization. Never wait for LB status.
@@ -120,24 +122,35 @@ func (e *Engine) reservationReason(ctx context.Context, v *responsibility, write
 	if !e.claimReady(ctx, nil) {
 		return "ClaimUnavailable"
 	}
+	if why := v.pendingClaimReason(); why != "" {
+		return why
+	}
+	x, err := e.lookupClaim(ctx, v.Candidate)
+	if err != nil {
+		return "ClaimUnavailable"
+	}
+	if v.Reservation != "Independent" && (write || v.Version == "") && !e.canReserve(ctx, v.Candidate, v.Service) {
+		return "ClaimOwnerUnknown"
+	}
+	return e.claimReason(v, x, write)
+}
+
+func (v *responsibility) pendingClaimReason() string {
 	if v.Creating {
 		return "ClaimCreateUnknown"
 	}
 	if v.RenewID != "" {
 		return "ClaimPending"
 	}
-	x, err := e.lookupClaim(ctx, v.Candidate)
-	if err != nil {
-		return "ClaimUnavailable"
-	}
+	return ""
+}
+
+func (e *Engine) claimReason(v *responsibility, x *VIPReservationClaim, write bool) string {
 	if v.Reservation == "Independent" {
 		if x != nil {
 			return "ClaimConflict"
 		}
 		return ""
-	}
-	if (write || v.Version == "") && !e.canReserve(ctx, v.Candidate, v.Service) {
-		return "ClaimOwnerUnknown"
 	}
 	if x == nil && v.ReservationUID == "" {
 		if !v.RetryAfter.IsZero() {

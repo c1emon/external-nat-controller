@@ -19,9 +19,20 @@ func (in Input) invalid(r Request, old Prior) string {
 	if r.Reason == "ReferenceDenied" || r.Reason == "WaitingService" || r.Reason == "NotLoadBalancer" {
 		return r.Reason
 	}
+	// ServiceUnknown follows successful validation of the current spec.
+	// Only withdraw if every group independently excludes this old slot.
+	if r.Reason == "ServiceUnknown" && !slices.ContainsFunc(r.App.Spec.Mappings, func(g api.MappingGroup) bool {
+		return parseSelectors(g, r.Policy, nil).couldCover(r, old)
+	}) {
+		return "Replaced"
+	}
 	m := old.Mapping
 	g := in.Gateway
 	if g != nil {
+		vip, _ := netip.ParseAddr(m.TargetAddress)
+		if EntryMode(g.Spec, vip) != m.Mode {
+			return "ModeChanged"
+		}
 		group := ""
 		for _, id := range g.Status.ExternalIPGroups {
 			if id.GroupID == old.Owner.GroupID {
@@ -36,13 +47,12 @@ func (in Input) invalid(r Request, old Prior) string {
 			}
 			return "GroupRemoved"
 		}
-		vip, _ := netip.ParseAddr(m.TargetAddress)
 		a := Access{r.App.Namespace, m.Protocol, m.Mode, group, vip, m.ExternalPort, m.TargetPort}
 		if a.Match(g.Spec.Policies) != Allowed {
 			return "Revoked"
 		}
 		for _, v := range g.Spec.ExternalIPGroups {
-			if string(v.Name) == group && v.Mode != "Dynamic" && !slices.Contains(v.Addresses, api.Name(m.ExternalAddress)) {
+			if string(v.Name) == group && v.Mode != "Dynamic" && !hasAddress(v.Addresses, m.ExternalAddress) {
 				return "MemberRemoved"
 			}
 		}
@@ -57,7 +67,7 @@ func (in Input) invalid(r Request, old Prior) string {
 		}
 		found := false
 		for _, ip := range svc.Status.LoadBalancer.Ingress {
-			if ip.IP == m.TargetAddress {
+			if sameAddress(ip.IP, m.TargetAddress) {
 				found = true
 			}
 		}
@@ -71,7 +81,6 @@ func (in Input) invalid(r Request, old Prior) string {
 	if r.Reason != "" || len(r.Choices) == 0 {
 		return ""
 	}
-	uncertain := false
 	for _, c := range r.Choices {
 		for _, v := range c.Options {
 			if v.Mapping.MappingID == m.MappingID {
@@ -80,51 +89,48 @@ func (in Input) invalid(r Request, old Prior) string {
 		}
 		switch c.Reason {
 		case "", "PortCountMismatch", "Denied":
-		default:
-			uncertain = uncertain || couldCover(r, c.Index, old)
+			continue
 		}
-	}
-	if uncertain {
-		return ""
+		// Use private selectors, not the redacted dimensions published
+		// to the caller. An unresolved sibling must not retain this slot.
+		if c.scope != nil {
+			if c.scope.covers(old) {
+				return ""
+			}
+			continue
+		}
+		d := parseSelectors(r.App.Spec.Mappings[c.Index], r.Policy, r.Service)
+		if (c.Protocol == "" || c.Protocol == m.Protocol) && d.couldCover(r, old) {
+			return ""
+		}
 	}
 	return "Replaced"
 }
 
-func couldCover(r Request, index int, old Prior) bool {
-	g := r.App.Spec.Mappings[index]
+func (d selectors) couldCover(r Request, old Prior) bool {
 	m := old.Mapping
-	if len(g.Protocols) > 0 && !slices.Contains(g.Protocols, api.Protocol(m.Protocol)) {
+	if d.mismatchedPorts() || !d.includesProtocol(m.Protocol) || d.raw.ExternalPorts == nil && m.ExternalPort != m.TargetPort {
 		return false
 	}
-	if len(g.IPs) > 0 && !slices.Contains(g.IPs, api.Name(m.TargetAddress)) {
-		return false
+	var spec api.NATGatewaySpec
+	if r.Gateway != nil {
+		spec = r.Gateway.Spec
 	}
-	families := g.Families
-	if len(families) == 0 && len(g.IPs) == 0 && r.Policy != nil {
-		families = r.Policy.Families
-	}
-	if len(families) > 0 && !slices.Contains(families, "IPv4") {
-		return false
-	}
-	if g.ServicePorts != nil {
-		if n, v, _ := Ports(g.ServicePorts.String()); n == 1 && v != m.TargetPort {
-			return false
+	for f, vip := range d.targets() {
+		if d.target(r.App.Namespace, spec, f, vip, m.Protocol).covers(old) {
+			return true
 		}
 	}
-	if g.ExternalPorts != nil {
-		if n, v, _ := Ports(g.ExternalPorts.String()); n == 1 && v != m.ExternalPort {
-			return false
-		}
-	} else if m.ExternalPort != m.TargetPort {
-		return false
-	}
-	if r.Gateway != nil && old.Group != "" {
-		group := Group(r.Gateway.Spec, g, "IPv4")
-		if group.Name != "" && group.Name != old.Group {
-			return false
-		}
-	}
-	return true
+	return false
+}
+
+func (t selectedTarget) covers(old Prior) bool {
+	m, a := old.Mapping, t.dnat
+	target, _ := netip.ParseAddr(m.TargetAddress)
+	return string(t.family) == m.Family && (!a.VIP.IsValid() || a.VIP == target) &&
+		a.Protocol == m.Protocol && (a.Service == 0 || a.Service == m.TargetPort) &&
+		(a.External == 0 || a.External == m.ExternalPort) &&
+		(a.Group == "" || old.Group == "" || a.Group == string(old.Group))
 }
 
 // Invalid also applies to protected candidates without device priority.

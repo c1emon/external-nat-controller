@@ -4,7 +4,6 @@ import (
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/gateway"
 	core "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/util/intstr"
 	"net/netip"
 	"slices"
 )
@@ -17,34 +16,36 @@ type Candidate struct {
 	Group       api.GroupName
 }
 type Choice struct {
-	Index    int
-	Protocol string // Public when requested explicitly or locally authorized.
+	Index int
+	// Only explicit selectors and locally authorized candidates are public.
+	Family   string
+	Protocol string
 	Options  []Candidate
 	Reason   string
 	Count    int
 	missing  *missingVIP
+	scope    *selectedTarget
 }
 
 // A missing VIP is never an option for checks or writes. Keep just the
 // resolved scope needed to recognize authorized cleanup of the same slot.
 type missingVIP struct {
 	owner           Owner
-	access          Access
 	externalAddress string
 }
 
 func (c Choice) MissingTarget(g *api.NATGateway, old Candidate) bool {
 	x := c.missing
-	if x == nil || g == nil || x.owner != old.Owner || x.externalAddress != old.Mapping.ExternalAddress || string(g.Spec.Interface) != old.Mapping.Interface {
+	if x == nil || g == nil || x.owner != old.Owner || !sameAddress(x.externalAddress, old.Mapping.ExternalAddress) || string(g.Spec.Interface) != old.Mapping.Interface {
 		return false
 	}
-	a, m := x.access, old.Mapping
+	a, m := c.scope.dnat, old.Mapping
 	vip, err := netip.ParseAddr(m.TargetAddress)
 	if err != nil || a.VIP.IsValid() && a.VIP != vip || a.Protocol != m.Protocol || a.Mode != m.Mode || a.External != m.ExternalPort || a.Service != m.TargetPort {
 		return false
 	}
 	a.VIP = vip
-	return a.Match(g.Spec.Policies) == Allowed
+	return EntryMode(g.Spec, vip) == m.Mode && a.Match(g.Spec.Policies) == Allowed
 }
 
 type Request struct {
@@ -72,11 +73,16 @@ func hasServicePort(svc *core.Service, port uint16, protocol string) bool {
 	})
 }
 
+func (r *Request) exceedCapacity() {
+	r.Choices = nil
+	r.OverLimit = true
+	r.Reason = "CapacityExceeded"
+}
+
 func (r *Request) Resolve() {
 	r.Choices = nil
 	if Count(r.App.Spec, r.Policy) > MaxChoices {
-		r.OverLimit = true
-		r.Reason = "CapacityExceeded"
+		r.exceedCapacity()
 		return
 	}
 	if r.Reason != "" {
@@ -99,8 +105,8 @@ func (r *Request) Resolve() {
 	budget := MaxChoices
 	errors := map[portErrorKey]bool{}
 	for _, entry := range r.Service.Status.LoadBalancer.Ingress {
-		ip, err := netip.ParseAddr(entry.IP)
-		if err != nil || !ip.Is4() {
+		ip := gateway.ParseAddress(entry.IP)
+		if !ip.IsValid() {
 			continue
 		}
 		for _, port := range entry.Ports {
@@ -110,56 +116,25 @@ func (r *Request) Resolve() {
 		}
 	}
 	for i, g := range r.App.Spec.Mappings {
+		// Even an error before protocol inference occupies one result.
+		if len(r.Choices) >= MaxChoices {
+			r.exceedCapacity()
+			return
+		}
 		var explicit string
 		add := func(reason string) {
 			r.Choices = append(r.Choices, Choice{Index: i, Protocol: explicit, Reason: reason, Count: 1})
 		}
-		var port, external uint16
-		ns, ne := 1, 1
-		if g.ServicePorts != nil {
-			ns, port, _ = Ports(g.ServicePorts.String())
-		} else if len(r.Service.Spec.Ports) == 1 {
-			port = uint16(r.Service.Spec.Ports[0].Port)
-		} else {
-			add("AmbiguousPort")
+		d := parseSelectors(g, r.Policy, r.Service)
+		if reason := d.portReason(); reason != "" {
+			add(reason)
 			continue
 		}
-		if g.ExternalPorts != nil {
-			ne, external, _ = Ports(g.ExternalPorts.String())
-		} else {
-			ne, external = ns, port
-		}
-		if ns != ne {
-			add("PortCountMismatch")
-			continue
-		}
-		if ns != 1 {
-			add("UnsupportedFeature")
-			continue
-		}
-		protocols := g.Protocols
-		if len(protocols) == 0 {
-			for _, v := range r.Service.Spec.Ports {
-				if v.Port == int32(port) {
-					protocols = append(protocols, api.Protocol(v.Protocol))
-				}
-			}
-		}
-		if len(protocols) == 0 {
-			add("MissingPort")
-			continue
-		}
-		width := max(1, len(g.IPs), len(g.Families))
-		if len(g.IPs)+len(g.Families) == 0 && r.Policy != nil {
-			width = len(r.Policy.Families)
-		}
-		if len(protocols) > (MaxChoices-len(r.Choices))/width {
-			r.Choices = nil
-			r.Reason = "CapacityExceeded"
-			r.OverLimit = true
+		if len(d.protocols) > (MaxChoices-len(r.Choices))/max(1, d.width()) {
+			r.exceedCapacity()
 			return
 		}
-		for _, proto := range protocols {
+		for _, proto := range d.protocols {
 			if len(g.Protocols) > 0 {
 				explicit = string(proto)
 			}
@@ -167,66 +142,41 @@ func (r *Request) Resolve() {
 				add("UnsupportedFeature")
 				continue
 			}
-			if !hasServicePort(r.Service, port, string(proto)) {
+			if !hasServicePort(r.Service, d.service.port, string(proto)) {
 				add("MissingPort")
 				continue
 			}
-			one := func(ip netip.Addr) {
+			if d.width() == 0 {
+				add("PolicyUnknown")
+				continue
+			}
+			for f, ip := range d.targets() {
 				if budget < 0 {
-					return
+					break
 				}
-				c := r.resolveIPv4(g, ip, port, external, string(proto), errors, &budget)
+				t := d.target(r.App.Namespace, r.Gateway.Spec, f, ip, string(proto))
+				c := r.resolveTarget(t, errors, &budget)
 				c.Index = i
 				c.Protocol = explicit
+				if len(g.Families)+len(g.IPs) > 0 || len(c.Options) > 0 {
+					c.Family = string(f)
+				}
 				if len(c.Options) > 0 {
 					c.Protocol = string(proto)
 				}
 				r.Choices = append(r.Choices, c)
 			}
-			if len(g.IPs) > 0 {
-				for _, v := range g.IPs {
-					ip, _ := netip.ParseAddr(string(v))
-					if ip.Is4() {
-						one(ip)
-					} else {
-						add("UnsupportedFeature")
-					}
-				}
-				continue
-			}
-			families := g.Families
-			if len(families) == 0 {
-				if r.Policy == nil {
-					add("PolicyUnknown")
-					continue
-				}
-				families = r.Policy.Families
-			}
-			for _, f := range families {
-				if f == "IPv4" {
-					one(netip.Addr{})
-				} else {
-					add("UnsupportedFeature")
-				}
-			}
 		}
 		if budget < 0 {
-			r.Choices = nil
-			r.OverLimit = true
-			r.Reason = "CapacityExceeded"
+			r.exceedCapacity()
 			return
 		}
 	}
 }
-func (r Request) resolveIPv4(g api.MappingGroup, want netip.Addr, port, external uint16, protocol string, portErrors map[portErrorKey]bool, budget *int) Choice {
-	c := Choice{Count: 1, Reason: "WaitingVIP"}
+func (r Request) resolveTarget(t selectedTarget, portErrors map[portErrorKey]bool, budget *int) Choice {
+	c := Choice{Count: 1, Reason: "WaitingVIP", scope: &t}
 	gw, svc := r.Gateway, r.Service
-	group := Group(gw.Spec, g, "IPv4")
-	if group.Name == "" {
-		c.Reason = "WaitingGroup"
-		return c
-	}
-	a := Access{Namespace: r.App.Namespace, Group: string(group.Name), Protocol: protocol, Mode: "DNAT", Service: port, External: external}
+	group, a := t.group, t.dnat
 	owner := Owner{MappingUID: string(r.App.UID), GatewayUID: string(gw.UID), ServiceUID: string(svc.UID)}
 	if svc.Spec.LoadBalancerClass != nil {
 		owner.Class = *svc.Spec.LoadBalancerClass
@@ -237,16 +187,27 @@ func (r Request) resolveIPv4(g api.MappingGroup, want netip.Addr, port, external
 		}
 	}
 	reservation := r.Policy.ReservationMode(owner.Class)
-	seen := map[netip.Addr]bool{}
-	for _, in := range svc.Status.LoadBalancer.Ingress {
-		ip, e := netip.ParseAddr(in.IP)
-		if e != nil || !ip.Is4() || want.IsValid() && want != ip || seen[ip] {
+	for ip := range t.vips(svc) {
+		access := t.permissions(gw.Spec, ip)
+		// A denied candidate must not disclose VIP-derived mode details.
+		if access.mode != "DNAT" {
+			switch {
+			case access.mode == "Firewall" && access.firewall == Allowed:
+				c.Reason = "UnsupportedFeature"
+			case access.mode == "" && (access.dnat == Allowed || access.firewall == Allowed):
+				c.Reason = "NoMatchingMode"
+			case c.Reason == "WaitingVIP":
+				c.Reason = "Denied"
+			}
 			continue
 		}
-		seen[ip] = true
-		a.VIP = ip
-		if a.Match(gw.Spec.Policies) != Allowed {
-			c.Reason = "Denied"
+		if access.dnat != Allowed || group.Name == "" {
+			if access.dnat != Excluded && group.Name == "" {
+				c.Reason = "WaitingGroup"
+			}
+			if c.Reason == "WaitingVIP" {
+				c.Reason = "Denied"
+			}
 			continue
 		}
 		if group.Mode == "Dynamic" || len(group.Addresses) != 1 {
@@ -258,20 +219,19 @@ func (r Request) resolveIPv4(g api.MappingGroup, want netip.Addr, port, external
 		if *budget < 0 {
 			return Choice{Reason: "CapacityExceeded"}
 		}
-		item, err := Identify(owner, gateway.Mapping{Interface: string(gw.Spec.Interface), Family: "IPv4", Mode: "DNAT", Protocol: protocol, AddressType: "Static", ExternalAddress: string(group.Addresses[0]), ExternalPort: external, TargetAddress: ip.String(), TargetPort: port})
+		item, err := Identify(owner, gateway.Mapping{Interface: string(gw.Spec.Interface), Family: string(t.family), Mode: "DNAT", Protocol: a.Protocol, AddressType: "Static", ExternalAddress: string(group.Addresses[0]), ExternalPort: a.External, TargetAddress: ip.String(), TargetPort: a.Service})
 		if err != nil {
 			c.Reason = "IdentityUnknown"
 			return c
 		}
 		cand := Candidate{Owner: owner, Mapping: item, Reservation: reservation, Group: group.Name}
-		cand.PortError = portErrors[portErrorKey{ip, int32(port), protocol}]
+		cand.PortError = portErrors[portErrorKey{ip, int32(a.Service), a.Protocol}]
 		c.Options = append(c.Options, cand)
 	}
 	if len(c.Options) > 0 {
 		c.Reason = ""
 	} else if c.Reason == "WaitingVIP" && group.Mode != "Dynamic" && len(group.Addresses) == 1 {
-		a.VIP = want
-		c.missing = &missingVIP{owner: owner, access: a, externalAddress: string(group.Addresses[0])}
+		c.missing = &missingVIP{owner: owner, externalAddress: string(group.Addresses[0])}
 	}
 	return c
 }
@@ -311,18 +271,9 @@ func (c Choice) Select(decisions map[string]string) (Candidate, string) {
 func Count(s api.NATMappingSpec, p *Policy) int64 {
 	var total int64
 	for _, g := range s.Mappings {
-		n := max(len(g.Families), len(g.IPs))
-		if n == 0 && p != nil {
-			n = len(p.Families)
-		}
-		ports := 1
-		for _, v := range []*intstr.IntOrString{g.ServicePorts, g.ExternalPorts} {
-			if v != nil {
-				x, _, _ := Ports(v.String())
-				ports = max(ports, x)
-			}
-		}
-		total += int64(max(1, n)) * int64(max(1, len(g.Protocols))) * int64(ports)
+		d := parseSelectors(g, p, nil)
+		ports := max(1, d.service.count, d.external.count)
+		total += int64(max(1, d.width())) * int64(max(1, len(d.protocols))) * int64(ports)
 		if total > 1<<30 {
 			return 1 << 30
 		}

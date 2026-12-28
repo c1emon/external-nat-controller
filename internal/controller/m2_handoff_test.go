@@ -82,7 +82,7 @@ func (l *labM2) compete(x endpointM2) endpointM2 {
 func (l *labM2) successor(x, y endpointM2, id string) {
 	revision := l.deletionBefore(x, y, id)
 	l.verified(y)
-	op := l.record(y).Entries[y.app.Status.Mappings[0].MappingID].Op
+	op := l.record(y.app).Entries[y.app.Status.Mappings[0].MappingID].Op
 	if gateway.Compare(op.Expected, revision) < 0 {
 		l.Fatal("rival used stale revision")
 	}

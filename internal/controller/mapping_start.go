@@ -47,12 +47,15 @@ func (e *Engine) mark(ctx context.Context, a client.Object, add bool) error {
 
 // Count the complete objects including metadata. Budget one bounded static
 // endpoint per choice plus operation, evidence and handoff space.
-func fits(a *api.NATMapping, r *record, n int64) bool {
+func appFits(a *api.NATMapping, n int64) bool {
 	if n < 0 || n > mapping.MaxChoices {
 		return false
 	}
 	app, err := json.Marshal(a)
-	if err != nil || int64(len(app))+32768+n*1024 > 1<<20 {
+	return err == nil && int64(len(app))+32768+n*1024 <= 1<<20
+}
+func fits(a *api.NATMapping, r *record, n int64) bool {
+	if !appFits(a, n) {
 		return false
 	}
 	reserve := 32768 + len(r.Entries)*1536 + max(0, int(n)-len(r.Entries))*3584
@@ -120,14 +123,23 @@ func started(a *api.NATMapping, r *record) bool {
 }
 func (e *Engine) capacity(ctx context.Context, a *api.NATMapping, n int64) bool {
 	if a.Status.StartedUID == "" {
-		return n <= mapping.MaxChoices && n*3584+32768 <= 1<<20
+		return a.Status.StartBinding == "" && appFits(a, n) && n*3584+32768 <= 1<<20
+	}
+	if n < 0 {
+		return false
 	}
 	var s core.Secret
 	if e.Reader.Get(ctx, client.ObjectKey{Namespace: e.Namespace, Name: prefix + string(a.UID)}, &s) != nil {
 		return false
 	}
 	r, err := decode(&s)
-	return err == nil && r.binding() == a.Status.StartBinding && fits(a, r, n)
+	if err != nil || a.Status.StartedUID != string(a.UID) || r.App != client.ObjectKeyFromObject(a) ||
+		r.UID == "" || r.binding() != a.Status.StartBinding {
+		return false
+	}
+	// A reduction can request no new slots. Keep reserving both status
+	// and journal space for every existing entry, including pending cleanup.
+	return fits(a, r, max(n, int64(len(r.Entries))))
 }
 func (e *Engine) abort(ctx context.Context, a *api.NATMapping, db inventory) error {
 	var live api.NATMapping

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
@@ -120,6 +121,142 @@ func TestAdmissionAuthorizedExpansion(t *testing.T) {
 	*g.ServicePorts = intstr.FromString("1-33")
 	if allow() {
 		t.Fatal("a lowered limit allowed growth")
+	}
+}
+
+func TestAdmissionOverLimitReduction(t *testing.T) {
+	reader, old, policy := expansionFixture()
+	old.UID = "old"
+	reader.gateway.Spec.ExternalIPGroups[0].Addresses = append(reader.gateway.Spec.ExternalIPGroups[0].Addresses, "203.0.113.5")
+	var slots int64
+	hook := Hook{Reader: reader, Policy: func(context.Context) *m.Policy { return policy },
+		Capacity: func(_ context.Context, _ *api.NATMapping, n int64) bool {
+			slots = n
+			// Match the pre-start Secret budget, including cleanup.
+			return n >= 0 && n <= m.MaxChoices && n*3584+32768 <= 1<<20
+		}}
+	allow := func(before, after *api.NATMapping) bool {
+		t.Helper()
+		request := a.Request{}
+		request.Kind.Kind, request.Operation = "NATMapping", v1.Update
+		request.OldObject.Raw, _ = json.Marshal(before)
+		request.Object.Raw, _ = json.Marshal(after)
+		slots = -1
+		return hook.allow(t.Context(), request)
+	}
+	ports := func(expr string) *api.NATMapping {
+		x := old.DeepCopy()
+		*x.Spec.Mappings[0].ServicePorts = intstr.FromString(expr)
+		return x
+	}
+	if Expanded(old, &reader.gateway, &reader.service, policy) != 320 {
+		t.Fatal("expected 320 requests after gateway growth")
+	}
+	for _, expr := range []string{"1-31", "1-15,17-32"} {
+		x := ports(expr)
+		if Expanded(x, &reader.gateway, &reader.service, policy) != 310 || !allow(old, x) || slots != 0 {
+			t.Fatalf("failed reduction to 310 for %s, reserved %d", expr, slots)
+		}
+	}
+	for _, expr := range []string{"2-33", "1-30,33", "1-30,1", "1-33"} {
+		if allow(old, ports(expr)) {
+			t.Fatalf("accepted addition or duplicate in %s", expr)
+		}
+	}
+	x := ports("1-15,17-32")
+	x.Annotations = map[string]string{"kubectl.kubernetes.io/last-applied-configuration": "updated"}
+	if !allow(old, x) {
+		t.Fatal("small metadata update prevented reduction")
+	}
+	x.Annotations["large"] = strings.Repeat("x", (1<<20)-(32<<10))
+	if allow(old, x) || allow(ports("1-15,17-32"), x) {
+		t.Fatal("metadata consumed the cleanup reserve")
+	}
+	if !allow(x, ports("1-15,17-32")) {
+		t.Fatal("metadata release was blocked")
+	}
+	policy.Limit = 512
+	if !allow(old, ports("1-15,17-32")) || slots != 0 || allow(old, ports("1-30,33")) {
+		t.Fatal("byte-only overage failed to distinguish reduction from substitution")
+	}
+	if !allow(old, ports("1-25")) || slots != 250 {
+		t.Fatal("ordinary expansion budget not restored below the limit", slots)
+	}
+	x = ports("1-24")
+	x.Annotations = map[string]string{"large": strings.Repeat("x", 800<<10)}
+	if allow(ports("1-25"), x) {
+		t.Fatal("a reduction introduced a new byte overage")
+	}
+	hook.Capacity = func(context.Context, *api.NATMapping, int64) bool { return false }
+	if allow(old, ports("1-31")) {
+		t.Fatal("a shorter spec bypassed the bound Secret check")
+	}
+}
+
+func TestAdmissionReductionSelectors(t *testing.T) {
+	reader, old, policy := expansionFixture()
+	old.UID = "old"
+	current := old.DeepCopy()
+	reduced := func() bool { return m.Reduction(old.Spec, current.Spec, policy, &reader.service) }
+	g := &current.Spec.Mappings[0]
+	g.Protocols = []api.Protocol{"UDP"}
+	if !reduced() {
+		t.Fatal("could not remove one inferred protocol")
+	}
+	g.Protocols = []api.Protocol{"UDP", "UDP"}
+	*g.ServicePorts = intstr.FromString("1-10")
+	if reduced() {
+		t.Fatal("duplicate protocol consumed a different protocol's slot")
+	}
+	g.Protocols = nil
+	ext := intstr.FromString("2-10,1")
+	g.ExternalPorts = &ext
+	if reduced() {
+		t.Fatal("external and service ports were compared independently")
+	}
+	g.ExternalPorts = nil
+	g.IPs = []api.Name{"192.0.2.9"}
+	if reduced() {
+		t.Fatal("changed target passed as a reduction")
+	}
+	g.IPs = nil
+	group := api.GroupName("other")
+	g.ExternalIPGroupRefs = &api.GroupRefs{IPv4: &group}
+	if reduced() {
+		t.Fatal("changed external group passed as a reduction")
+	}
+	g.ExternalIPGroupRefs = nil
+	*old.Spec.Mappings[0].ServicePorts = intstr.FromString("1-65535")
+	*g.ServicePorts = intstr.FromString("1-32767,32769-65535")
+	if !reduced() {
+		t.Fatal("large range reduction required candidate expansion")
+	}
+}
+
+func TestAdmissionMixedProtocolReduction(t *testing.T) {
+	reader, old, policy := expansionFixture()
+	old.UID = "old"
+	*old.Spec.Mappings[0].ServicePorts = intstr.FromString("1-4095")
+	port := intstr.FromInt(5000)
+	old.Spec.Mappings = append(old.Spec.Mappings, api.MappingGroup{ServicePorts: &port, Protocols: []api.Protocol{"TCP"}})
+	if m.Count(old.Spec, policy) != m.MaxChoices {
+		t.Fatal("expected a request at the pre-expansion budget")
+	}
+	hook := Hook{Reader: reader, Policy: func(context.Context) *m.Policy { return policy },
+		Capacity: func(_ context.Context, _ *api.NATMapping, slots int64) bool { return slots == 0 }}
+	request := a.Request{}
+	request.Kind.Kind, request.Operation = "NATMapping", v1.Update
+	request.OldObject.Raw, _ = json.Marshal(old)
+	next := old.DeepCopy()
+	*next.Spec.Mappings[0].ServicePorts = intstr.FromString("1-2047,2049-4095")
+	request.Object.Raw, _ = json.Marshal(next)
+	if !hook.allow(t.Context(), request) {
+		t.Fatal("unrelated explicit protocol forced expansion of the unchanged implicit protocol selector")
+	}
+	next.Spec.Mappings[1].Protocols = []api.Protocol{"UDP"}
+	request.Object.Raw, _ = json.Marshal(next)
+	if hook.allow(t.Context(), request) {
+		t.Fatal("port reduction also substituted a protocol")
 	}
 }
 

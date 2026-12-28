@@ -106,6 +106,9 @@ func (h Hook) allow(ctx context.Context, r a.Request) bool {
 		if r.Operation == v1.Update && json.Unmarshal(r.OldObject.Raw, &o) != nil {
 			return false
 		}
+		if r.Operation == v1.Update && (n.Spec.Gateway != o.Spec.Gateway || n.Spec.ServiceRef != o.Spec.ServiceRef) {
+			return false
+		}
 		var g api.NATGateway
 		var live unstructured.Unstructured
 		live.SetGroupVersionKind(api.GroupVersion.WithKind("NATGateway"))
@@ -126,6 +129,7 @@ func (h Hook) allow(ctx context.Context, r a.Request) bool {
 		limit := p.MappingLimit()
 		count := m.Count(n.Spec, p)
 		prior := m.Count(o.Spec, p)
+		var service *core.Service
 		ns := string(n.Spec.ServiceRef.Namespace)
 		if ns == "" {
 			ns = n.Namespace
@@ -134,6 +138,7 @@ func (h Hook) allow(ctx context.Context, r a.Request) bool {
 			if valid && (count <= m.MaxChoices || prior > 0 && prior <= m.MaxChoices) {
 				var svc core.Service
 				if err := h.Reader.Get(ctx, client.ObjectKey{Namespace: ns, Name: string(n.Spec.ServiceRef.Name)}, &svc); err == nil {
+					service = &svc
 					count = Expanded(&n, &g, &svc, p)
 					if o.UID != "" {
 						prior = Expanded(&o, &g, &svc, p)
@@ -143,16 +148,27 @@ func (h Hook) allow(ctx context.Context, r a.Request) bool {
 				}
 			}
 		}
-		if count > int64(limit) && count > prior {
-			return false
+		fits := func(app *api.NATMapping, raw []byte, slots int64) bool {
+			return int64(len(raw))+reserve+slots*1024 <= 1<<20 &&
+				(h.Capacity == nil || h.Capacity(ctx, app, slots))
 		}
-		reserve += min(count, 1<<30) * 1024
-		if !same && prior > count && len(r.Object.Raw) <= len(r.OldObject.Raw) {
+		if (same || count <= int64(limit)) && fits(&n, r.Object.Raw, count) {
 			return true
 		}
-		if h.Capacity != nil && !h.Capacity(ctx, &n, count) {
+		// When expansion is blocked, a strict subset needs only the existing
+		// responsibilities and their cleanup space. The spec may serialize to
+		// more bytes (e.g. a range with a hole). Keep checking the entire
+		// object including metadata, and the actual bound Secret.
+		if same || o.UID == "" || n.UID != o.UID || prior <= m.MaxChoices && count >= prior ||
+			!m.Reduction(o.Spec, n.Spec, p, service) {
 			return false
 		}
+		// A previously fitting request may not introduce a byte overage by
+		// combining a reduction with a large metadata update.
+		if prior <= int64(limit) && fits(&o, r.OldObject.Raw, prior) {
+			return false
+		}
+		return fits(&n, r.Object.Raw, 0)
 	case "NATGatewayAction":
 		var obj api.NATGatewayAction
 		if json.Unmarshal(r.Object.Raw, &obj) != nil {

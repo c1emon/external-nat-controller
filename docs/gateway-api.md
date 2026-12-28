@@ -26,7 +26,7 @@
 | expectedRevision | check、apply、resume 必填，持锁后与当前 revision 精确比较。旧版本整批未执行返回 409 |
 | baseRevision | 接纳当前逻辑版本所依据的请求版本。与 mappingId、不可变参数、mappingVersion 一起核实丢响应 |
 | mappingVersion | 持久接纳 Create、成功 Restore 时分配。更新展示、停止、地址变化、普通修复及幂等调用不换版 |
-| endpointVersion | 每次实际新开放尝试前持久分配。换址、确认失效后原址重现、迁移设备、失败重试、恢复开放均使用新值。原成功版本的无偏差修复不换版 |
+| endpointVersion | 每次实际新开放尝试前持久分配。换址、撤净后同址重建、迁移设备、失败重试、恢复开放均使用新值。原成功版本的无偏差修复或同址重连后仍匹配的原入口不换版 |
 | changeToken | status 和 observe 的不透明变化提示，未知为 null。运行变化、读取完整性、接口候选、冲突或保护变化都须可发现。不作写入前提 |
 
 跨请求合并当前事实先核实同一网关、身份、范围和版本。版本按整数比较，相同也不保证运行未变。发生冲突重读并重算，不直接换版本重发。
@@ -90,7 +90,10 @@ Firewall 仅适用于合规公网 IPv6。除 metadata 外均不可变。静态�
 | 该映射可信确认有多个合规 IPv4 | 立即撤旧，核清后 Active，AddressAmbiguous。恢复唯一后重新计时 |
 | 仅等待稳定 | Active，Stabilizing。以上三类纯等待均不生成占位 endpointVersion 或逐址 waiting |
 | IPv6 部分退出或部分等待 | 其他合规入口保持 Active。同次观察可同时列出已尝试的 endpoints 与其他地址的 waiting |
-| 确认断链或底层改绑 | 受影响的可运行声明 Paused，撤旧并核实，按新事实重新稳定。Stopped 和 Deleting 优先 |
+| 确认断链或配置设备改绑 | 受影响的可运行声明 Paused，撤旧并核实。改绑后重新稳定。Stopped 和 Deleting 优先 |
+| 已稳定地址断链或失址后同址恢复 | 按[动态地址发现](external-addresses.md#动态地址发现)复核通过即可恢复，无需再报 Stabilizing。撤净后重建换实际版本，原入口仍匹配则保留版本和 appliedAt |
+
+跨采样按逻辑接口、配置设备、族和规范 IP 判断同址。仅 DHCP 续租、PPPoE 会话或接口索引变更不触发换版或重等。IPv4 换址再换回、歧义恢复唯一、设备改绑或重启均须重新稳定。IPv6 多址独立判断。恢复前仍须核实当前地址资格、授权及全部开放条件。
 
 以上空集结论以相应范围核清为前提。撤销尚未核清时保留相关入口、版本和风险。采集不可信不证明失址、歧义或撤净。不得据此新增、恢复或释放保护。
 

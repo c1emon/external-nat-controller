@@ -3,6 +3,7 @@ package gateway_test
 import (
 	"slices"
 	"testing"
+	"time"
 
 	g "external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/mapping"
@@ -115,6 +116,11 @@ func TestDynamicExamples(t *testing.T) {
 				onlyB := observe("", nil, b)
 				back := observe("", nil, a, b)
 				last = back[a]
+				// Only this script uses B's runtime check to mark the loss of A.
+				if !both[a].Runtime.CheckedAt.After(*first.Runtime.CheckedAt) ||
+					last.Commit.AppliedAt.Sub(*onlyB[b].Runtime.CheckedAt) != time.Second {
+					t.Fatal("expected a fresh check after redial and same-address recovery one second after withdrawal")
+				}
 				for _, pair := range [][2]g.Endpoint{{first, both[a]}, {both[b], onlyB[b]}, {onlyB[b], back[b]}} {
 					if pair[0].EndpointVersion != pair[1].EndpointVersion || !pair[0].Commit.AppliedAt.Equal(*pair[1].Commit.AppliedAt) {
 						t.Fatal("surviving endpoint changed")

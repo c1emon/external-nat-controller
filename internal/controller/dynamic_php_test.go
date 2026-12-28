@@ -207,8 +207,8 @@ func runDynamicPHP(t *testing.T, family api.Family) {
 			t.Fatal("missing expected device reason", step, reason, d.Reasons, d.Waiting)
 		}
 		if reason == "CapacityExceeded" && !slices.Equal(d.Waiting, []gateway.Waiting{{Address: b6, Reason: reason}}) ||
-			len(eps) == 0 && len(d.Waiting) != 0 || reason == "" && len(d.Waiting) != 0 {
-			t.Fatal("wrong address-level waiting set", step, d.Waiting)
+			len(eps) == 0 && len(d.Waiting) != 0 || reason == "" && (len(d.Waiting) != 0 || len(d.Reasons) != 0) {
+			t.Fatal("unexpected device reasons or waiting set", step, d.Reasons, d.Waiting)
 		}
 		t.Logf("event=%q revision=%s mappingVersion=%s endpointVersions=[%s,%s,%s] waiting=%d reasons=%v", step, *o.Revision, d.MappingVersion, eps[a4].EndpointVersion, eps[a6].EndpointVersion, eps[b6].EndpointVersion, len(d.Waiting), d.Reasons)
 		held()
@@ -287,11 +287,14 @@ func runDynamicPHP(t *testing.T, family api.Family) {
 		check("unique", "Stabilizing")
 		check("early", "Stabilizing")
 		next := check("reopen", "", a4)[a4]
-		if gateway.Compare(next.EndpointVersion, old.EndpointVersion) <= 0 {
-			t.Fatal("ambiguity recovery reused an old endpoint version")
+		if gateway.Compare(next.EndpointVersion, old.EndpointVersion) <= 0 || !next.Commit.AppliedAt.After(*old.Commit.AppliedAt) {
+			t.Fatal("ambiguity recovery reused old evidence")
 		}
 		check("exit", "WaitingForAddress")
-		check("return", "Stabilizing")
+		returned := check("return", "", a4)[a4]
+		if gateway.Compare(returned.EndpointVersion, next.EndpointVersion) <= 0 || !returned.Commit.AppliedAt.After(*next.Commit.AppliedAt) {
+			t.Fatal("same-address recovery after withdrawal reused old evidence")
+		}
 		lose.Store(true)
 	} else {
 		item := lostResult("Create", "Accepted")
@@ -326,14 +329,19 @@ func runDynamicPHP(t *testing.T, family api.Family) {
 		check("limited", "CapacityExceeded", a6)
 		both := check("expand", "", a6, b6)
 		keep := check("exit", "", b6)
-		check("return", "Stabilizing", b6)
+		returned := check("return", "", a6, b6)
 		now := check("reopen", "", a6, b6)
 		narrowed := check("narrow", "", b6)
-		if gateway.Compare(now[a6].EndpointVersion, old.EndpointVersion) <= 0 || both[a6].EndpointVersion != old.EndpointVersion ||
-			keep[b6].EndpointVersion != both[b6].EndpointVersion || now[b6].EndpointVersion != both[b6].EndpointVersion ||
-			!now[b6].Commit.AppliedAt.Equal(*both[b6].Commit.AppliedAt) || narrowed[b6].EndpointVersion != both[b6].EndpointVersion ||
-			!narrowed[b6].Commit.AppliedAt.Equal(*both[b6].Commit.AppliedAt) {
-			t.Fatal("surviving address replaced or returning address reused old evidence")
+		if gateway.Compare(returned[a6].EndpointVersion, old.EndpointVersion) <= 0 || !returned[a6].Commit.AppliedAt.After(*old.Commit.AppliedAt) {
+			t.Fatal("same-address recovery after withdrawal reused old evidence")
+		}
+		for _, pair := range [][2]gateway.Endpoint{
+			{old, both[a6]}, {returned[a6], now[a6]},
+			{both[b6], keep[b6]}, {both[b6], returned[b6]}, {both[b6], now[b6]}, {both[b6], narrowed[b6]},
+		} {
+			if pair[0].EndpointVersion != pair[1].EndpointVersion || !pair[0].Commit.AppliedAt.Equal(*pair[1].Commit.AppliedAt) {
+				t.Fatal("surviving address replaced", pair[0].Address)
+			}
 		}
 	}
 	witness.expect(pairEndpoint{id: first.Mapping.MappingID, version: first.MappingVersion, base: first.BaseRevision,

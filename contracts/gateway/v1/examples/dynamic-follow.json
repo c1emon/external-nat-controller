@@ -1,6 +1,6 @@
 {
   "scenario": "dynamic-follow",
-  "description": "零地址接纳、离线首次开放、多址、旧址退出与同址重现",
+  "description": "零地址接纳、离线首次开放、多址、同址重连与撤净后同址恢复",
   "steps": [
     {
       "request": {
@@ -242,7 +242,7 @@
     },
     {
       "event": "capacity",
-      "detail": "管理员将 maxEndpoints 从 1 调高至 2，配置版本推进至 14。插件独立重新核实并开放等待中的地址。"
+      "detail": "10:02:59Z 同一逻辑接口和配置设备快速重拨，PPPoE 会话和接口索引改变，两址均未变。原入口未撤，复核仍匹配。管理员将 maxEndpoints 从 1 调高至 2，配置版本推进至 14。插件独立重新核实并开放等待中的地址。"
     },
     {
       "request": {
@@ -289,7 +289,7 @@
                   },
                   "runtime": {
                     "result": "Match",
-                    "checkedAt": "2026-12-25T10:02:00Z"
+                    "checkedAt": "2026-12-25T10:03:00Z"
                   },
                   "reasons": []
                 },
@@ -323,7 +323,7 @@
     },
     {
       "event": "lost",
-      "detail": "确认第一地址消失并核清撤销"
+      "detail": "10:04:00Z 确认第一地址消失并核清撤销，第二地址持续可用。"
     },
     {
       "request": {
@@ -370,7 +370,7 @@
                   },
                   "runtime": {
                     "result": "Match",
-                    "checkedAt": "2026-12-25T10:03:00Z"
+                    "checkedAt": "2026-12-25T10:04:00Z"
                   },
                   "reasons": []
                 }
@@ -390,7 +390,7 @@
     },
     {
       "event": "return",
-      "detail": "第一地址重新稳定，Controller 恢复后观察"
+      "detail": "10:04:01Z 已稳定的第一地址在原绑定恢复，复核地址资格、授权及全部开放条件通过，立即以新实际版本重建。Controller 恢复后观察。"
     },
     {
       "request": {
@@ -433,11 +433,11 @@
                   "endpointVersion": "19",
                   "commit": {
                     "result": "Succeeded",
-                    "appliedAt": "2026-12-25T10:06:00Z"
+                    "appliedAt": "2026-12-25T10:04:01Z"
                   },
                   "runtime": {
                     "result": "Match",
-                    "checkedAt": "2026-12-25T10:06:00Z"
+                    "checkedAt": "2026-12-25T10:04:01Z"
                   },
                   "reasons": []
                 },
@@ -451,7 +451,7 @@
                   },
                   "runtime": {
                     "result": "Match",
-                    "checkedAt": "2026-12-25T10:03:00Z"
+                    "checkedAt": "2026-12-25T10:04:01Z"
                   },
                   "reasons": []
                 }

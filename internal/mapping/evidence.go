@@ -38,8 +38,10 @@ type Entry struct {
 type Evidence struct {
 	Accepted              Fact
 	MappingVersion, Phase string
-	Uncertain             bool
-	EndpointMismatch      bool
+	// Declaration belongs to this observation only, after correlation.
+	Declaration      *gateway.Declaration
+	Uncertain        bool
+	EndpointMismatch bool
 	// CompleteSet permits retiring absent dynamic attempts. A diagnostic
 	// limited to one present endpoint need not invalidate its neighbours.
 	CompleteSet bool
@@ -102,7 +104,13 @@ func unknownDeclaration(d gateway.Declaration) bool {
 			if len(d.Endpoints) > 0 || len(d.Waiting) != 1 || d.Waiting[0].Reason != reason {
 				return true
 			}
-		case "WaitingForAddress", "Stabilizing", "CapacityExceeded", "EntryConflict":
+		case "WaitingForAddress", "Stabilizing":
+			// IPv4 has a single eligible address. An old attempt cannot
+			// prove it is available while the declaration is still waiting.
+			if d.Mapping.AddressType == "Dynamic" && d.Mapping.Family == "IPv4" && len(d.Endpoints) != 0 {
+				return true
+			}
+		case "CapacityExceeded", "EntryConflict":
 			continue
 		default:
 			return true
@@ -112,6 +120,25 @@ func unknownDeclaration(d gateway.Declaration) bool {
 }
 func trusted(o gateway.Observation) bool {
 	return o.APIVersion == "v1" && o.Revision != nil && gateway.ValidVersion(*o.Revision) && o.Valid()
+}
+
+func (in Intent) matches(d gateway.Declaration) bool {
+	return in.Mapping.MappingID == d.Mapping.MappingID && in.BaseRevision == d.BaseRevision &&
+		(in.MappingVersion == "" || in.MappingVersion == d.MappingVersion) &&
+		canonical(in.Mapping) == canonical(d.Mapping)
+}
+
+// CandidateVersion scopes contrary facts from a pending write. Even a
+// matching declaration cannot prove acceptance on an incomplete list.
+func CandidateVersion(in Intent, o gateway.Observation) string {
+	if trusted(o) {
+		for _, d := range o.Mappings {
+			if in.matches(d) {
+				return d.MappingVersion
+			}
+		}
+	}
+	return ""
 }
 
 // Inspect correlates a single recorded logical version with a fresh view
@@ -129,14 +156,15 @@ func Inspect(in Intent, o gateway.Observation, previous *Evidence) Evidence {
 		return out
 	}
 	id := in.Mapping.MappingID
-	for _, d := range o.Mappings {
+	for i, d := range o.Mappings {
 		if d.Mapping.MappingID != id {
 			continue
 		}
-		if canonical(in.Mapping) != canonical(d.Mapping) || in.BaseRevision != d.BaseRevision || in.MappingVersion != "" && d.MappingVersion != in.MappingVersion {
+		if !in.matches(d) {
 			return out
 		}
 		out.Accepted = Yes
+		out.Declaration = &o.Mappings[i]
 		out.MappingVersion = d.MappingVersion
 		out.Phase = d.Phase
 		limited := unknownCoverage(o.Coverage) || unknownDeclaration(d)
@@ -280,11 +308,11 @@ func RestoreHistory(in Intent, h []History) (Evidence, bool) {
 // Contrary preserves individually correlated negative facts even when
 // the surrounding declaration list cannot establish presence or absence.
 func Contrary(i Intent, o gateway.Observation, prev Evidence) Evidence {
-	if !trusted(o) || i.MappingVersion == "" {
+	if i.MappingVersion == "" || !trusted(o) {
 		return prev
 	}
 	for _, d := range o.Mappings {
-		if d.MappingVersion != i.MappingVersion || d.BaseRevision != i.BaseRevision || canonical(d.Mapping) != canonical(i.Mapping) {
+		if !i.matches(d) {
 			continue
 		}
 		for _, ep := range d.Endpoints {

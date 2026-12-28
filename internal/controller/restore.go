@@ -22,22 +22,22 @@ func (v *responsibility) restorable(f mapping.Facts) bool {
 		f.Decisions[v.Mapping.MappingID] != "Allow" || o.Revision == nil || *o.Revision != f.Revision || !clearView(o) {
 		return false
 	}
-	ev := v.evidence(o)
-	if ev.Accepted != mapping.Yes || ev.EndpointMismatch || ev.Phase != "Stopped" {
+	return stoppedAndClear(v.evidence(o))
+}
+
+// Call only with a complete, risk-free observation. Verified deviations
+// remain visible until Restore, even after every actual rule is gone.
+func stoppedAndClear(ev mapping.Evidence) bool {
+	if ev.Accepted != mapping.Yes || ev.EndpointMismatch || ev.Phase != "Stopped" || ev.Declaration == nil ||
+		len(ev.Declaration.Waiting) != 0 || unresolved(ev.Declaration.Deviations) {
 		return false
 	}
-	for _, d := range o.Mappings {
-		if d.Mapping.MappingID != v.Mapping.MappingID {
-			continue
+	for _, ep := range ev.Declaration.Endpoints {
+		if ep.Runtime.Result != "Missing" {
+			return false
 		}
-		for _, ep := range d.Endpoints {
-			if ep.Runtime.Result != "Missing" {
-				return false
-			}
-		}
-		return true
 	}
-	return false
+	return true
 }
 
 func (v *responsibility) sameRestore(f mapping.Facts) bool {
@@ -45,10 +45,12 @@ func (v *responsibility) sameRestore(f mapping.Facts) bool {
 }
 func (v *responsibility) restored(base, version string) {
 	v.Base = base
-	v.accepted(version)
-	v.EndpointVersion = ""
+	if v.Mapping.AddressType != "Dynamic" {
+		v.EndpointVersion = ""
+	}
 	v.EvidenceGap = nil
 	v.History = nil
+	v.accepted(version)
 	v.Deviations = nil
 	v.Phase = ""
 }
@@ -56,10 +58,7 @@ func (v *responsibility) restored(base, version string) {
 // Retain the old version until the gateway proves acceptance under the
 // registered base. A pending delete may have raced the lost Restore.
 func (v *responsibility) resolveRestore(o gateway.Observation) {
-	op := v.Op
-	if op != nil && op.Kind == "Delete" {
-		op = v.CreateOp
-	}
+	op := v.originalWrite()
 	if op == nil || op.Kind != "Restore" || !op.Pending || o.Revision == nil || !v.currentVersion(*o.Revision) {
 		return
 	}
@@ -70,6 +69,7 @@ func (v *responsibility) resolveRestore(o gateway.Observation) {
 		}
 		op.Pending = false
 	} else if clearView(o) && gateway.Compare(*o.Revision, op.Expected) > 0 && mapping.Inspect(v.intent(), o, nil).Accepted == mapping.Yes {
+		op.Provisional = nil
 		op.Pending = false
 	}
 }

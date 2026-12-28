@@ -78,8 +78,14 @@ func (v *responsibility) evidence(o gateway.Observation) mapping.Evidence {
 func (v *responsibility) inspect(o gateway.Observation, eligible bool) mapping.Evidence {
 	v.resolveRestore(o)
 	result := v.evidence(o)
+	if op := v.originalWrite(); result.Accepted == mapping.Yes && v.Version == "" && op != nil && len(op.Provisional) != 0 {
+		// The first complete Create read must already respect contrary
+		// facts retained before the logical version was known.
+		v.accepted(result.MappingVersion)
+		result = v.evidence(o)
+	}
 	dynamic := v.Mapping.AddressType == "Dynamic"
-	if v.EvidenceGap != nil && result.CompleteSet {
+	if v.EvidenceGap != nil && (result.CompleteSet || clearView(o) && stoppedAndClear(result)) {
 		// A compacted negative could have belonged to any retained
 		// address. Require fresh proof before promoting a match.
 		gap := v.EvidenceGap
@@ -114,14 +120,10 @@ func (v *responsibility) inspect(o gateway.Observation, eligible bool) mapping.E
 			v.Op, v.CreateOp = v.CreateOp, nil
 			v.Op.Pending = false
 		}
-		for _, d := range o.Mappings {
-			if d.Mapping.MappingID == v.Mapping.MappingID {
-				if boundedDetail(d.Deviations) {
-					v.Deviations = d.Deviations
-				} else {
-					v.RiskUnknown = true
-				}
-			}
+		if boundedDetail(result.Declaration.Deviations) {
+			v.Deviations = result.Declaration.Deviations
+		} else {
+			v.RiskUnknown = true
 		}
 		v.mergeHistory(result, eligible && !v.Cleaning && v.EvidenceGap == nil)
 	}
@@ -159,6 +161,7 @@ func (v *responsibility) mergeHistory(result mapping.Evidence, eligible bool) {
 }
 
 func (v *responsibility) negative(o gateway.Observation) {
+	v.retainProvisional(o)
 	p := v.prior()
 	evidence := mapping.Contrary(p.Intent, o, p.Evidence)
 	if evidence.EndpointMismatch && v.Mapping.AddressType == "Direct" {

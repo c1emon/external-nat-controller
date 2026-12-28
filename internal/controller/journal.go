@@ -24,9 +24,10 @@ const purpose = "external-nat.clemon.icu/mapping"
 type restoreOrigin struct{ Term, Round string }
 
 type operation struct {
-	RestoreOrigin                                      *restoreOrigin `json:",omitempty"`
-	IsolatedBy                                         string         `json:",omitempty"`
-	Rechecked                                          bool           `json:",omitempty"`
+	Provisional                                        map[string]*provisionalEvidence `json:",omitempty"`
+	RestoreOrigin                                      *restoreOrigin                  `json:",omitempty"`
+	IsolatedBy                                         string                          `json:",omitempty"`
+	Rechecked                                          bool                            `json:",omitempty"`
 	ID, Term, Round, Kind, Expected, Outcome, Revision string
 	Pending                                            bool
 	Effects                                            []string
@@ -146,7 +147,7 @@ func (j journal) valid() bool {
 			return false
 		}
 		if v.Mapping.AddressType == "Dynamic" {
-			if v.EndpointVersion != "" && (!gateway.ValidVersion(v.EndpointVersion) || v.Version == "" || gateway.Compare(v.EndpointVersion, v.Version) < 0) {
+			if !v.validEndpointVersion() {
 				return false
 			}
 			for _, h := range v.History {
@@ -166,6 +167,9 @@ func (j journal) valid() bool {
 			return false
 		}
 		for _, op := range []*operation{v.Op, v.CreateOp} {
+			if op != nil && len(op.Provisional) > 0 && !v.validProvisional(op) {
+				return false
+			}
 			if op != nil && op.RestoreOrigin != nil && (op.Kind != "Restore" || !op.Rechecked || op.RestoreOrigin.Term == "" || op.RestoreOrigin.Round == "") {
 				return false
 			}

@@ -35,6 +35,7 @@ func (v *responsibility) withdraw(o gateway.Observation, exclusive bool) {
 	v.Op.Pending = false
 	if v.CreateOp != nil {
 		v.CreateOp.Pending = false
+		v.CreateOp.Provisional = nil
 	}
 	v.Cleaning = true
 	v.Withdrawn = true
@@ -111,6 +112,15 @@ func (v *responsibility) register(op *operation) (rollback func()) {
 }
 
 func (v *responsibility) accepted(version string) {
+	if v.Mapping.AddressType == "Dynamic" && gateway.Compare(v.EndpointVersion, version) < 0 {
+		v.EndpointVersion = ""
+	}
+	if op := v.originalWrite(); op != nil && op.Expected == v.Base {
+		if p := op.Provisional[version]; p != nil {
+			v.History, v.EvidenceGap = p.History, p.Gap
+		}
+		op.Provisional = nil
+	}
 	v.Version = version
 	v.Rejection = ""
 	v.RetryAfter = time.Time{}

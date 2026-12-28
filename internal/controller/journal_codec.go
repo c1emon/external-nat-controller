@@ -14,7 +14,8 @@ import (
 // Formats 1 and 2 use the same flat entry schema. In particular, adding
 // fields to a candidate must not silently change the recovery contract.
 type journalEntry struct {
-	EvidenceGap                       *time.Time     `json:",omitzero"` // format 3 only
+	// A non-nil zero time records overflow without a prior negative timestamp.
+	EvidenceGap                       *time.Time     `json:",omitempty"` // format 3 only
 	ModeChanged                       bool           `json:",omitempty"`
 	Unscoped                          bool           `json:",omitempty"`
 	Review                            *cleanupReview `json:",omitempty"`

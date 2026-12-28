@@ -110,7 +110,7 @@ func (r *record) attachSources(s *core.Secret) {
 		s.Annotations = make(map[string]string)
 	}
 	s.Annotations[sourceAnnotation] = string(raw)
-	if secretCapacity(s, 32768+len(r.Entries)*1536) != nil {
+	if secretCapacity(s, r.cleanupReserve()) != nil {
 		delete(s.Annotations, sourceAnnotation)
 	}
 }

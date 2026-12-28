@@ -115,6 +115,19 @@ func assess(s *api.NATMappingStatus) tally {
 	return t
 }
 
+// Only disclosed identities can resolve the width of a variable scope.
+// Anonymous cleanup and input-only rows count as listed, never as proof
+// of which alternative was selected.
+func capacityBounds(r mapping.Request, rows []api.Decision) (int64, int64) {
+	members := make(map[string]int, len(rows))
+	for _, d := range rows {
+		if d.MappingID != "" {
+			members[d.MappingID] = int(d.Index)
+		}
+	}
+	return r.CapacityBounds(members)
+}
+
 func summarize(s *api.NATMappingStatus, r mapping.Request) {
 	s.Summary = nil
 	if s.Reason == "ReferenceDenied" || s.Reason == "PolicyUnknown" || s.Reason == "Withdrawn" || r.App.DeletionTimestamp != nil {
@@ -130,7 +143,7 @@ func summarize(s *api.NATMappingStatus, r mapping.Request) {
 		// widths cannot be revalidated from an aggregate after revocation.
 		// Publish the reproducible lower bound in both passes. The actual
 		// plan count still gates admission and submission.
-		if low, high := r.CapacityBounds(s.Decisions); low < r.LogicalCount && r.LogicalCount < high {
+		if low, high := capacityBounds(r, s.Decisions); low < r.LogicalCount && r.LogicalCount < high {
 			r.LogicalCount, r.CountLowerBound = low, true
 		}
 		t.Unexpanded = max(0, r.LogicalCount-t.Listed)

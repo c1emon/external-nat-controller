@@ -10,8 +10,6 @@ func (v *responsibility) projectReason(d *api.Decision, f mapping.Facts) {
 	switch {
 	case d.Reason == "LocalDenied" || d.Reason == "UnsupportedProfile":
 		return
-	case v.Op != nil && v.Op.Pending:
-		d.Reason = "OperationUnknown"
 	case f.Reason != "":
 		d.Reason = f.Reason
 	case v.risky():

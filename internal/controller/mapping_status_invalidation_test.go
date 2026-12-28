@@ -38,7 +38,6 @@ func TestInvalidatePartialGatewayRevocation(t *testing.T) {
 					MultipleExternalEntries: []string{"Addresses"}}}
 			}
 			entries := make(map[string]*responsibility)
-			reservations := map[string]reservationStatus{}
 			for _, ch := range r.Choices {
 				o := ch.Options[0]
 				id := o.Mapping.MappingID
@@ -50,14 +49,14 @@ func TestInvalidatePartialGatewayRevocation(t *testing.T) {
 				case "established", "retained over limit":
 					entries[id] = &responsibility{Candidate: o, Base: "1", Version: "2"}
 				}
-				reservations[id] = reservationStatus{}
 			}
 			c.db["a"].Entries = entries
 			if len(entries) == 0 {
 				c.db = nil
 			}
 			c.input.Old = c.db.Prior("edge")
-			s := projectStatus(mapping.IndexRequest(r, c.input.Plans()), c.db, *f, true, reservations)
+			s := projectStatus(mapping.IndexRequest(r, c.input.Plans()), c.db, *f, true,
+				func(*mapping.Plan, *responsibility) reservationStatus { return reservationStatus{observed: true} })
 			for i := range s.Mappings {
 				m := &s.Mappings[i]
 				checked := "2026-01-02T00:00:00Z"

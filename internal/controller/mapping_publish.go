@@ -33,8 +33,8 @@ func (c *cycle) publishPlans(ctx context.Context, onPlans func(string, []mapping
 		r := q.Request
 		var status api.NATMappingStatus
 		if c.writeEnabled {
-			facts := reads.collect(ctx, c.Engine, r, q.Rows, c.db)
-			status = projectStatus(q, c.db, c.input.Facts, c.snap.Current, facts)
+			lookup := reads.forRequest(ctx, c.Engine, r, c.db)
+			status = projectStatus(q, c.db, c.input.Facts, c.snap.Current, lookup)
 			c.publicReviews(&status, r)
 		} else {
 			status = mapping.Public(r, q.Rows)

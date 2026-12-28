@@ -247,6 +247,10 @@ mappings:
 
 超限时优先保留全部存量、未决和清理记录。仅对无法安全展开或写入的新增部分使用资源级摘要，不按列表顺序挑选部分申请。摘要标明超限原因、限制、已列出数量、未展开数量及其是否仅为下界。例如 256 条原映射因新增协议变为 512 条，保留原 256 条，另报 256 条未展开。计数提前停止时只给可证明的下界，不能伪造精确总数。详见 [CLI 展示](operations.md#管理员操作入口)。
 
+资源级 `CapacityExceeded` 不覆盖仍获授权的逐项事实。创建被明确拒绝，且既无已接纳版本也无在途重试时，只保留决策、拒绝原因和 `Eligible=False`，不生成映射结果。重试未决时显示 `OperationUnknown`，恢复请求超大时保留已接纳版本。已绑定的 Claim 可单独显示本轮核实的回执。
+
+日志已标记清理或失效的条目，在 `decisions` 中仅显示获准的组索引、地址族、协议、原因和 `Eligible=False`，不列入 `mappings`。本轮新读到的 Claim 失效回执和另行授权的 `cleanupReviews` 仍按各自规则展示。无法完整展开时，按现有记录逐条复核授权，历史确认不能授予当前资格。前置撤权筛查只收窄旧结果，不能将剩余条目提升为 `Ready`。
+
 ## 映射结果与汇总
 
 `NATMapping.status.observedGeneration` 标记已核对的声明代次。`status.mappings[]` 每项对应一个逻辑映射，记录获准展示的组、族、模式、协议、端口、目标、`mappingID`、已知的 `mappingVersion` 和原因。Kubernetes 字段 `mappingID` 对应网关协议的 `mappingId`。

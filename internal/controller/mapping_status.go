@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"iter"
 	"reflect"
 	"slices"
 	"strings"
@@ -62,33 +63,45 @@ func unavailableReason(r mapping.Request) string {
 	return r.Reason
 }
 
+func (rec *record) statusEntry(id string) *responsibility {
+	if rec == nil || id == "" {
+		return nil
+	}
+	return rec.Entries[id]
+}
+
 // Only resolved, authorized choices may expose progress. In particular,
 // never reconstruct indices from old public status or journal iteration order.
-func cleaningChoice(r mapping.Request, ch mapping.Choice, rec *record) bool {
+func localCleaning(r mapping.Request, ch mapping.Choice, rec *record) (api.Decision, bool) {
 	if rec == nil || r.Reason != "" {
-		return false
+		return api.Decision{}, false
 	}
+	cleaning := false
 	for _, o := range ch.Options {
-		if v := rec.Entries[o.Mapping.MappingID]; v != nil && v.Cleaning {
-			return true
+		if v := rec.statusEntry(o.Mapping.MappingID); v != nil {
+			if v.Invalidated {
+				return cleanupDecision(ch.Decision(), true), true
+			}
+			cleaning = cleaning || v.Cleaning
 		}
 	}
 	if ch.Reason == "WaitingVIP" {
 		for _, v := range rec.Entries {
 			if v.Cleaning && ch.MissingTarget(r.Gateway, v.Candidate) {
-				return true
+				cleaning = true
+				break
 			}
 		}
 	}
-	return false
+	return cleanupDecision(ch.Decision(), false), cleaning
 }
 
 func inactiveStatus(r mapping.Request, reason string, rec *record) api.NATMappingStatus {
 	s := unavailableStatus(r.App, reason, rec)
 	if r.Reason == "" && (reason == "Withdrawn" || reason == "Cleaning") {
 		for _, ch := range r.Choices {
-			if cleaningChoice(r, ch, rec) {
-				s.Decisions = append(s.Decisions, api.Decision{Index: int32(ch.Index), Family: ch.Family, Protocol: ch.Protocol, Reason: "Cleaning", Eligible: "False"})
+			if d, ok := localCleaning(r, ch, rec); ok {
+				s.Decisions = append(s.Decisions, d)
 			}
 		}
 	}
@@ -163,104 +176,215 @@ func decisionOnly(reason string) bool {
 	return false
 }
 
-// Projection uses only this request's authorized plan and display facts.
-func projectStatus(q mapping.RequestPlan, db inventory, f mapping.Facts, current bool, reservations map[string]reservationStatus) api.NATMappingStatus {
-	r := q.Request
-	rec := db[string(r.App.UID)]
-	if reason := unavailableReason(r); reason != "" {
-		if reason == "CapacityExceeded" && r.App.DeletionTimestamp == nil {
-			return retainedStatus(r, rec, f)
-		}
-		return inactiveStatus(r, reason, rec)
-	}
-	s := api.NATMappingStatus{ObservedGeneration: r.App.Generation, Eligible: "Unknown"}
-	for _, p := range q.Rows {
-		d, choice, ok := p.DecisionFor(r)
-		if !ok || r.OverLimit && (rec == nil || rec.Entries[p.Mapping.MappingID] == nil) {
-			continue
-		}
-		s.Decisions = append(s.Decisions, d)
-		decision := &s.Decisions[len(s.Decisions)-1]
-		decision.Eligible = "Unknown"
-		switch {
-		case d.Reason == "WaitingVIP" && cleaningChoice(r, choice, rec):
-			*decision = api.Decision{Index: d.Index, Family: d.Family, Protocol: d.Protocol, Reason: "Cleaning", Eligible: "False"}
-			continue
-		case p.Reason == "Denied":
-			decision.Eligible = "False"
-			if rec == nil || rec.Entries[p.Mapping.MappingID] == nil || f.Decisions[p.Mapping.MappingID] != "Deny" {
+// A row is visible through the authorized plan, or through a retained
+// identity rechecked against the current request. Only a plan can grant
+// eligibility. Do not reconstruct truncated choices or read old status.
+type statusRow struct {
+	decision api.Decision
+	plan     *mapping.Plan
+	entry    *responsibility
+}
+
+func visibleRows(q mapping.RequestPlan, rec *record) iter.Seq[statusRow] {
+	return func(yield func(statusRow) bool) {
+		r := q.Request
+		limited := r.OverLimit || r.Reason == "CapacityExceeded"
+		ambiguous := map[string]int{}
+		for i := range q.Rows {
+			p := &q.Rows[i]
+			d, ch, ok := p.DecisionFor(r)
+			if !ok {
 				continue
 			}
-			decision.Reason = "LocalDenied"
-		case p.Reason == "UnsupportedProfile":
-			// A lost capability blocks writes but does not establish absence.
-			decision.Eligible = "False"
-		case decisionOnly(p.Reason):
-			decision.Eligible = "False"
-			continue
-		}
-		m := p.Mapping
-		reservation, observed := reservations[m.MappingID]
-		if prior := reservation.priorMode; prior != "" && prior != p.Reservation && p.Reservation != "" {
-			decision.ReservationMode = prior
-			decision.DesiredMode = p.Reservation
-			decision.Reason = "ReservationModeChangePending"
-		}
-		if rec == nil || rec.Entries[m.MappingID] == nil {
-			if reservation.reason != "" && decision.DesiredMode == "" {
-				decision.Reason = reservation.reason
+			id := p.Mapping.MappingID
+			v := rec.statusEntry(id)
+			if limited && (v == nil || q.ByID[id] != p) {
+				if p.Reason == "AmbiguousVIP" {
+					for _, o := range ch.Options {
+						if id := o.Mapping.MappingID; rec.statusEntry(id) != nil {
+							ambiguous[id] = ch.Index
+						}
+					}
+				}
+				continue
 			}
-			continue
-		}
-		v := rec.Entries[m.MappingID]
-		decision.MappingID = m.MappingID
-		decision.ReservationMode = v.Reservation
-		if v.Reservation == "Cooperative" && v.ReservationUID != "" {
-			decision.ClaimName = endpointName(v.Candidate)
-			decision.ClaimState = "Unknown"
-			switch {
-			case v.Invalidated:
-				decision.ClaimState = "Invalidated"
-			case v.Intent == "Release":
-				decision.ClaimState = "Releasing"
-			case observed && reservation.reason == "" && !v.Cleaning:
-				decision.ClaimState = "Reserved"
-			case reservation.reason == "ClaimPending":
-				decision.ClaimState = "Pending"
-			case strings.HasPrefix(reservation.reason, "ClaimRejected"):
-				decision.ClaimState = "Rejected"
+			if d.Reason == "WaitingVIP" {
+				if cleaning, ok := localCleaning(r, ch, rec); ok {
+					d = cleaning
+				}
+			}
+			if !yield(statusRow{decision: d, plan: p, entry: v}) {
+				return
 			}
 		}
-		if v.Cleaning || v.Invalidated {
-			*decision = api.Decision{Index: d.Index, Family: d.Family, Protocol: d.Protocol, Reason: "Cleaning", Eligible: "False"}
-			if v.Invalidated {
-				decision.Reason = "ClaimInvalidated"
-			}
-			continue
+
+		// A bounded plan can lack an ID even with choices, e.g. after
+		// another VIP appears or when a check is unavailable. Recheck
+		// only journal entries not represented by a unique plan row.
+		if !limited || rec == nil {
+			return
 		}
-		if v.Rejection != "" {
-			decision.Reason = v.Rejection
-			decision.Eligible = "False"
-			continue
-		}
-		reason := reservation.reason
-		ready := observed && reason == "" && eligible(q, v, f, current)
-		if ready {
-			decision.Eligible = "True"
-		}
-		v.projectReason(decision, f)
-		if reservation.showReason && decision.DesiredMode == "" && p.Reason != "Denied" {
-			decision.Reason = reason
-			if strings.HasPrefix(reason, "ClaimRejected") || reason == "ClaimInvalidated" {
-				decision.Eligible = "False"
+		var missing []string
+		for id := range rec.Entries {
+			if r.Reason != "" || q.ByID[id] == nil {
+				missing = append(missing, id)
 			}
 		}
-		x := v.mappingResult(p, f, *decision)
-		decision.Reason = x.Reason
-		s.Mappings = append(s.Mappings, x)
+		slices.Sort(missing)
+		for _, id := range missing {
+			v := rec.Entries[id]
+			ch, ok := rec.authorizedChoice(r, v)
+			if !ok {
+				continue
+			}
+			d := ch.Decision()
+			d.Reason = "CapacityExceeded"
+			if i, ok := ambiguous[id]; ok && i == ch.Index {
+				d.Reason = "AmbiguousVIP"
+			} else if v.Version != "" {
+				d.Reason = "Existing"
+			}
+			if !yield(statusRow{decision: d, entry: v}) {
+				return
+			}
+		}
+	}
+}
+
+func projectStatus(q mapping.RequestPlan, db inventory, f mapping.Facts, current bool, lookup reservationLookup) api.NATMappingStatus {
+	r := q.Request
+	rec := db[string(r.App.UID)]
+	if reason := unavailableReason(r); reason != "" && (reason != "CapacityExceeded" || r.App.DeletionTimestamp != nil) {
+		return inactiveStatus(r, reason, rec)
+	}
+	s := api.NATMappingStatus{ObservedGeneration: r.App.Generation}
+	for row := range visibleRows(q, rec) {
+		d, result := row.project(q, f, current, lookup)
+		s.Decisions = append(s.Decisions, d)
+		if result != nil {
+			s.Mappings = append(s.Mappings, *result)
+		}
 	}
 	decisionEligibility(&s)
+	if r.OverLimit || r.Reason == "CapacityExceeded" {
+		s.Reason = "CapacityExceeded"
+	}
 	return s
+}
+
+func cleanupDecision(d api.Decision, invalidated bool) api.Decision {
+	reason := "Cleaning"
+	if invalidated {
+		reason = "ClaimInvalidated"
+	}
+	return api.Decision{Index: d.Index, Family: d.Family, Protocol: d.Protocol, Reason: reason, Eligible: "False"}
+}
+
+func (v *responsibility) rejectedCreate() bool {
+	return v.Rejection != "" && v.Version == "" && (v.Op == nil || !v.Op.Pending)
+}
+
+// The journal can downgrade a prior publication before a fresh read.
+// A retry can still carry an earlier rejection. A rejected Restore
+// does not remove the accepted version. The bool permits a result.
+func (v *responsibility) journalDecision(d api.Decision) (api.Decision, bool) {
+	switch {
+	case v == nil:
+		return d, true
+	case v.Cleaning || v.Invalidated:
+		return cleanupDecision(d, v.Invalidated), false
+	case v.Op != nil && v.Op.Pending:
+		d.Reason, d.Eligible = "OperationUnknown", "Unknown"
+	case v.Rejection != "":
+		d.Reason, d.Eligible = v.Rejection, "False"
+		return d, !v.rejectedCreate()
+	}
+	return d, true
+}
+
+func (row statusRow) project(q mapping.RequestPlan, f mapping.Facts, current bool, lookup reservationLookup) (api.Decision, *api.MappingResult) {
+	d, p, v := row.decision, row.plan, row.entry
+	if d.Reason == "Cleaning" {
+		return d, nil
+	}
+	d.Eligible = "Unknown"
+	switch {
+	case d.Reason == "Denied":
+		d.Eligible = "False"
+		if v == nil || f.Decisions[v.Mapping.MappingID] != "Deny" {
+			return d, nil
+		}
+		d.Reason = "LocalDenied"
+	case d.Reason == "UnsupportedProfile":
+		// A lost capability blocks writes but does not establish absence.
+		d.Eligible = "False"
+	case decisionOnly(d.Reason):
+		d.Eligible = "False"
+		return d, nil
+	}
+	if v == nil && (p == nil || p.Mapping.MappingID == "") {
+		return d, nil
+	}
+
+	var fact reservationStatus
+	if lookup != nil {
+		fact = lookup(p, v)
+	}
+	var desired string
+	if p != nil {
+		desired = p.Reservation
+	} else {
+		desired = q.Policy.ReservationMode(v.Owner.Class)
+	}
+	if fact.priorMode != "" && fact.priorMode != desired && desired != "" {
+		d.ReservationMode, d.DesiredMode = fact.priorMode, desired
+		d.Reason = "ReservationModeChangePending"
+	}
+	if v == nil {
+		if fact.reason != "" && d.DesiredMode == "" {
+			d.Reason = fact.reason
+		}
+		return d, nil
+	}
+
+	d.MappingID, d.ReservationMode = v.Mapping.MappingID, v.Reservation
+	if v.Reservation == "Cooperative" && v.ReservationUID != "" {
+		d.ClaimName = endpointName(v.Candidate)
+		d.ClaimState = claimState(v, fact)
+	}
+	if p != nil && fact.observed && fact.reason == "" && eligible(q, v, f, current) {
+		d.Eligible = "True"
+	}
+	v.projectReason(&d, f)
+	showClaim := v.Reservation == "Cooperative" || fact.claimAccess && strings.HasPrefix(fact.reason, "Claim")
+	if showClaim && fact.reason != "" && d.DesiredMode == "" && d.Reason != "LocalDenied" {
+		d.Reason = fact.reason
+		if strings.HasPrefix(fact.reason, "ClaimRejected") || fact.reason == "ClaimInvalidated" {
+			d.Eligible = "False"
+		}
+	}
+	d, showResult := v.journalDecision(d)
+	if !showResult {
+		return d, nil
+	}
+	result := v.mappingResult(f, d)
+	d.Reason = result.Reason
+	return d, &result
+}
+
+func claimState(v *responsibility, fact reservationStatus) string {
+	switch {
+	case v.Intent == "Release":
+		return "Releasing"
+	case fact.observed && fact.reason == "":
+		return "Reserved"
+	case fact.reason == "ClaimPending":
+		return "Pending"
+	case strings.HasPrefix(fact.reason, "ClaimRejected"):
+		return "Rejected"
+	default:
+		return "Unknown"
+	}
 }
 
 func decisionEligibility(s *api.NATMappingStatus) {
@@ -273,8 +397,8 @@ func decisionEligibility(s *api.NATMappingStatus) {
 	}
 }
 
-func (v *responsibility) mappingResult(p mapping.Plan, f mapping.Facts, decision api.Decision) api.MappingResult {
-	m := p.Mapping
+func (v *responsibility) mappingResult(f mapping.Facts, decision api.Decision) api.MappingResult {
+	m := v.Mapping
 	prior := v.prior()
 	evidence := mapping.Inspect(prior.Intent, f.Observation, &prior.Evidence)
 	x := api.MappingResult{
@@ -362,37 +486,4 @@ func (v *responsibility) mappingResult(p mapping.Plan, f mapping.Facts, decision
 	}
 
 	return x
-}
-
-// No choice list survived the expansion or byte budget. Revalidate the
-// concrete identity of every retained item, never use prior public rows as
-// authority and never infer new eligibility from historical evidence.
-func retainedStatus(r mapping.Request, rec *record, f mapping.Facts) api.NATMappingStatus {
-	s := unavailableStatus(r.App, "CapacityExceeded", rec)
-	if rec == nil {
-		return s
-	}
-	ids := make([]string, 0, len(rec.Entries))
-	for id := range rec.Entries {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	for _, id := range ids {
-		v := rec.Entries[id]
-		c, ok := rec.authorizedChoice(r, v)
-		if !ok {
-			continue
-		}
-		d := api.Decision{Index: int32(c.Index), MappingID: id, Family: c.Family, Protocol: c.Protocol,
-			TargetAddress: c.TargetAddress, ExternalAddress: c.ExternalAddress, ExternalPort: int32(c.ExternalPort), TargetPort: int32(c.TargetPort),
-			Eligible: "Unknown", ReservationMode: v.Reservation, Reason: "CapacityExceeded"}
-		if v.Cleaning || v.Invalidated {
-			d.Eligible, d.Reason = "False", "Cleaning"
-		} else {
-			v.projectReason(&d, f)
-			s.Mappings = append(s.Mappings, v.mappingResult(mapping.Plan{Candidate: v.Candidate}, f, d))
-		}
-		s.Decisions = append(s.Decisions, d)
-	}
-	return s
 }

@@ -1,7 +1,5 @@
 package mapping
 
-import api "external-nat.clemon.icu/controller/api/v1alpha1"
-
 func scopeWidth(choices []Choice) int {
 	n := 1
 	for n < len(choices) && choices[0].scope != nil && choices[n].scope == choices[0].scope {
@@ -71,18 +69,12 @@ func (r Request) WithPlanCounts(plans []Plan) Request {
 	return IndexRequest(r, plans).Request
 }
 
-// CapacityBounds describes the widths independently reproducible from
-// authorized choices and retained decisions. It is for display only. A
-// selected Direct slot has width one, DNAT uses all authorized members.
-func (r Request) CapacityBounds(rows []api.Decision) (int64, int64) {
+// CapacityBounds computes the possible widths from authorized choices
+// and known mapping IDs with their declaration indices. Direct has width
+// one, DNAT uses all authorized members. This never grants admission.
+func (r Request) CapacityBounds(members map[string]int) (int64, int64) {
 	if len(r.Choices) == 0 {
 		return r.LogicalCount, r.LogicalCount
-	}
-	shown := make(map[string]int32, len(rows))
-	for _, d := range rows {
-		if d.MappingID != "" {
-			shown[d.MappingID] = d.Index
-		}
 	}
 	low, high := int64(len(r.Choices)), int64(len(r.Choices))
 	for choices := r.Choices; len(choices) > 0; {
@@ -97,7 +89,7 @@ func (r Request) CapacityBounds(rows []api.Decision) (int64, int64) {
 		mode := ""
 		for _, ch := range scope {
 			for _, o := range ch.Options {
-				if i, ok := shown[o.Mapping.MappingID]; ok && i == int32(ch.Index) {
+				if i, ok := members[o.Mapping.MappingID]; ok && i == ch.Index {
 					mode = o.Mapping.Mode
 				}
 			}

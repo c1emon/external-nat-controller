@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"strings"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/mapping"
@@ -26,52 +25,37 @@ func (s *statusReads) forget(c mapping.Candidate) {
 }
 
 type reservationStatus struct {
-	priorMode, reason string
-	showReason        bool
+	priorMode, reason     string
+	observed, claimAccess bool
 }
 
-func (s *statusReads) collect(ctx context.Context, e *Engine, r mapping.Request, plans []mapping.Plan, db inventory) map[string]reservationStatus {
-	if unavailableReason(r) != "" {
-		return nil
-	}
-	out := make(map[string]reservationStatus)
-	rec := db[string(r.App.UID)]
+// Read only after projection has established the row's visibility. The
+// callback is scoped to this request because preparation can change the
+// inventory between requests in the same publication.
+type reservationLookup func(*mapping.Plan, *responsibility) reservationStatus
+
+func (s *statusReads) forRequest(ctx context.Context, e *Engine, r mapping.Request, db inventory) reservationLookup {
 	var modes map[string]string
-	for _, p := range plans {
-		id := p.Mapping.MappingID
-		if _, _, ok := p.DecisionFor(r); !ok || id == "" || decisionOnly(p.Reason) {
-			continue
-		}
-		var v *responsibility
-		if rec != nil {
-			v = rec.Entries[id]
-		}
-		if r.OverLimit && v == nil {
-			continue
-		}
-		var fact reservationStatus
+	return func(p *mapping.Plan, v *responsibility) reservationStatus {
 		if v != nil {
-			fact.priorMode = v.Reservation
-			// Device rejection and the LB's receipt for an already bound
-			// shared Claim are independent facts.
-			if !v.Cleaning && !v.Invalidated && (v.Rejection == "" || v.Reservation == "Cooperative" && v.ReservationUID != "") {
+			fact := reservationStatus{priorMode: v.Reservation, claimAccess: e.ClaimAccess}
+			// A device rejection and a receipt for an already bound shared
+			// Claim are independent facts.
+			if !v.Cleaning && !v.Invalidated && (!v.rejectedCreate() || v.Reservation == "Cooperative" && v.ReservationUID != "") {
 				fact.reason = s.existing(ctx, e, v)
-				fact.showReason = fact.reason != "" && (v.Reservation == "Cooperative" || e.ClaimAccess && strings.HasPrefix(fact.reason, "Claim"))
+				fact.observed = true
 			}
-		} else {
-			// Preparation mutates the inventory between requests. Never
-			// carry this display-only index into a later collect or write.
-			if modes == nil {
-				modes = db.reservationModes()
-			}
-			fact.priorMode = modes[endpointName(p.Candidate)]
-			if p.Action == mapping.Add && p.Reason != "Denied" && (fact.priorMode == "" || fact.priorMode == p.Reservation) {
-				fact = s.addition(ctx, e, r, p, db)
-			}
+			return fact
 		}
-		out[id] = fact
+		if modes == nil {
+			modes = db.reservationModes()
+		}
+		prior := modes[endpointName(p.Candidate)]
+		if p.Action == mapping.Add && (prior == "" || prior == p.Reservation) {
+			return s.addition(ctx, e, r, *p, db)
+		}
+		return reservationStatus{priorMode: prior}
 	}
-	return out
 }
 
 func (s *statusReads) existing(ctx context.Context, e *Engine, v *responsibility) string {

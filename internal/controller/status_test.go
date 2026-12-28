@@ -23,7 +23,7 @@ func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping
 	if e.Store != nil {
 		reads.snap = e.Read(ctx)
 	}
-	return projectStatus(mapping.IndexRequest(r, plans), db, f, current, reads.collect(ctx, e, r, plans, db))
+	return projectStatus(mapping.IndexRequest(r, plans), db, f, current, reads.forRequest(ctx, e, r, db))
 }
 
 type statusUpdate struct {

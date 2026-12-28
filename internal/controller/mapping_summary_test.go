@@ -95,7 +95,6 @@ func TestMappingCapacityProjection(t *testing.T) {
 
 func TestWaitingProjection(t *testing.T) {
 	_, _, v := existingMapping()
-	p := mapping.Plan{Candidate: v.Candidate}
 	d := api.Decision{Eligible: "True", Reason: "Existing"}
 	rev := "3"
 	o := gateway.Observation{Header: gateway.Header{APIVersion: "v1", Revision: &rev}, Coverage: gateway.Coverage{Declarations: true, Runtime: true, Risks: true},
@@ -105,7 +104,7 @@ func TestWaitingProjection(t *testing.T) {
 	for _, reason := range []string{"CapacityExceeded", "AdminConflict", "untrusted-device-detail"} {
 		row.Reasons = []string{reason}
 		row.Waiting = []gateway.Waiting{{Address: v.Mapping.ExternalAddress, Reason: reason}}
-		x := v.mappingResult(p, mapping.Facts{Revision: rev, Observation: o}, d)
+		x := v.mappingResult(mapping.Facts{Revision: rev, Observation: o}, d)
 		if len(x.Endpoints) != 0 || len(x.Waiting) != 1 || x.Waiting[0].Address != v.Mapping.ExternalAddress {
 			t.Fatal("waiting lost or attempted")
 		}
@@ -122,12 +121,12 @@ func TestWaitingProjection(t *testing.T) {
 		}
 	}
 	row.MappingVersion = rev
-	x := v.mappingResult(p, mapping.Facts{Revision: rev, Observation: o}, d)
+	x := v.mappingResult(mapping.Facts{Revision: rev, Observation: o}, d)
 	if len(x.Waiting) > 0 {
 		t.Fatal("joined a different version")
 	}
 	o.Mappings = nil
-	x = v.mappingResult(p, mapping.Facts{Revision: rev, Observation: o}, d)
+	x = v.mappingResult(mapping.Facts{Revision: rev, Observation: o}, d)
 	s := api.NATMappingStatus{Mappings: []api.MappingResult{x}}
 	summarize(&s, mapping.Request{App: &api.NATMapping{}})
 	mappingReady(&api.NATMapping{}, &s)
@@ -148,7 +147,7 @@ func TestHistoricalSummaryIsNotReady(t *testing.T) {
 		Entry: mapping.Entry{AppliedAt: time.Unix(1, 0), CheckedAt: time.Unix(2, 0), Commit: mapping.Yes, Runtime: mapping.Yes}}}
 	check := func(count int64) {
 		t.Helper()
-		x := v.mappingResult(mapping.Plan{Candidate: v.Candidate}, mapping.Facts{Reason: "GatewayUnknown"}, api.Decision{Reason: "GatewayUnknown", Eligible: "Unknown"})
+		x := v.mappingResult(mapping.Facts{Reason: "GatewayUnknown"}, api.Decision{Reason: "GatewayUnknown", Eligible: "Unknown"})
 		s := assess(&api.NATMappingStatus{Mappings: []api.MappingResult{x}})
 		if s.Confirmed != count || s.State != "Degraded" || x.Endpoints[0].RuntimeVerified == "True" {
 			t.Fatal("lost or promoted historical evidence", s)

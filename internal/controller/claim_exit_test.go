@@ -56,7 +56,7 @@ func orphanedRelease(t *testing.T) (*Engine, *VIPReservationClaim) {
 	v.Cleaning = true
 	v.withdraw(gateway.Observation{}, true)
 	must(t, e.persist(ctx, r))
-	must(t, e.handoffReservation(ctx, db, r, v, gateway.Observation{}, nil))
+	must(t, e.handoffReservation(ctx, db, r, v, gateway.Observation{}, yieldReference, nil))
 	x, err := e.lookupClaim(ctx, p.Candidate)
 	must(t, err)
 	if x == nil {
@@ -67,7 +67,7 @@ func orphanedRelease(t *testing.T) (*Engine, *VIPReservationClaim) {
 		t.Fatal("release marker alone must not complete handoff")
 	}
 	w := &claimExitWriter{Writer: e.Writer}
-	_ = withTestWriter(e, w).handoffReservation(ctx, db, r, v, gateway.Observation{}, nil)
+	_ = withTestWriter(e, w).handoffReservation(ctx, db, r, v, gateway.Observation{}, yieldReference, nil)
 	if !w.lostRelease {
 		t.Fatal("Release did not reach the API server")
 	}
@@ -75,7 +75,7 @@ func orphanedRelease(t *testing.T) (*Engine, *VIPReservationClaim) {
 	must(t, err)
 	r = db[string(a.UID)]
 	if v = r.Entries[p.Mapping.MappingID]; v != nil {
-		must(t, e.handoffReservation(ctx, db, r, v, gateway.Observation{}, nil))
+		must(t, e.handoffReservation(ctx, db, r, v, gateway.Observation{}, yieldReference, nil))
 	}
 	x, err = e.lookupClaim(ctx, p.Candidate)
 	must(t, err)

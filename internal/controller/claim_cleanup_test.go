@@ -52,7 +52,7 @@ func TestClaimDeniedUpdateAllowsDeviceCleanup(t *testing.T) {
 				pending.Cleaning = true
 				pending.withdraw(gateway.Observation{}, true)
 				must(t, e.persist(ctx, r))
-				must(t, e.handoffReservation(ctx, db, r, pending, gateway.Observation{}, nil))
+				must(t, e.handoffReservation(ctx, db, r, pending, gateway.Observation{}, yieldReference, nil))
 			}
 			if stage == "broken-marker" {
 				y, err := e.lookupClaim(ctx, q.Candidate)

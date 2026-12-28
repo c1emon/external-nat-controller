@@ -94,7 +94,7 @@ func sameReservationIdentity(a, b *responsibility) bool {
 		a.RequestID == b.RequestID && a.RequestGeneration == b.RequestGeneration && a.Intent == b.Intent
 }
 
-func (db inventory) handoff(v *responsibility) (shared, safe bool) {
+func (db inventory) handoff(v *responsibility) (peers []*responsibility, safe bool) {
 	name := endpointName(v.Candidate)
 	for _, r := range db {
 		for _, other := range r.Entries {
@@ -102,7 +102,7 @@ func (db inventory) handoff(v *responsibility) (shared, safe bool) {
 				continue
 			}
 			if affectsEndpoint(other, name) {
-				return false, false
+				return nil, false
 			}
 			if endpointName(other.Candidate) != name {
 				continue
@@ -110,10 +110,10 @@ func (db inventory) handoff(v *responsibility) (shared, safe bool) {
 			// The other journal remains authoritative even if its gateway is
 			// offline or its operation is pending. Never issue Release here.
 			if other.Creating || other.Reservation == "Cooperative" && other.ReservationUID == "" || !sameReservationIdentity(other, v) {
-				return false, false
+				return nil, false
 			}
-			shared = true
+			peers = append(peers, other)
 		}
 	}
-	return shared, true
+	return peers, true
 }

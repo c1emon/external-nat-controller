@@ -107,14 +107,23 @@ func TestClaimReserveRenewReceipt(t *testing.T) {
 	engine.claimSynced.Store(false)
 	// Exercise a full handoff decision after withdrawal, while GET is
 	// available but the watch is not synchronized.
-	must(t, engine.handoffReservation(ctx, db, r, v, gateway.Observation{}, current))
+	must(t, engine.handoffReservation(ctx, db, r, v, gateway.Observation{}, carryRenewal, current))
 	if denied.attempts != 0 || v.RenewID != "" {
 		t.Fatal("started renewal before watch synchronization")
 	}
 	engine.claimSynced.Store(true)
-	must(t, engine.handoffReservation(ctx, db, r, v, gateway.Observation{}, current))
+	if err := engine.handoffReservation(ctx, db, r, v, gateway.Observation{}, carryRenewal, nil); err != errSync || denied.attempts != 0 || v.RenewID != "" {
+		t.Fatal("missing write check must neither start renewal nor imply withdrawal")
+	}
+	checks := 0
+	stale := func() bool { checks++; return checks == 1 }
+	if err := engine.handoffReservation(ctx, db, r, v, gateway.Observation{}, carryRenewal, stale); err != errSync || denied.attempts != 0 || v.RenewID == "" {
+		t.Fatal("lost renewal intent or dispatched after dependencies changed")
+	}
+	staged := v.RenewID
+	must(t, engine.handoffReservation(ctx, db, r, v, gateway.Observation{}, carryRenewal, current))
 	retry := v.RenewID
-	if denied.attempts != 1 || retry == "" || !v.Invalidated || v.RequestID != id {
+	if denied.attempts != 1 || retry == "" || retry != staged || !v.Invalidated || v.RequestID != id {
 		t.Fatal("lost renewal after rejected update")
 	}
 	db, err = e.recover(ctx)

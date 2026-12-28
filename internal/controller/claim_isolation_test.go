@@ -96,7 +96,7 @@ func TestClaimIsolationSharedEndpoint(t *testing.T) {
 	v.withdraw(gateway.Observation{}, true)
 	must(t, e.persist(ctx, r))
 	for range 2 {
-		must(t, e.handoffReservation(ctx, db, r, v, gateway.Observation{}, nil))
+		must(t, e.handoffReservation(ctx, db, r, v, gateway.Observation{}, yieldReference, nil))
 	}
 	db, err = e.recover(ctx)
 	must(t, err)

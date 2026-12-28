@@ -89,17 +89,17 @@ func (e *Engine) bindClaim(ctx context.Context, r *record, v *responsibility, ob
 	return nil
 }
 
-// After all dependencies are marked and the last original entry is
-// withdrawn, renew a still wanted endpoint without inheriting its status.
-func (e *Engine) renewClaim(ctx context.Context, r *record, v *responsibility, current func() bool) error {
+// Re-read independently of the election. A delayed update can already
+// have committed, in which case only exact renewal correlation may bind it.
+func (e *Engine) renewClaim(ctx context.Context, r *record, v *responsibility, revalidate func() bool) error {
 	x, err := e.lookupClaim(ctx, v.Candidate)
 	if err != nil || !e.ownsClaim(x) || !v.readyForRenewal() || v.Requester != e.Controller ||
 		!e.canReserve(ctx, v.Candidate, v.Service) || x.DeletionTimestamp != nil || releasing(x) ||
 		x.Annotations[termKey] != e.writer.term || !x.hasOnlyNATFinalizer() || string(x.UID) != v.ReservationUID {
 		return nil
 	}
-	if v.matchesClaim(x) {
-		if !claimConfirmed(x, "Invalidated") {
+	if x.Spec.RequestID == v.RequestID {
+		if v.lastClaimAction(x, r.Gateway, e.writer.term, carryRenewal) != renewReserve {
 			return nil
 		}
 		if v.stageRenewal() {
@@ -107,7 +107,7 @@ func (e *Engine) renewClaim(ctx context.Context, r *record, v *responsibility, c
 				return err
 			}
 		}
-		if !current() {
+		if !revalidate() {
 			return errSync
 		}
 		x.Spec.RequestID = v.RenewID

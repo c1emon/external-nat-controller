@@ -203,7 +203,7 @@ func TestMultipleEntriesClaimHandoff(t *testing.T) {
 		v.withdraw(gateway.Observation{}, true)
 		must(t, e.persist(ctx, r))
 		for attempt := 0; attempt < 2 && r.Entries[q.Mapping.MappingID] != nil; attempt++ {
-			must(t, e.handoffReservation(ctx, db, r, v, gateway.Observation{}, nil))
+			must(t, e.handoffReservation(ctx, db, r, v, gateway.Observation{}, yieldReference, nil))
 		}
 		reload()
 		if db[q.Owner.MappingUID].Entries[q.Mapping.MappingID] != nil {

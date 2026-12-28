@@ -68,10 +68,10 @@ func (c *cycle) offlineExit(ctx context.Context) (bool, error) {
 		r := c.db[string(a.UID)]
 		if r != nil {
 			for _, v := range r.Entries {
-				if v.Reservation != "Cooperative" || !v.Withdrawn || !v.Cleaning || v.Base != "" || v.Version != "" || v.Op != nil || v.CreateOp != nil || v.Review != nil || v.risky() || v.Creating || v.Invalidated && !v.ModeChanged && a.DeletionTimestamp == nil {
+				if !v.canExitOffline(a) {
 					continue
 				}
-				if err := c.handoffReservation(ctx, c.db, r, v, gateway.Observation{}, nil); err != nil {
+				if err := c.handoffReservation(ctx, c.db, r, v, gateway.Observation{}, yieldReference, nil); err != nil {
 					return false, err
 				}
 			}
@@ -243,72 +243,24 @@ func (c *cycle) exit(ctx context.Context, f mapping.Facts) error {
 			if !v.Withdrawn || v.Review != nil && v.Review.ConfirmedBy != "" && !v.Review.Reported {
 				continue
 			}
-			if v.Invalidated && !v.ModeChanged {
-				if receivers == nil {
-					receivers = c.renewalReceivers(f)
-				}
-				receiver := receivers[endpointName(v.Candidate)]
-				if receiver == v || receiver == nil && c.awaitSelection(ctx, r, v, f) {
-					continue
-				}
+			if receivers == nil && v.Invalidated && !v.ModeChanged {
+				receivers = c.renewalReceivers(f)
 			}
-			if err := c.handoffReservation(ctx, c.db, r, v, f.Observation, nil); err != nil {
+			if c.renewalDemand(ctx, r, v, f, receivers) != yieldReference {
+				continue
+			}
+			if err := c.handoffReservation(ctx, c.db, r, v, f.Observation, yieldReference, nil); err != nil {
 				return err
 			}
 		}
 	}
 	current := func() bool { return c.writeCurrent(ctx) && c.sameRecords(ctx, c.db) }
 	for _, v := range receivers {
-		if err := c.handoffReservation(ctx, c.db, c.db[v.Owner.MappingUID], v, f.Observation, current); err != nil {
+		if err := c.handoffReservation(ctx, c.db, c.db[v.Owner.MappingUID], v, f.Observation, carryRenewal, current); err != nil {
 			return err
 		}
 	}
 	return c.finishGateway(ctx, c.batch.Gateway, c.db)
-}
-
-// A freeze blocks writes, not continued demand. Recompute selection after
-// withdrawal, when the old device declarations no longer compete.
-func (c *cycle) renewalReceivers(f mapping.Facts) map[string]*responsibility {
-	receivers := map[string]*responsibility{}
-	if !c.snap.Current {
-		return receivers
-	}
-	in := c.input
-	in.Old, in.Facts, in.Now = c.db.Prior(c.batch.Name), f, time.Now()
-	plans, requests := in.PlanRequests(c.requestFits)
-	for _, p := range plans {
-		if !p.Selected || p.Reservation != "Cooperative" {
-			continue
-		}
-		r := c.db[p.Owner.MappingUID]
-		q := requests[p.Owner.MappingUID]
-		if q.App == nil || !started(q.App, r) || r.Gateway != c.batch.Name {
-			continue
-		}
-		v := r.Entries[p.Mapping.MappingID]
-		if v == nil || v.Owner != p.Owner || v.Service != target(q.App) || !v.readyForRenewal() {
-			continue
-		}
-		key := endpointName(v.Candidate)
-		if prev := receivers[key]; prev == nil || v.Mapping.MappingID < prev.Mapping.MappingID {
-			receivers[key] = v
-		}
-	}
-	return receivers
-}
-
-// A cleaning peer can itself block selection. Missing checks and temporary
-// read failures also cannot prove that a still-covered entry was withdrawn.
-// Waiting preserves a reference only, never a previous selection or receipt.
-func (c *cycle) awaitSelection(ctx context.Context, r *record, v *responsibility, f mapping.Facts) bool {
-	q := c.request(r.AppUID)
-	if q.App == nil || !started(q.App, r) || target(q.App) != v.Service ||
-		c.snap.Policy != nil && c.snap.Policy.ReservationMode(v.Owner.Class) != "Cooperative" ||
-		c.input.Invalid(q, mapping.Prior{Candidate: v.Candidate}) || f.Decisions[v.Mapping.MappingID] == "Deny" {
-		return false
-	}
-	x, err := c.lookupClaim(ctx, v.Candidate)
-	return err != nil || x == nil || x.DeletionTimestamp == nil && x.Spec.Intent == "Reserve" && !releasing(x)
 }
 
 func (c *cycle) preparePlan(ctx context.Context, a *api.NATMapping, p mapping.Plan, slots int64) error {

@@ -62,7 +62,7 @@ func TestClaimHandoffFencesDelayedRemoval(t *testing.T) {
 	// A delegates to B. Hold the actual outgoing A update past its timeout.
 	ra := db[string(a.UID)]
 	w := &delayJournalUpdate{Writer: e.Writer, key: client.ObjectKeyFromObject(ra.secret)}
-	err = withTestWriter(e, w).handoffReservation(ctx, db, ra, ra.Entries[p.Mapping.MappingID], gateway.Observation{}, nil)
+	err = withTestWriter(e, w).handoffReservation(ctx, db, ra, ra.Entries[p.Mapping.MappingID], gateway.Observation{}, yieldReference, nil)
 	if !errors.Is(err, errSync) || w.pending == nil {
 		t.Fatal("missing delayed A update")
 	}
@@ -76,7 +76,7 @@ func TestClaimHandoffFencesDelayedRemoval(t *testing.T) {
 	db, err = e.recover(ctx)
 	must(t, err)
 	rb := db[string(b.UID)]
-	must(t, e.handoffReservation(ctx, db, rb, rb.Entries[q.Mapping.MappingID], gateway.Observation{}, nil))
+	must(t, e.handoffReservation(ctx, db, rb, rb.Entries[q.Mapping.MappingID], gateway.Observation{}, yieldReference, nil))
 	if err := e.Client.Update(ctx, w.pending); !apierrors.IsConflict(err) {
 		t.Fatalf("API server must reject delayed A removal, got %v", err)
 	}
@@ -90,7 +90,7 @@ func TestClaimHandoffFencesDelayedRemoval(t *testing.T) {
 		t.Fatal("A must remain responsible for the original Reserve")
 	}
 	for range 2 {
-		must(t, e.handoffReservation(ctx, db, ra, v, gateway.Observation{}, nil))
+		must(t, e.handoffReservation(ctx, db, ra, v, gateway.Observation{}, yieldReference, nil))
 	}
 	after, err := e.lookupClaim(ctx, p.Candidate)
 	must(t, err)
@@ -137,7 +137,7 @@ func TestClaimHandoffFencesDelayedAddition(t *testing.T) {
 			v.Cleaning = true
 			v.withdraw(gateway.Observation{}, true)
 			must(t, e.persist(ctx, r))
-			must(t, e.handoffReservation(ctx, db, r, v, gateway.Observation{}, nil))
+			must(t, e.handoffReservation(ctx, db, r, v, gateway.Observation{}, yieldReference, nil))
 			if skip == 0 {
 				// A late preparation can land but has no reference or dispatch authority.
 				must(t, e.Client.Update(ctx, w.pending))
@@ -147,7 +147,7 @@ func TestClaimHandoffFencesDelayedAddition(t *testing.T) {
 			db, err = e.recover(ctx)
 			must(t, err)
 			r = db[string(a.UID)]
-			must(t, e.handoffReservation(ctx, db, r, r.Entries[p.Mapping.MappingID], gateway.Observation{}, nil))
+			must(t, e.handoffReservation(ctx, db, r, r.Entries[p.Mapping.MappingID], gateway.Observation{}, yieldReference, nil))
 			x, err := e.lookupClaim(ctx, p.Candidate)
 			must(t, err)
 			if len(r.Entries) != 0 || len(db[string(b.UID)].Entries) != 0 || x == nil || !v.handedOff(x, g.Name) {

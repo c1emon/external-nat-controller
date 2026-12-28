@@ -43,6 +43,30 @@ func (v *responsibility) risky() bool {
 	return v.Unscoped || v.RiskUnknown || len(v.ScopedRisk) > 0 || len(v.Risks) > 0 || unresolved(v.Deviations)
 }
 
+// A rejected Create retains its reservation and backoff. Only a subsequent
+// explicit check denial can retire a preparation with no device exposure.
+func (v *responsibility) deniedPreparation(f mapping.Facts) bool {
+	if v.Cleaning || v.Creating || v.Base != "" || v.Version != "" || v.Op != nil || v.CreateOp != nil ||
+		v.Review != nil || v.risky() || f.Reason != "" || f.InvalidatedRead || !gateway.ValidVersion(f.Revision) ||
+		f.Decisions[v.Mapping.MappingID] != "Deny" || !gatewayProtectionActive(f.Status.Protection) {
+		return false
+	}
+	for _, o := range []*gateway.Observation{&f.Observation, f.Additional} {
+		if o == nil {
+			continue
+		}
+		if o.Revision == nil || *o.Revision != f.Revision || !clearView(*o) || !gatewayProtectionActive(o.Protection) {
+			return false
+		}
+		for _, d := range o.Mappings {
+			if d.Mapping.MappingID == v.Mapping.MappingID {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // Bound growth after write-ahead registration: two version strings, one
 // risk set, protocol-enumerated effects, timestamps and journal overhead.
 const (

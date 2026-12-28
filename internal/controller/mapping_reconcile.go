@@ -180,6 +180,10 @@ func (c *cycle) observeEntries(ctx context.Context, f mapping.Facts, plans []map
 		q := c.request(r.AppUID)
 		for _, v := range r.Entries {
 			v.checkRisk(f, true)
+			if v.deniedPreparation(f) {
+				v.Cleaning = true
+				v.withdraw(f.Observation, false)
+			}
 			if v.Base == "" || v.Withdrawn {
 				continue
 			}
@@ -207,7 +211,9 @@ func (c *cycle) exit(ctx context.Context, f mapping.Facts) error {
 	if f.InvalidatedRead || c.batch.Gateway != nil && c.batch.Gateway.Status.PendingRound != "" {
 		return nil
 	}
-	var plans []mapping.Plan
+	// Elect one still-wanted, bound reference per endpoint before dropping
+	// any journal entries. Drain its peers first, including other Secrets.
+	var receivers map[string]*responsibility
 	for _, r := range c.db {
 		if r.Gateway != c.batch.Name {
 			continue
@@ -216,31 +222,71 @@ func (c *cycle) exit(ctx context.Context, f mapping.Facts) error {
 			if !v.Withdrawn || v.Review != nil && v.Review.ConfirmedBy != "" && !v.Review.Reported {
 				continue
 			}
-			renew := func() bool {
-				q := c.request(r.AppUID)
-				if q.App == nil || !started(q.App, r) || !c.snap.Current || !c.writeCurrent(ctx) {
-					return false
+			if v.Invalidated && !v.ModeChanged {
+				if receivers == nil {
+					receivers = c.renewalReceivers(f)
 				}
-				// Renewal needs continued demand, even during a write freeze.
-				// Recompute after withdrawal so the old entry no longer competes.
-				if plans == nil {
-					in := c.input
-					in.Old, in.Facts, in.Now = c.db.Prior(c.batch.Name), f, time.Now()
-					plans = in.Plans()
+				receiver := receivers[endpointName(v.Candidate)]
+				if receiver == v || receiver == nil && c.awaitSelection(ctx, r, v, f) {
+					continue
 				}
-				for _, p := range plans {
-					if p.Selected && p.Owner == v.Owner && p.Reservation == "Cooperative" && p.Mapping.MappingID == v.Mapping.MappingID {
-						return true
-					}
-				}
-				return false
 			}
-			if err := c.handoffReservation(ctx, c.db, r, v, f.Observation, renew); err != nil {
+			if err := c.handoffReservation(ctx, c.db, r, v, f.Observation, nil); err != nil {
 				return err
 			}
 		}
 	}
+	current := func() bool { return c.writeCurrent(ctx) && c.sameRecords(ctx, c.db) }
+	for _, v := range receivers {
+		if err := c.handoffReservation(ctx, c.db, c.db[v.Owner.MappingUID], v, f.Observation, current); err != nil {
+			return err
+		}
+	}
 	return c.finishGateway(ctx, c.batch.Gateway, c.db)
+}
+
+// A freeze blocks writes, not continued demand. Recompute selection after
+// withdrawal, when the old device declarations no longer compete.
+func (c *cycle) renewalReceivers(f mapping.Facts) map[string]*responsibility {
+	receivers := map[string]*responsibility{}
+	if !c.snap.Current {
+		return receivers
+	}
+	in := c.input
+	in.Old, in.Facts, in.Now = c.db.Prior(c.batch.Name), f, time.Now()
+	for _, p := range in.Plans() {
+		if !p.Selected || p.Reservation != "Cooperative" {
+			continue
+		}
+		r := c.db[p.Owner.MappingUID]
+		q := c.request(p.Owner.MappingUID)
+		if q.App == nil || !started(q.App, r) || r.Gateway != c.batch.Name {
+			continue
+		}
+		v := r.Entries[p.Mapping.MappingID]
+		if v == nil || v.Owner != p.Owner || v.Service != target(q.App) || !v.readyForRenewal() {
+			continue
+		}
+		key := endpointName(v.Candidate)
+		if prev := receivers[key]; prev == nil || v.Mapping.MappingID < prev.Mapping.MappingID {
+			receivers[key] = v
+		}
+	}
+	return receivers
+}
+
+// A cleaning peer can itself block selection. Missing checks and temporary
+// read failures also cannot prove that a still-covered entry was withdrawn.
+// Waiting preserves a reference only, never a previous selection or receipt.
+func (c *cycle) awaitSelection(ctx context.Context, r *record, v *responsibility, f mapping.Facts) bool {
+	q := c.request(r.AppUID)
+	if q.App == nil || !started(q.App, r) || target(q.App) != v.Service ||
+		c.snap.Policy != nil && c.snap.Policy.ReservationMode(v.Owner.Class) != "Cooperative" ||
+		c.input.Invalid(q, mapping.Prior{Candidate: v.Candidate}) || f.Decisions[v.Mapping.MappingID] == "Deny" {
+		return false
+	}
+	x, err := c.lookupClaim(ctx, v.Candidate)
+	return err != nil || x == nil || x.DeletionTimestamp == nil && x.Spec.Intent == "Reserve" && !releasing(x)
 }
 
 func (c *cycle) preparePlan(ctx context.Context, a *api.NATMapping, p mapping.Plan) error {

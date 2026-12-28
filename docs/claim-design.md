@@ -6,7 +6,7 @@
 
 [调谐](../internal/controller/reconcile.go)协调单网关轮次与全局收尾。[协议类型和直读](../internal/controller/claim_api.go)、[独立监听](../internal/controller/claim_watch.go)、[身份和回执](../internal/controller/claim_identity.go)提供协议基础。[访问与撤权](../internal/controller/claim_access.go)使用[持久化快照](../internal/controller/policy_snapshot.go)。
 
-[申请](../internal/controller/claim_reserve.go)登记责任，[状态转换](../internal/controller/claim_state.go)集中处理原请求绑定、失效及新请求接续，保持 Secret 格式不变。换号提交后如发现新风险，仍先核清旧设备责任，再绑定已提交的原换号请求。[刷新与换号](../internal/controller/claim_refresh.go)处理失效和重试。[共享判断](../internal/controller/endpoint.go)和[风险判据](../internal/controller/endpoint_risk.go)共同约束[释放交接](../internal/controller/claim_release.go)。交接后由[全局收尾](../internal/controller/claim_finalize.go)等待 LB 回执，[映射退出](../internal/controller/mapping_exit.go)可以独立完成。
+[申请](../internal/controller/claim_reserve.go)登记责任，[状态转换](../internal/controller/claim_state.go)集中处理原请求绑定、失效及新请求接续。换号提交后如发现新风险，仍先核清旧设备责任，再绑定已提交的原换号请求。[刷新与换号](../internal/controller/claim_refresh.go)处理失效和重试。[共享判断](../internal/controller/endpoint.go)和[风险判据](../internal/controller/endpoint_risk.go)共同约束[释放交接](../internal/controller/claim_release.go)。交接后由[全局收尾](../internal/controller/claim_finalize.go)等待 LB 回执，[映射退出](../internal/controller/mapping_exit.go)可以独立完成。
 
 ## 对照结论
 
@@ -92,6 +92,12 @@ vipReservation:
 ### 失效与新一轮 Reserve
 
 按当前 Claim UID、请求 ID 和原始提交代次查遍全局 inventory，核实同一目标与代次。沿用 refresh 将 Invalidated 和 Cleaning 持久化到所有依赖记录。部分失败时由已落盘标记继续传播，阻止旧确认复用，唤醒各网关更新诊断并按原身份撤销。保留未决、偏差和迟到操作，其他端点独立推进。跨网关最后一项退出前不能换号。
+
+同一端点同时失效和缩减时，每个网关从仍有需求且已撤净的原引用中按 mappingId 字节序选一条承接，先交接其余引用。对端尚在清理、暂时缺少 check 结果时，不能仅凭规划暂未选中就认定需求消失。其他网关仍有责任时，承接方在自己的 Secret 记录 `WaitingRenewal: true`。优先保留已等待的承接方，迟到写导致多方等待时按 mappingId 字节序确定先后。
+
+跨网关交出仍有需求的引用前，直读承接方的 NATMapping，核实原 UID、启动绑定、目标和未删除状态。即使申请代次未变，也按当前网关、Service 和策略重新解析，确认仍有对应协作入口。无法核实时保留本地引用。跨 Secret 交接须在所选承接记录上写入并回读唯一交接值。最终由承接网关重新核实本轮需求和所有保护条件，等待标记本身不授权换号。
+
+**日志兼容性。** 新版能读取没有 `WaitingRenewal` 的旧日志。仅已绑定、明确失效并已撤净的协作引用可写入该标记，值为假时省略。旧版会拒绝包含该字段的 Secret。回退前应由新版完成相关交接，确认标记随换号绑定或责任退出消失，不手工删改日志。
 
 最后一份旧风险已核清、仍有合法协作需求且无模式切换时，直读同一未删除 Reserve，核对当前 Invalidated、ID 和代次，再持久化唯一 RenewID。写前重核相同条件、任期、需求和无待释放，用原资源版本只改 ID。冲突或超时先回读。已提交就绑定新代次并等待新 Reserved，未提交仅在前提仍成立时沿用 RenewID。Unknown、迟到失效或单独的本地失效位不能授权换号。若与删除或撤回交错，先核清换号结果或用条件写排除旧写，再按实际请求交接 Release。已进入 Release 不可回转。
 

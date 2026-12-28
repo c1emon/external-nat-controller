@@ -46,6 +46,7 @@ type responsibility struct {
 	Requester              string `json:",omitempty"`
 	Handoff                string `json:",omitempty"`
 	RequestGeneration      int64  `json:",omitempty"`
+	WaitingRenewal         bool   `json:",omitzero"`
 	RenewID                string
 	Creating, Invalidated  bool
 	mapping.Candidate
@@ -130,6 +131,13 @@ func (j journal) valid() bool {
 		}
 		if v.Version != "" && (!gateway.ValidVersion(v.Base) || !gateway.ValidVersion(v.Version) || gateway.Compare(v.Version, v.Base) <= 0) ||
 			v.ModeChanged && j.Format != 2 || (v.Withdrawn || v.ModeChanged) && !v.Cleaning {
+			return false
+		}
+		// This is a historical election, not authority to renew. A new risk,
+		// mode change, staged renewal or deletion can still arrive afterwards.
+		if v.WaitingRenewal && (v.Reservation != "Cooperative" || v.Intent != "Reserve" || !v.claimSpec().validTarget() ||
+			v.Creating || !v.Invalidated || !v.Withdrawn || v.ReservationUID == "" || v.RequestGeneration <= 0 ||
+			!v.requestBound() && v.ReservationGeneration != v.RequestGeneration+1) {
 			return false
 		}
 		if _, ok := mapping.RestoreHistory(v.intent(), v.History); !ok {

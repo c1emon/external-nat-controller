@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json/v2"
 	"testing"
@@ -10,6 +11,46 @@ import (
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
+
+func TestWaitingRenewalJournal(t *testing.T) {
+	_, q, old := existingMapping()
+	r := newRecord("system", q.App, q.Gateway)
+	r.UID, r.Format = "record", 2
+	c := old.Candidate
+	c.Reservation, c.Owner.Class = "Cooperative", mapping.IncusClass
+	var err error
+	c.Mapping, err = mapping.Identify(c.Owner, c.Mapping)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := &responsibility{Candidate: c, Service: target(q.App), Policy: "p", Generation: 1,
+		Requester: policySA, Intent: "Reserve", RequestID: "id", ReservationUID: "uid",
+		RequestGeneration: 1, ReservationGeneration: 1, Invalidated: true, Cleaning: true, Withdrawn: true}
+	r.Entries[c.Mapping.MappingID] = v
+	data, err := encode(r.journal)
+	if err != nil || bytes.Contains(data["journal"], []byte("WaitingRenewal")) {
+		t.Fatal("ordinary journal must retain its existing representation", err)
+	}
+	v.WaitingRenewal = true
+	for _, change := range []func(*responsibility){
+		func(v *responsibility) { v.Reservation = "Independent" },
+		func(v *responsibility) { v.ReservationUID = "" },
+		func(v *responsibility) { v.Invalidated = false },
+		func(v *responsibility) { v.Withdrawn = false },
+	} {
+		bad := *v
+		change(&bad)
+		r.Entries[c.Mapping.MappingID] = &bad
+		if r.valid() {
+			t.Fatal("inconsistent renewal receiver accepted")
+		}
+	}
+	r.Entries[c.Mapping.MappingID] = v
+	v.RiskUnknown, v.ModeChanged, v.RenewID, v.ReservationGeneration = true, true, "next", 2
+	if !r.valid() || v.readyForRenewal() {
+		t.Fatal("a late risk or deletion must remain recoverable without authorizing renewal")
+	}
+}
 
 func TestJournalFormat1Scope(t *testing.T) {
 	q := dualSlots()

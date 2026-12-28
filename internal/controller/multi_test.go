@@ -193,6 +193,14 @@ func TestTwoGatewayHandoff(t *testing.T) {
 		step(g, a)
 		step(h, b)
 	}
+	// Both requests advance generation but retain the same selected entry.
+	// The receivers must recheck that demand without waiting for each other.
+	for _, m := range []*api.NATMapping{a, b} {
+		must(t, c.Get(ctx, client.ObjectKeyFromObject(m), m))
+		port := intstr.FromInt(443)
+		m.Spec.Mappings[0].ServicePorts = &port
+		must(t, c.Update(ctx, m))
+	}
 	signal(get(), "Invalidated")
 	step(g, a)
 	records, err := e.recover(ctx)
@@ -217,4 +225,79 @@ func TestTwoGatewayHandoff(t *testing.T) {
 		t.Fatal("renewal")
 	}
 
+	// Withdraw the surviving gateway first. The other gateway cannot see
+	// its checks and might still be offline when the survivor reconciles again.
+	x = get()
+	signal(x, "Reserved")
+	for range 3 {
+		step(g, a)
+		step(h, b)
+	}
+	signal(get(), "Invalidated")
+	must(t, c.Delete(ctx, b))
+	for range 4 {
+		step(g, a)
+	}
+	records, err = e.recover(ctx)
+	must(t, err)
+	ra := records[string(a.UID)]
+	if ra == nil || len(ra.Entries) != 1 || get().Spec.RequestID != x.Spec.RequestID {
+		t.Fatal("lost the survivor while the other gateway was offline")
+	}
+	for _, v := range ra.Entries {
+		if !v.WaitingRenewal || !v.Withdrawn || v.RenewID != "" {
+			t.Fatal("need a durable receiver, without staging renewal before peer withdrawal")
+		}
+	}
+	for range 4 {
+		step(h, b)
+	}
+	if got := get(); got == nil || releasing(got) || got.Spec.RequestID != x.Spec.RequestID {
+		t.Fatal("withdrawing gateway decided for the waiting receiver")
+	}
+	step(g, a)
+	if got := get(); got == nil || got.UID != x.UID || got.Spec.Intent != "Reserve" || got.Spec.RequestID == x.Spec.RequestID {
+		t.Fatal("waiting receiver failed to renew after peer withdrawal")
+	}
+
+	// This time both applications want the endpoint when g is elected,
+	// then g's application is deleted before its next reconciliation.
+	b = app(h)
+	x = get()
+	signal(x, "Reserved")
+	for range 3 {
+		step(g, a)
+		step(h, b)
+	}
+	signal(get(), "Invalidated")
+	for range 3 {
+		step(g, a)
+	}
+	records, err = e.recover(ctx)
+	must(t, err)
+	ra = records[string(a.UID)]
+	if ra == nil || len(ra.Entries) != 1 {
+		t.Fatal("missing initial receiver")
+	}
+	for _, v := range ra.Entries {
+		if !v.WaitingRenewal {
+			t.Fatal("first gateway did not record its demand")
+		}
+	}
+	must(t, c.Delete(ctx, a))
+	for range 3 {
+		step(h, b)
+	}
+	records, err = e.recover(ctx)
+	must(t, err)
+	if rb := records[string(b.UID)]; rb == nil || len(rb.Entries) != 1 {
+		t.Fatal("survivor delegated renewal to a deleted receiver")
+	}
+	for range 4 {
+		step(g, a)
+	}
+	step(h, b)
+	if got := get(); got == nil || got.UID != x.UID || releasing(got) || got.Spec.Intent != "Reserve" || got.Spec.RequestID == x.Spec.RequestID {
+		t.Fatal("survivor failed to renew the original Claim after receiver deletion")
+	}
 }

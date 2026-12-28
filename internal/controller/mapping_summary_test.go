@@ -243,3 +243,39 @@ func TestStableUnresolvedSummary(t *testing.T) {
 		t.Fatal("unstable waiting status")
 	}
 }
+
+func TestDynamicMixedEndpointOrder(t *testing.T) {
+	pending := dynamicAttempt("2001:db8::1", "12", 12)
+	pending.Commit = gateway.Commit{Result: "Pending"}
+	pending.Runtime = gateway.Runtime{Result: "Unknown"}
+	missing := dynamicAttempt("2001:db8::2", "13", 13)
+	missing.Runtime.Result = "Missing"
+	mismatch := dynamicAttempt("2001:db8::3", "14", 14)
+	mismatch.Runtime.Result = "Mismatch"
+	for _, tc := range []struct {
+		other         gateway.Endpoint
+		reason, state string
+		unknown       bool
+	}{
+		{pending, "PendingVerification", "Degraded", true},
+		{mismatch, "RuntimeMismatch", "Failed", false},
+	} {
+		for _, endpoints := range [][]gateway.Endpoint{{tc.other, missing}, {missing, tc.other}} {
+			v, o := dynamicObservation(t)
+			o.Mappings[0].Reasons = nil
+			o.Mappings[0].Endpoints = endpoints
+			if !o.Valid() {
+				t.Fatal("invalid fixture")
+			}
+			v.inspect(o, true)
+			f := mapping.Facts{Revision: *o.Revision, Observation: o}
+			row := api.Decision{Reason: "Existing", Eligible: "True"}
+			v.projectReason(&row, f)
+			m := v.mappingResult(f, row)
+			got := assess(&api.NATMappingStatus{Mappings: []api.MappingResult{m}})
+			if m.Reason != tc.reason || got.State != tc.state || got.unknown != tc.unknown || !got.failed || got.Attempted != 2 || got.Confirmed != 0 {
+				t.Fatalf("mixed endpoints projected as %s, %+v", m.Reason, got)
+			}
+		}
+	}
+}

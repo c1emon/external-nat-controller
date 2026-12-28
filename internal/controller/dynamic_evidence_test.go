@@ -127,7 +127,13 @@ func TestDynamicEndpointLifecycle(t *testing.T) {
 	d.Waiting[0].Reason = "AdminConflict"
 	check(1, 1, 1, "PartialSuccess")
 	d.Waiting = append(d.Waiting, gateway.Waiting{Address: "2001:db8::3", Reason: "EntryConflict"})
-	check(1, 1, 2, "PartialSuccess")
+	for range 2 {
+		m := check(1, 1, 2, "PartialSuccess")
+		if m.Reason != "AdminConflict" || m.Waiting[0].Address != b.Address {
+			t.Fatal("waiting diagnosis depends on gateway order")
+		}
+		d.Waiting[0], d.Waiting[1] = d.Waiting[1], d.Waiting[0]
+	}
 	d.Reasons = nil
 	d.Waiting = nil
 	d.Endpoints = []gateway.Endpoint{b, a}

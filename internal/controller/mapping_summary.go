@@ -73,8 +73,8 @@ func (t *tally) result(m api.MappingResult) {
 		case ep.PreviouslyConfirmed:
 			t.Confirmed++
 			t.unknown = true
-		case ep.Eligible == "False" || ep.Applied == "False" || ep.RuntimeVerified == "False" || ep.ConfigSynced == "False" ||
-			m.Reason == "RuntimeMismatch" || m.Reason == "RuntimeMissing" || m.Reason == "CommitFailed" || m.Reason == "Stopped":
+		// A different address's failure never resolves an unknown endpoint.
+		case ep.Eligible == "False" || ep.Applied == "False" || ep.RuntimeVerified == "False" || ep.ConfigSynced == "False" || m.Reason == "Stopped":
 			t.failed = true
 		default:
 			t.unknown = true

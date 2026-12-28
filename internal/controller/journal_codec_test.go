@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"crypto/sha256"
+	"encoding/json/v2"
 	"testing"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
@@ -8,6 +10,70 @@ import (
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
+
+func TestJournalFormat1Scope(t *testing.T) {
+	q := dualSlots()
+	q.App.Name = "app"
+	r := newRecord("system", q.App, q.Gateway)
+	r.UID, r.secret.UID, r.secret.ResourceVersion = "record", "record", "1"
+	var original mapping.Candidate
+	for _, ch := range q.Choices {
+		if ch.Family == "IPv6" && ch.Protocol == "UDP" {
+			original = ch.Options[0]
+		}
+	}
+	// Removing the current policy and group does not cancel cleanup duties.
+	q.Gateway.Spec = api.NATGatewaySpec{}
+	for _, tc := range []string{"recover", "dynamic", "direct", "group", "owner", "key", "id", "target", "external"} {
+		t.Run(tc, func(t *testing.T) {
+			c := original
+			switch tc {
+			case "dynamic":
+				c.Mapping.AddressType, c.Mapping.ExternalAddress = "Dynamic", ""
+			case "direct":
+				c.Owner.GroupID, c.Group = "", ""
+				c.Mapping.Mode, c.Mapping.AddressType = "Firewall", "Direct"
+				c.Mapping.ExternalAddress, c.Mapping.TargetAddress = "2606:4700::1", "2606:4700::1"
+			}
+			// Even wire-valid alternatives with their own correct IDs are out of scope.
+			m, err := mapping.Identify(c.Owner, c.Mapping)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.Mapping = m
+			key := m.MappingID
+			switch tc {
+			case "group":
+				c.Group = ""
+			case "owner":
+				c.Owner.GroupID = ""
+			case "key":
+				key = "another"
+			case "id":
+				c.Mapping.MappingID = "another"
+			case "target":
+				c.Mapping.TargetAddress = "FD92:0::40"
+			case "external":
+				c.Mapping.ExternalAddress = "FD40:0::2"
+			}
+			r.Entries = map[string]*responsibility{key: {
+				Candidate: c, Service: target(q.App), Generation: 1, Policy: "1", Cleaning: true,
+			}}
+			b, err := json.Marshal(r.journal, json.Deterministic(true))
+			if err != nil {
+				t.Fatal(err)
+			}
+			sum := sha256.Sum256(b)
+			r.secret.Data = map[string][]byte{"journal": b, "checksum": sum[:]}
+			_, writeErr := encode(r.journal)
+			_, readErr := decode(r.secret)
+			want := tc == "recover"
+			if (writeErr == nil) != want || (readErr == nil) != want {
+				t.Fatalf("encode %v, decode %v", writeErr, readErr)
+			}
+		})
+	}
+}
 
 func TestJournalPendingFence(t *testing.T) {
 	a := &api.NATMapping{ObjectMeta: meta.ObjectMeta{Name: "demo", Namespace: "default", UID: "x"}}

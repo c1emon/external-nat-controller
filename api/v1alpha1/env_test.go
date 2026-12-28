@@ -140,6 +140,13 @@ func TestLocalAPI(t *testing.T) {
 					assertSpec(action, spec)
 				}
 			case "NATMapping":
+				t.Run("mapping status", func(t *testing.T) {
+					app, err := create(mapping+"[{},{}]", "mapping-status")
+					if err != nil {
+						t.Fatal(err)
+					}
+					testMappingStatus(t, api, app)
+				})
 				for _, fields := range []string{`{"families":null,"externalIPGroupRefs":null}`, `{}`} {
 					u, err = api.Patch(ctx, "good", types.JSONPatchType, []byte(`[{"op":"replace","path":"/spec/mappings/0","value":`+fields+`}]`), metav1.PatchOptions{})
 					if err != nil {
@@ -149,5 +156,42 @@ func TestLocalAPI(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func testMappingStatus(t *testing.T, api dynamic.ResourceInterface, u *unstructured.Unstructured) {
+	ctx := t.Context()
+	dnat := MappingResult{Index: 0, Group: "public-v4", Family: "IPv4", Mode: "DNAT", Protocol: "TCP",
+		ExternalPort: 8443, TargetAddress: "10.0.0.2", TargetPort: 443, MappingID: "old", MappingVersion: "2",
+		Eligible: "True", ConfigSynced: "True", Reason: "Ready"}
+	direct := MappingResult{Index: 1, Family: "IPv6", Mode: "Firewall", Protocol: "UDP",
+		ExternalPort: 443, TargetAddress: "2600::1", TargetPort: 443, MappingID: "new", MappingVersion: "3",
+		Eligible: "True", ConfigSynced: "True", Reason: "Ready"}
+	for _, results := range [][]MappingResult{{dnat}, {dnat, direct}} {
+		status := NATMappingStatus{ObservedGeneration: 1, Mappings: results}
+		raw, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&status)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u.Object["status"] = raw
+		if _, err := api.UpdateStatus(ctx, u, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		u, err = api.Get(ctx, u.GetName(), metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(u.Object["status"], raw) {
+			t.Fatalf("status changed: %v", u.Object["status"])
+		}
+	}
+	for _, patch := range []string{
+		`{"op":"remove","path":"/status/mappings/0/group"}`,
+		`{"op":"replace","path":"/status/mappings/0/group","value":""}`,
+		`{"op":"add","path":"/status/mappings/1/group","value":"public-v6"}`,
+	} {
+		if _, err := api.Patch(ctx, u.GetName(), types.JSONPatchType, []byte("["+patch+"]"), metav1.PatchOptions{}, "status"); !apierrors.IsInvalid(err) {
+			t.Errorf("expected invalid patch %s: %v", patch, err)
+		}
 	}
 }

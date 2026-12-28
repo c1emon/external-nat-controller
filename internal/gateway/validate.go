@@ -17,6 +17,13 @@ var (
 	ErrProtocol    = errors.New("invalid gateway message")
 	idPattern      = regexp.MustCompile("^[a-zA-Z0-9._-]{1,128}$")
 	versionPattern = regexp.MustCompile("^(0|[1-9][0-9]*)$")
+	directRange    = netip.MustParsePrefix("2000::/3")
+	directExcluded = []netip.Prefix{
+		netip.MustParsePrefix("2001::/23"),
+		netip.MustParsePrefix("2001:db8::/32"),
+		netip.MustParsePrefix("2002::/16"),
+		netip.MustParsePrefix("3fff::/20"),
+	}
 )
 
 func one(v string, values ...string) bool { return slices.Contains(values, v) }
@@ -48,6 +55,13 @@ func ParseAddress(s string) netip.Addr {
 	}
 	return a
 }
+
+// DirectAddress mirrors the plugin's IPv6 GlobalUnicast category. Observed
+// endpoints and deviations still need to preserve ineligible addresses.
+func DirectAddress(a netip.Addr) bool {
+	return directRange.Contains(a) && !slices.ContainsFunc(directExcluded, func(p netip.Prefix) bool { return p.Contains(a) })
+}
+
 func ip(s, family string) bool {
 	a := ParseAddress(s)
 	return a.IsValid() && a.Is4() == (family == "IPv4")
@@ -68,9 +82,8 @@ func (m Mapping) Valid() bool {
 	case "Dynamic":
 		return m.ExternalAddress == ""
 	case "Direct":
-		a, _ := netip.ParseAddr(m.TargetAddress)
-		b, err := netip.ParseAddr(m.ExternalAddress)
-		return err == nil && a == b && a.IsGlobalUnicast() && !a.IsPrivate() && m.ExternalPort == m.TargetPort
+		a := ParseAddress(m.TargetAddress)
+		return DirectAddress(a) && a == ParseAddress(m.ExternalAddress) && m.ExternalPort == m.TargetPort
 	}
 	return ip(m.ExternalAddress, m.Family)
 }

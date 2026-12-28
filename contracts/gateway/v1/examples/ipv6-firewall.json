@@ -1,0 +1,273 @@
+{
+  "scenario": "ipv6-firewall",
+  "description": "仅模拟目标协议。授权 VIP 443 同时放行 TCP 和 UDP，不查询 WAN 地址或引用 DNAT 组。另一 VIP 未获授权。先撤 UDP，再撤 TCP。",
+  "steps": [
+    {
+      "request": {"method": "GET", "path": "capabilities"},
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1", "revision": "10", "pluginVersion": "simulated-peer", "platformVersion": "simulated-peer",
+          "compatibility": "Full",
+          "permissions": ["Read", "Write"],
+          "profiles": [
+            {"family": "IPv6", "mode": "Firewall", "protocol": "TCP", "addressType": "Direct", "multipleExternalEntries": []},
+            {"family": "IPv6", "mode": "Firewall", "protocol": "UDP", "addressType": "Direct", "multipleExternalEntries": []}
+          ],
+          "limits": {"maxMappings": 2, "maxEndpoints": 2, "maxBatch": 8, "maxRequestBytes": 16384}
+        }
+      }
+    },
+    {
+      "event": "以下候选只在本地逐条校验，拒绝发送 check 和 Create。",
+      "invalidCandidates": [
+        {
+          "mappingId": "port-mismatch", "family": "IPv6", "interface": "wan", "mode": "Firewall", "protocol": "TCP",
+          "addressType": "Direct", "externalAddress": "2606:4700:ffff::40", "externalPort": 8443,
+          "targetAddress": "2606:4700:ffff::40", "targetPort": 443
+        },
+        {
+          "mappingId": "vip-mismatch", "family": "IPv6", "interface": "wan", "mode": "Firewall", "protocol": "TCP",
+          "addressType": "Direct", "externalAddress": "2606:4700:ffff::40", "externalPort": 443,
+          "targetAddress": "2606:4700:ffff::41", "targetPort": 443
+        },
+        {
+          "mappingId": "wrong-profile", "family": "IPv6", "interface": "wan", "mode": "Firewall", "protocol": "TCP",
+          "addressType": "Static", "externalAddress": "2606:4700:ffff::40", "externalPort": 443,
+          "targetAddress": "2606:4700:ffff::40", "targetPort": 443
+        },
+        {
+          "mappingId": "ula", "family": "IPv6", "interface": "wan", "mode": "Firewall", "protocol": "TCP", "addressType": "Direct",
+          "externalAddress": "fd92::40", "externalPort": 443, "targetAddress": "fd92::40", "targetPort": 443
+        },
+        {
+          "mappingId": "documentation", "family": "IPv6", "interface": "wan", "mode": "Firewall", "protocol": "TCP",
+          "addressType": "Direct", "externalAddress": "2001:db8::40", "externalPort": 443, "targetAddress": "2001:db8::40",
+          "targetPort": 443
+        },
+        {
+          "mappingId": "link-local", "family": "IPv6", "interface": "wan", "mode": "Firewall", "protocol": "TCP",
+          "addressType": "Direct", "externalAddress": "fe80::40", "externalPort": 443, "targetAddress": "fe80::40",
+          "targetPort": 443
+        },
+        {
+          "mappingId": "transition", "family": "IPv6", "interface": "wan", "mode": "Firewall", "protocol": "TCP",
+          "addressType": "Direct", "externalAddress": "2002::40", "externalPort": 443, "targetAddress": "2002::40",
+          "targetPort": 443
+        },
+        {
+          "mappingId": "documentation-2", "family": "IPv6", "interface": "wan", "mode": "Firewall", "protocol": "TCP",
+          "addressType": "Direct", "externalAddress": "3fff::40", "externalPort": 443, "targetAddress": "3fff::40",
+          "targetPort": 443
+        }
+      ]
+    },
+    {
+      "request": {
+        "method": "POST", "path": "check",
+        "body": {
+          "expectedRevision": "10",
+          "candidates": [
+            {
+              "mappingId": "direct-tcp", "family": "IPv6", "interface": "wan", "mode": "Firewall", "protocol": "TCP",
+              "addressType": "Direct", "externalAddress": "2606:4700:ffff::40", "externalPort": 443,
+              "targetAddress": "2606:4700:ffff::40", "targetPort": 443
+            },
+            {
+              "mappingId": "direct-udp", "family": "IPv6", "interface": "wan", "mode": "Firewall", "protocol": "UDP",
+              "addressType": "Direct", "externalAddress": "2606:4700:ffff::40", "externalPort": 443,
+              "targetAddress": "2606:4700:ffff::40", "targetPort": 443
+            },
+            {
+              "mappingId": "other-vip", "family": "IPv6", "interface": "wan", "mode": "Firewall", "protocol": "TCP",
+              "addressType": "Direct", "externalAddress": "2606:4700:ffff::41", "externalPort": 443,
+              "targetAddress": "2606:4700:ffff::41", "targetPort": 443
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1", "revision": "10",
+          "results": [
+            {"mappingId": "direct-tcp", "decision": "Allow", "reason": null},
+            {"mappingId": "direct-udp", "decision": "Allow", "reason": null},
+            {"mappingId": "other-vip", "decision": "Deny", "reason": "LocalDenied"}
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST", "path": "apply",
+        "body": {
+          "expectedRevision": "10",
+          "upsert": [
+            {
+              "intent": "Create",
+              "mapping": {
+                "mappingId": "direct-tcp", "family": "IPv6", "interface": "wan", "mode": "Firewall", "protocol": "TCP",
+                "addressType": "Direct", "externalAddress": "2606:4700:ffff::40", "externalPort": 443,
+                "targetAddress": "2606:4700:ffff::40", "targetPort": 443
+              }
+            },
+            {
+              "intent": "Create",
+              "mapping": {
+                "mappingId": "direct-udp", "family": "IPv6", "interface": "wan", "mode": "Firewall", "protocol": "UDP",
+                "addressType": "Direct", "externalAddress": "2606:4700:ffff::40", "externalPort": 443,
+                "targetAddress": "2606:4700:ffff::40", "targetPort": 443
+              }
+            }
+          ],
+          "delete": []
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1", "revision": "16",
+          "results": [
+            {
+              "mappingId": "direct-tcp", "operation": "Create", "outcome": "Accepted", "reason": null, "mappingVersion": "11",
+              "effects": ["MappingSaved", "OpeningStarted", "CommitSaved", "RevisionAdvanced"]
+            },
+            {
+              "mappingId": "direct-udp", "operation": "Create", "outcome": "Accepted", "reason": null, "mappingVersion": "14",
+              "effects": ["MappingSaved", "OpeningStarted", "CommitSaved", "RevisionAdvanced"]
+            }
+          ],
+          "risks": []
+        }
+      }
+    },
+    {
+      "request": {"method": "GET", "path": "observe"},
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1", "revision": "16", "changeToken": "s16",
+          "coverage": {"declarations": true, "runtime": true, "risks": true, "reasons": []},
+          "mappings": [
+            {
+              "mapping": {
+                "mappingId": "direct-tcp", "family": "IPv6", "interface": "wan", "mode": "Firewall", "protocol": "TCP",
+                "addressType": "Direct", "externalAddress": "2606:4700:ffff::40", "externalPort": 443,
+                "targetAddress": "2606:4700:ffff::40", "targetPort": 443
+              },
+              "mappingVersion": "11", "baseRevision": "10", "phase": "Active",
+              "reasons": [],
+              "endpoints": [
+                {
+                  "address": "2606:4700:ffff::40", "category": "GlobalUnicast", "endpointVersion": "12",
+                  "commit": {"result": "Succeeded", "appliedAt": "2026-12-29T10:00:13Z"},
+                  "runtime": {"result": "Match", "checkedAt": "2026-12-29T10:00:13Z"},
+                  "reasons": []
+                }
+              ],
+              "deviations": []
+            },
+            {
+              "mapping": {
+                "mappingId": "direct-udp", "family": "IPv6", "interface": "wan", "mode": "Firewall", "protocol": "UDP",
+                "addressType": "Direct", "externalAddress": "2606:4700:ffff::40", "externalPort": 443,
+                "targetAddress": "2606:4700:ffff::40", "targetPort": 443
+              },
+              "mappingVersion": "14", "baseRevision": "10", "phase": "Active",
+              "reasons": [],
+              "endpoints": [
+                {
+                  "address": "2606:4700:ffff::40", "category": "GlobalUnicast", "endpointVersion": "15",
+                  "commit": {"result": "Succeeded", "appliedAt": "2026-12-29T10:00:16Z"},
+                  "runtime": {"result": "Match", "checkedAt": "2026-12-29T10:00:16Z"},
+                  "reasons": []
+                }
+              ],
+              "deviations": []
+            }
+          ],
+          "risks": [],
+          "protection": {"complete": true, "emergencyDisabled": false, "retiring": false, "incidents": []}
+        }
+      }
+    },
+    {
+      "request": {"method": "POST", "path": "apply", "body": {"expectedRevision": "16", "upsert": [], "delete": ["direct-udp"]}},
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1", "revision": "18",
+          "results": [
+            {
+              "mappingId": "direct-udp", "operation": "Delete", "outcome": "Deleted", "reason": null, "mappingVersion": "14",
+              "effects": ["RecoveryBlocked", "WithdrawalVerified", "DeclarationRemoved", "RevisionAdvanced"]
+            }
+          ],
+          "risks": []
+        }
+      }
+    },
+    {
+      "request": {"method": "GET", "path": "observe"},
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1", "revision": "18", "changeToken": "s18",
+          "coverage": {"declarations": true, "runtime": true, "risks": true, "reasons": []},
+          "mappings": [
+            {
+              "mapping": {
+                "mappingId": "direct-tcp", "family": "IPv6", "interface": "wan", "mode": "Firewall", "protocol": "TCP",
+                "addressType": "Direct", "externalAddress": "2606:4700:ffff::40", "externalPort": 443,
+                "targetAddress": "2606:4700:ffff::40", "targetPort": 443
+              },
+              "mappingVersion": "11", "baseRevision": "10", "phase": "Active",
+              "reasons": [],
+              "endpoints": [
+                {
+                  "address": "2606:4700:ffff::40", "category": "GlobalUnicast", "endpointVersion": "12",
+                  "commit": {"result": "Succeeded", "appliedAt": "2026-12-29T10:00:13Z"},
+                  "runtime": {"result": "Match", "checkedAt": "2026-12-29T10:00:13Z"},
+                  "reasons": []
+                }
+              ],
+              "deviations": []
+            }
+          ],
+          "risks": [],
+          "protection": {"complete": true, "emergencyDisabled": false, "retiring": false, "incidents": []}
+        }
+      }
+    },
+    {
+      "request": {"method": "POST", "path": "apply", "body": {"expectedRevision": "18", "upsert": [], "delete": ["direct-tcp"]}},
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1", "revision": "20",
+          "results": [
+            {
+              "mappingId": "direct-tcp", "operation": "Delete", "outcome": "Deleted", "reason": null, "mappingVersion": "11",
+              "effects": ["RecoveryBlocked", "WithdrawalVerified", "DeclarationRemoved", "RevisionAdvanced"]
+            }
+          ],
+          "risks": []
+        }
+      }
+    },
+    {
+      "request": {"method": "GET", "path": "observe"},
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1", "revision": "20", "changeToken": "s20",
+          "coverage": {"declarations": true, "runtime": true, "risks": true, "reasons": []},
+          "mappings": [],
+          "risks": [],
+          "protection": {"complete": true, "emergencyDisabled": false, "retiring": false, "incidents": []}
+        }
+      }
+    }
+  ]
+}

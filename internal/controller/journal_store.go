@@ -95,7 +95,7 @@ func (e *Engine) persist(ctx context.Context, r *record) error {
 	if _, err = decode(&got); err != nil {
 		return err
 	}
-	r.secret, r.legacyCore = &got, nil
+	r.secret = &got
 	return nil
 }
 
@@ -104,7 +104,7 @@ func (e *Engine) changedRecord(ctx context.Context, r *record) error {
 	if err != nil {
 		return err
 	}
-	if bytes.Equal(d["journal"], r.secret.Data["journal"]) || bytes.Equal(d["journal"], r.legacyCore) {
+	if bytes.Equal(d["journal"], r.secret.Data["journal"]) {
 		return nil
 	}
 	return e.persist(ctx, r)

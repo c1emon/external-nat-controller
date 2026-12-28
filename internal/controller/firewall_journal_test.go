@@ -46,27 +46,32 @@ func firewallCycle(t *testing.T) (*cycle, mapping.Request, *record) {
 	return c, q, r
 }
 
-func TestFirewallJournalPromotion(t *testing.T) {
+func TestFirewallJournalRecovery(t *testing.T) {
 	c, q, r := firewallCycle(t)
 	add := func(candidate mapping.Candidate) error {
 		return c.prepareReservation(t.Context(), c.db, q.App,
 			mapping.Plan{Candidate: candidate, PolicyVersion: "1"}, func() bool { return true })
 	}
-	if err := add(q.Choices[0].Options[0]); err != nil || len(r.Entries) != 1 || r.Format != 1 {
-		t.Fatal("static admission changed the format", err)
+	if err := add(q.Choices[0].Options[0]); err != nil || len(r.Entries) != 1 {
+		t.Fatal("static admission failed", err)
 	}
 	direct := firewallCandidate(t, "Firewall")
 	bad := direct
 	bad.Group = "public"
-	if err := add(bad); err == nil || r.Format != 1 || len(r.Entries) != 1 {
-		t.Fatal("invalid candidate promoted the journal")
+	if err := add(bad); err == nil || len(r.Entries) != 1 {
+		t.Fatal("invalid candidate changed the journal")
+	}
+	bad = direct
+	bad.PortError = true
+	if err := add(bad); err == nil || len(r.Entries) != 1 {
+		t.Fatal("unselectable candidate entered the journal")
 	}
 	if err := add(direct); err != nil {
 		t.Fatal(err)
 	}
 	got, err := decode(r.secret)
 	id := direct.Mapping.MappingID
-	if err != nil || got.Format != 2 || len(got.Entries) != 2 || got.Entries[id].Candidate != direct {
+	if err != nil || got.hasDynamic() || len(got.Entries) != 2 || got.Entries[id].Candidate != direct {
 		t.Fatal("mixed journal not recovered", err)
 	}
 	for _, corrupt := range []func(*mapping.Candidate){
@@ -135,13 +140,8 @@ func checkSwitchFence(t *testing.T, firstMode string) {
 		}
 		c.db[r.AppUID] = r
 		v = r.Entries[dnat.Mapping.MappingID]
-		if r.Format != 2 || !v.Invalidated || !v.Cleaning || !v.ModeChanged || v.Withdrawn || !v.needsFence() {
+		if !v.Invalidated || !v.Cleaning || !v.ModeChanged || v.Withdrawn || !v.needsFence() {
 			t.Fatal("switch retracted cleanup or lost the late write")
-		}
-		old := r.journal
-		old.Format = 1
-		if old.valid() {
-			t.Fatal("legacy format accepted a switch marker")
 		}
 	}
 	v.register(&operation{ID: "delete", Kind: "Delete", Expected: "6", Term: "new", Round: "2", Pending: true})

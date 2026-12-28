@@ -13,7 +13,6 @@ import (
 func TestDynamicRetiredAttempt(t *testing.T) {
 	_, _, r := firewallCycle(t)
 	v, o := dynamicObservation(t)
-	r.Format = 3
 	r.Entries[v.Mapping.MappingID] = v
 	d := &o.Mappings[0]
 	a := dynamicAttempt("2001:db8::1", "12", 12)
@@ -157,7 +156,6 @@ func TestDynamicPartialEmptyDeclarationFencesDelete(t *testing.T) {
 func TestDynamicProvisionalCompaction(t *testing.T) {
 	_, _, r := firewallCycle(t)
 	v, o := dynamicObservation(t)
-	r.Format = 3
 	r.Entries[v.Mapping.MappingID] = v
 	var err error
 	r.secret.Data, err = encode(r.journal)
@@ -219,7 +217,6 @@ func TestDynamicLostReceiptContrary(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			_, _, r := firewallCycle(t)
 			v, o := dynamicObservation(t)
-			r.Format = 3
 			r.Entries[v.Mapping.MappingID] = v
 			d := &o.Mappings[0]
 			d.Reasons = nil

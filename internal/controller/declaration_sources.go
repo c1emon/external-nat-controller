@@ -26,16 +26,12 @@ type declarationSources struct {
 var validSource = regexp.MustCompile(`^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)?/[0-9a-f]{64}$`)
 
 func (r *record) loadSources() {
-	if raw, ok := r.secret.Annotations[sourceAnnotation]; ok {
-		// Prefer a later rename over an old inline hint, even before the
-		// journal needs its next write. An unusable annotation grants no tie.
-		r.sources = nil
-		var hints declarationSources
-		if len(raw) > maxSourceBytes || json.Unmarshal([]byte(raw), &hints, json.RejectUnknownMembers(true)) != nil || hints.Version != 1 {
-			return
-		}
-		r.sources = hints.Sources
+	raw := r.secret.Annotations[sourceAnnotation]
+	var hints declarationSources
+	if raw == "" || len(raw) > maxSourceBytes || json.Unmarshal([]byte(raw), &hints, json.RejectUnknownMembers(true)) != nil || hints.Version != 1 {
+		return
 	}
+	r.sources = hints.Sources
 	for id, source := range r.sources {
 		if r.Entries[id] == nil || !validSource.MatchString(source) {
 			delete(r.sources, id)
@@ -58,7 +54,7 @@ func (r *record) setSource(id, source string) {
 	r.sources[id] = source
 }
 
-// Backfill a legacy hint or follow a rename while attribution is unique.
+// Restore a missing hint or follow a rename while attribution is unique.
 // Staging a display change cannot dirty core data in local cleanup.
 func (r *record) rememberSources(q mapping.Request) {
 	if q.App == nil || q.App.DeletionTimestamp != nil || q.Reason != "" || len(r.Entries) == 0 {

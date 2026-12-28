@@ -35,7 +35,7 @@ func (c *cycle) local(ctx context.Context) error {
 			if g := c.input.Gateway; g != nil && v.Reservation == "Cooperative" && v.Mapping.Family == "IPv6" {
 				mode := mapping.EntryMode(g.Spec, gateway.ParseAddress(v.Mapping.TargetAddress))
 				if mode != v.Mapping.Mode {
-					r.Format, v.ModeChanged = max(r.Format, 2), true
+					v.ModeChanged = true
 				}
 			}
 			if v.ModeChanged || v.unusedIndependent(c.snap) || c.input.Invalid(q, v.prior()) {

@@ -15,7 +15,7 @@ import (
 func TestWaitingRenewalJournal(t *testing.T) {
 	_, q, old := existingMapping()
 	r := newRecord("system", q.App, q.Gateway)
-	r.UID, r.Format = "record", 2
+	r.UID = "record"
 	c := old.Candidate
 	c.Reservation, c.Owner.Class = "Cooperative", mapping.IncusClass
 	var err error
@@ -29,27 +29,23 @@ func TestWaitingRenewalJournal(t *testing.T) {
 	r.Entries[c.Mapping.MappingID] = v
 	data, err := encode(r.journal)
 	if err != nil || bytes.Contains(data["journal"], []byte("WaitingRenewal")) {
-		t.Fatal("ordinary journal must retain its existing representation", err)
+		t.Fatal("unexpected renewal marker", err)
 	}
 	v.WaitingRenewal = true
-	// Both optional fields coexisted in older journals. The waiting
-	// marker remains core state even if the display hint is later lost.
+	// The renewal marker must survive even if the display hint is lost.
 	r.secret.UID, r.secret.ResourceVersion = "record", "1"
 	data, err = encode(r.journal)
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := q.Choices[0].Source
-	b := bytes.Replace(data["journal"], []byte(`"Group":"public"`), []byte(`"Group":"public","Source":"`+source+`"`), 1)
-	sum := sha256.Sum256(b)
-	r.secret.Data = map[string][]byte{"journal": b, "checksum": sum[:]}
+	r.secret.Data = data
 	restored, err := decode(r.secret)
-	if err != nil || restored.sources[c.Mapping.MappingID] != source || !restored.Entries[c.Mapping.MappingID].WaitingRenewal {
-		t.Fatal("legacy source or waiting receiver lost", err)
+	if err != nil || !restored.Entries[c.Mapping.MappingID].WaitingRenewal {
+		t.Fatal("waiting receiver lost", err)
 	}
 	r.secret.Data, err = encode(restored.journal)
 	if err != nil || !bytes.Equal(r.secret.Data["journal"], data["journal"]) {
-		t.Fatal("display migration changed the renewal record", err)
+		t.Fatal("recovery changed the renewal record", err)
 	}
 	for _, change := range []func(*responsibility){
 		func(v *responsibility) { v.Reservation = "Independent" },
@@ -71,7 +67,7 @@ func TestWaitingRenewalJournal(t *testing.T) {
 	}
 }
 
-func TestJournalFormat1Scope(t *testing.T) {
+func TestJournalCandidateScope(t *testing.T) {
 	q := dualSlots()
 	q.App.Name = "app"
 	r := newRecord("system", q.App, q.Gateway)
@@ -95,7 +91,6 @@ func TestJournalFormat1Scope(t *testing.T) {
 				c.Mapping.Mode, c.Mapping.AddressType = "Firewall", "Direct"
 				c.Mapping.ExternalAddress, c.Mapping.TargetAddress = "2606:4700::1", "2606:4700::1"
 			}
-			// Even wire-valid alternatives with their own correct IDs are out of scope.
 			m, err := mapping.Identify(c.Owner, c.Mapping)
 			if err != nil {
 				t.Fatal(err)
@@ -127,11 +122,38 @@ func TestJournalFormat1Scope(t *testing.T) {
 			r.secret.Data = map[string][]byte{"journal": b, "checksum": sum[:]}
 			_, writeErr := encode(r.journal)
 			_, readErr := decode(r.secret)
-			want := tc == "recover"
+			want := tc == "recover" || tc == "direct" || tc == "dynamic"
 			if (writeErr == nil) != want || (readErr == nil) != want {
 				t.Fatalf("encode %v, decode %v", writeErr, readErr)
 			}
 		})
+	}
+}
+
+func TestJournalFormat(t *testing.T) {
+	_, _, r, _ := sourceFixture(t)
+	if r.Format != 3 {
+		t.Fatal("unexpected format for static DNAT")
+	}
+	for _, field := range []string{"PortError", "ModeChanged", "Unscoped", "RequestGeneration", "WaitingRenewal"} {
+		if bytes.Contains(r.secret.Data["journal"], []byte(`"`+field+`"`)) {
+			t.Fatal("unexpected field in static independent entry", field)
+		}
+	}
+	for _, format := range []int{0, 1, 2, 4} {
+		r.Format = format
+		b, err := json.Marshal(r.journal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(b)
+		r.secret.Data = map[string][]byte{"journal": b, "checksum": sum[:]}
+		if _, err := decode(r.secret); err == nil {
+			t.Fatal("read incompatible format", format)
+		}
+		if _, err := encode(r.journal); err == nil {
+			t.Fatal("wrote incompatible format", format)
+		}
 	}
 }
 
@@ -154,13 +176,16 @@ func TestJournalPendingFence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if bytes.Contains(data["journal"], []byte(`"Rechecked"`)) {
+		t.Fatal("unexpected recheck marker")
+	}
 	r.secret.Data = data
 	restored, err := decode(r.secret)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := restored.Entries[id]
-	if restored.Format != 1 || got == nil || !got.needsFence() || got.Base != "1" || got.CreateOp == nil || got.CreateOp.ID != "create" || got.Op.ID != "delete" {
+	if got == nil || !got.needsFence() || got.Base != "1" || got.CreateOp == nil || got.CreateOp.ID != "create" || got.Op.ID != "delete" {
 		t.Fatal("lost the outstanding create or its fencing delete")
 	}
 	if restored.binding() != r.binding() {

@@ -8,7 +8,7 @@ import (
 	"external-nat.clemon.icu/controller/internal/mapping"
 )
 
-// A partial or legacy inventory may contain keys above CompleteThrough.
+// A partial inventory may contain keys above CompleteThrough.
 // On overflow each confirmed exit replaces one larger, persisted row.
 type compactedExit struct {
 	Address netip.Addr
@@ -47,7 +47,7 @@ func (v *responsibility) restoreEvidence() (mapping.Evidence, bool) {
 // operation/Claim fences and a conservative bound on contrary readings.
 // Never save or publish an arbitrary prefix of the new endpoint set.
 func (r *record) reserveCleanup() error {
-	if r.Format != 3 {
+	if !r.hasDynamic() {
 		return nil
 	}
 	if err := recordCapacity(r, r.cleanupReserve()); err != errCapacity {

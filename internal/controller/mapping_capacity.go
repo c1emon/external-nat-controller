@@ -25,6 +25,15 @@ func (r *record) cleanupReserve() int {
 	return objectReserve + len(r.Entries)*1536
 }
 
+func (r *record) hasDynamic() bool {
+	for _, v := range r.Entries {
+		if v.Mapping.AddressType == "Dynamic" {
+			return true
+		}
+	}
+	return false
+}
+
 // One actual endpoint is already covered by the logical slot.
 func dynamicExtra(endpoints, waiting int) int {
 	return max(0, endpoints-1)*512 + waiting*128
@@ -58,19 +67,17 @@ func checkCapacity(a *api.NATMapping, r *record, n int64, results int) error {
 	if !appFits(a, n) {
 		return errCapacity
 	}
-	if r.Format == 3 {
-		extra := 0
-		for _, v := range r.Entries {
-			if v.EvidenceGap != nil {
-				return errCapacity
-			}
-			if v.Mapping.AddressType == "Dynamic" {
-				extra += dynamicExtra(len(v.History), 0)
-			}
-		}
-		if extra > 0 && !appFitsExtra(a, n, extra) {
+	extra := 0
+	for _, v := range r.Entries {
+		if v.EvidenceGap != nil {
 			return errCapacity
 		}
+		if v.Mapping.AddressType == "Dynamic" {
+			extra += dynamicExtra(len(v.History), 0)
+		}
+	}
+	if extra > 0 && !appFitsExtra(a, n, extra) {
+		return errCapacity
 	}
 	reserve := r.cleanupReserve() + max(0, int(n)-len(r.Entries))*newEntryReserve
 	return recordCapacity(r, max(reserve, results*resultReserve))
@@ -101,7 +108,7 @@ func (c *cycle) requestFits(q mapping.RequestPlan) bool {
 		r = newRecord(c.Namespace, q.App, q.Gateway)
 	}
 	n := requestSlots(q, r)
-	if r.Format == 3 {
+	if r.hasDynamic() {
 		extra := 0
 		for _, d := range c.input.Facts.Observation.Mappings {
 			if d.Mapping.AddressType == "Dynamic" && r.Entries[d.Mapping.MappingID] != nil {
@@ -168,7 +175,7 @@ func (e *Engine) capacity(ctx context.Context, a *api.NATMapping, n int64) bool 
 	}
 	// A reduction can request no new slots. Keep reserving both status
 	// and journal space for every existing entry, including pending cleanup.
-	if n == 0 && r.Format == 3 {
+	if n == 0 && r.hasDynamic() {
 		// A compacted observation stops expansion. It must not stop the
 		// applicant from shrinking the set and withdrawing those entries.
 		return appFits(a, int64(len(r.Entries))) && recordFits(r, r.cleanupReserve())
@@ -177,7 +184,7 @@ func (e *Engine) capacity(ctx context.Context, a *api.NATMapping, n int64) bool 
 }
 
 func (rec *record) limitProjection(app *api.NATMapping, s *api.NATMappingStatus) {
-	if rec == nil || rec.Format != 3 {
+	if rec == nil || !rec.hasDynamic() {
 		return
 	}
 	// The waiting list can grow independently of the Secret. Replace

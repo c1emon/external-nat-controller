@@ -4,12 +4,12 @@
 
 **当前进度**　[M4A.2a 至 2e](m4a2.md) 完成本地开发和跨仓回归。[M4A.2f 双栈隔离联测](m4a2-lab.md)已用 0.8.1 最终实验包与正式 LB v0.4.0 通过隔离回归，保留 0.8.0 的历史记录。[M4A.3a 至 3f](m4a3.md) 已完成 IPv6 Firewall 和模式切换本地回归。[3g 与 3h](m4a3-lab.md) 已用 0.9.0 候选盘、最终实验包和正式 LB v0.4.0 完成隔离联测。[M4A.4a 至 4g](m4a4.md)已完成两端本地开发与跨仓回归。[4h 固定设备与 4i 正式 LB 联测](m4a4-lab.md)已通过，范围限 IPv4 TCP 静态 DNAT 多入口及独立 UDP 恢复。[M4A.1d 单网关 IPv4 基线](m4a1.md)使用 0.7.0 最终实验包，各版本均按摘要区别同版候选。
 
-[M4A.5a 至 5f](m4a5.md#5f-跨仓本地复验)已完成本地开发与跨仓回归。IPv4 按映射判唯一，新建可复用可信稳定时间，歧义恢复须重新计时。注意 SQLite v10、格式 3 映射 Secret 及 NATGateway CRD 升级边界。已补[网关诊断和 PPPoE 离线验证](m4a5.md#设备验证前的补充)，仅覆盖单链路、启用 tcpmssfix 且 IPCP 已接入的候选路径。插件默认设备资格仍关闭。[5g 设备验证](m4a5-lab.md)已执行 14 组。同址重拨按[新的恢复规则](m4a5.md#5g-初测后的同址恢复)完成本地回归。下次复测须区分允许的同址恢复和实际换址后不得命中的旧入口，尤其检查未等撤净就快速换址并回送旧地址的窗口。设备复测与 5h 正式 LB 分别另行授权。
+[M4A.5a 至 5f](m4a5.md#5f-跨仓本地复验)已完成本地开发与跨仓回归。IPv4 按映射判唯一，新建可复用可信稳定时间，歧义恢复须重新计时。使用新建的 SQLite v10、格式 3 映射 Secret 及同版 NATGateway CRD。已补[网关诊断和 PPPoE 离线验证](m4a5.md#设备验证前的补充)，仅覆盖单链路、启用 tcpmssfix 且 IPCP 已接入的候选路径。插件默认设备资格仍关闭。[5g 设备验证](m4a5-lab.md)已执行 14 组。同址重拨按[新的恢复规则](m4a5.md#5g-初测后的同址恢复)完成本地回归。下次复测须区分允许的同址恢复和实际换址后不得命中的旧入口，尤其检查未等撤净就快速换址并回送旧地址的窗口。设备复测与 5h 正式 LB 分别另行授权。
 
 ## 已完成的本地验证
 
 - [同号样例](../contracts/gateway/v1/examples/static-tcp-udp.json)沿用 v1-d2。单个外部地址和一个 VIP 共用 56301，拆成两个 mappingID、两份协作 Claim、两个实际入口。设备只需各协议的单入口能力，两项额度均需至少为 2。
-- Controller 的 [TestStaticPairRecovery](../internal/controller/udp_loop_test.go) 用 envtest 1.37.0、真实 Claim 准入与 RBAC、模拟 LB 和 HTTPS 网关验证 Local Service 的同号双协议。UDP 删除丢回包后离线重启，重读同一份格式 1 的 Secret，核清后释放原 UDP Claim。重建 UDP 再撤 TCP，留下的协议保持 Claim、映射及实际版本和提交时间。最后撤净。旧版 Controller 不识别含 UDP 的日志，回退前须在当前版本核清 UDP 责任。
+- Controller 的 [TestStaticPairRecovery](../internal/controller/udp_loop_test.go) 用 envtest 1.37.0、真实 Claim 准入与 RBAC、模拟 LB 和 HTTPS 网关验证 Local Service 的同号双协议。UDP 删除丢回包后离线重启，重读同一份格式 1 的 Secret，核清后释放原 UDP Claim。重建 UDP 再撤 TCP，留下的协议保持 Claim、映射及实际版本和提交时间。最后撤净。上述格式号仅对应当时的测试版本。
 - 复测按 [M3.1 的本地准备](m3.md#m31-隔离控制面)设置 KUBEBUILDER_ASSETS，运行 `go test -race -count=1 -tags=integration ./internal/controller -run '^TestStaticPairRecovery$'`。本轮使用相邻 LB 仓库 `ac1a564` 的 config/claims 和 config/examples，核对与 `9094364` 相同。
 - 插件 0.7.0 候选用临时 SQLite 和模拟 PF 做[本地回归](../../opnsense-external-nat/tests/README.md)。候选保持 Unsupported，不能用于 Controller 联写。隔离来宾核实真实 PF 文本、实际新流和构建资格后，另用[最终实验包](../../opnsense-external-nat/docs/m4a1-device.md)联验。原 M2、M3 测试仍用于 TCP 对照。
 

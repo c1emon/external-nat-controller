@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"time"
 
@@ -18,6 +17,7 @@ import (
 
 const prefix = "external-nat-mapping-"
 const purpose = "external-nat.clemon.icu/mapping"
+const journalFormat = 3
 
 // A retry has a new dispatch round for writer isolation but still
 // belongs to its original lost Restore batch, even when split.
@@ -27,7 +27,7 @@ type operation struct {
 	Provisional                                        map[string]*provisionalEvidence `json:",omitempty"`
 	RestoreOrigin                                      *restoreOrigin                  `json:",omitempty"`
 	IsolatedBy                                         string                          `json:",omitempty"`
-	Rechecked                                          bool                            `json:",omitempty"`
+	Rechecked                                          bool                            `json:",omitzero"`
 	ID, Term, Round, Kind, Expected, Outcome, Revision string
 	Pending                                            bool
 	Effects                                            []string
@@ -37,23 +37,24 @@ type operation struct {
 type responsibility struct {
 	// If the full dynamic observation would crowd out cleanup, retain a
 	// conservative invalidation time until all attempts can be rechecked.
-	EvidenceGap            *time.Time
-	CompleteThrough        string
-	CompactedExits         []compactedExit
-	ModeChanged            bool
-	Unscoped               bool
-	Review                 *cleanupReview
+	// A non-nil zero time records overflow without a prior negative timestamp.
+	EvidenceGap            *time.Time      `json:",omitempty"`
+	CompleteThrough        string          `json:",omitempty"`
+	CompactedExits         []compactedExit `json:",omitempty"`
+	ModeChanged            bool            `json:",omitzero"`
+	Unscoped               bool            `json:",omitzero"`
+	Review                 *cleanupReview  `json:",omitempty"`
 	RiskUnknown            bool
-	ScopedRisk             []string
+	ScopedRisk             []string `json:",omitempty"`
 	RetryAfter             time.Time
 	Rejection              string
 	Phase, EndpointVersion string
 	Deviations             []gateway.Deviation
 	CreateOp               *operation
-	Requester              string
-	Handoff                string
-	RequestGeneration      int64
-	WaitingRenewal         bool
+	Requester              string `json:",omitempty"`
+	Handoff                string `json:",omitempty"`
+	RequestGeneration      int64  `json:",omitzero"`
+	WaitingRenewal         bool   `json:",omitzero"`
 	RenewID                string
 	Creating, Invalidated  bool
 	mapping.Candidate
@@ -81,8 +82,6 @@ type record struct {
 	journal
 	secret  *core.Secret
 	sources map[string]string
-	// Canonical data for legacy journals that still contain inline hints.
-	legacyCore []byte
 }
 
 type inventory map[string]*record
@@ -112,14 +111,12 @@ func (db inventory) Prior(name string) (p []mapping.Prior) {
 	return
 }
 
-// Format 1 remains group-bound static DNAT. Format 2 adds IPv6 Direct.
-// Format 3 adds group-bound dynamic DNAT and can retain both older kinds.
-func validJournalCandidate(format int, id string, c mapping.Candidate) bool {
+func validJournalCandidate(id string, c mapping.Candidate) bool {
 	m := c.Mapping
-	dnat := m.Mode == "DNAT" && (m.AddressType == "Static" || format == 3 && m.AddressType == "Dynamic") && c.Group != "" &&
+	dnat := m.Mode == "DNAT" && (m.AddressType == "Static" || m.AddressType == "Dynamic") && c.Group != "" &&
 		(m.Family == "IPv4" || m.Family == "IPv6")
-	direct := format >= 2 && m.Mode == "Firewall" && m.AddressType == "Direct" && c.Group == "" && m.Family == "IPv6"
-	if !dnat && !direct || m.Protocol != "TCP" && m.Protocol != "UDP" {
+	direct := m.Mode == "Firewall" && m.AddressType == "Direct" && c.Group == "" && m.Family == "IPv6"
+	if c.PortError || !dnat && !direct || m.Protocol != "TCP" && m.Protocol != "UDP" {
 		return false
 	}
 	// Identify checks the owner's group identity and wire invariants before
@@ -130,7 +127,7 @@ func validJournalCandidate(format int, id string, c mapping.Candidate) bool {
 }
 
 func (j journal) valid() bool {
-	if j.Format < 1 || j.Format > 3 || j.AppUID == "" || j.App.Name == "" || j.App.Namespace == "" ||
+	if j.Format != journalFormat || j.AppUID == "" || j.App.Name == "" || j.App.Namespace == "" ||
 		j.Gateway == "" || j.GatewayUID == "" || j.Connection == "" || j.Entries == nil ||
 		j.UID == "" && len(j.Entries) > 0 {
 		return false
@@ -138,11 +135,11 @@ func (j journal) valid() bool {
 	for id, v := range j.Entries {
 		if v == nil || v.Owner.MappingUID != j.AppUID || v.Owner.GatewayUID != j.GatewayUID ||
 			v.Generation < 1 || v.Policy == "" || v.Service.Name == "" || v.Service.Namespace == "" ||
-			v.Reservation != "Independent" && v.Reservation != "Cooperative" || !validJournalCandidate(j.Format, id, v.Candidate) {
+			v.Reservation != "Independent" && v.Reservation != "Cooperative" || !validJournalCandidate(id, v.Candidate) {
 			return false
 		}
 		if v.Version != "" && (!gateway.ValidVersion(v.Base) || !gateway.ValidVersion(v.Version) || gateway.Compare(v.Version, v.Base) <= 0) ||
-			v.ModeChanged && j.Format < 2 || (v.Withdrawn || v.ModeChanged) && !v.Cleaning {
+			(v.Withdrawn || v.ModeChanged) && !v.Cleaning {
 			return false
 		}
 		if v.EvidenceGap != nil && (v.Mapping.AddressType != "Dynamic" || v.Version == "" || v.Withdrawn) {
@@ -212,25 +209,13 @@ func decode(s *core.Secret) (*record, error) {
 	if len(s.Data) != 2 || !bytes.Equal(sum[:], s.Data["checksum"]) {
 		return nil, errSync
 	}
-	legacy := make(map[string]string)
-	entries := json.UnmarshalFromFunc(func(dec *jsontext.Decoder, v *responsibility) error {
-		return readEntry(dec, v, legacy)
-	})
-	if json.Unmarshal(b, &j, json.WithUnmarshalers(entries), json.RejectUnknownMembers(true)) != nil || !j.valid() {
+	if json.Unmarshal(b, &j, json.RejectUnknownMembers(true)) != nil || !j.valid() {
 		return nil, errSync
 	}
 	if s.Name != prefix+j.AppUID || s.Labels[purpose] != j.AppUID || j.UID != "" && j.UID != string(s.UID) {
 		return nil, errSync
 	}
-	r := &record{journal: j, secret: s, sources: legacy}
-	if len(legacy) != 0 {
-		// Do not dirty an old journal solely to migrate its display hints.
-		var err error
-		r.legacyCore, err = json.Marshal(j, json.Deterministic(true))
-		if err != nil {
-			return nil, errSync
-		}
-	}
+	r := &record{journal: j, secret: s}
 	r.loadSources()
 	return r, nil
 }
@@ -238,7 +223,7 @@ func decode(s *core.Secret) (*record, error) {
 func newRecord(ns string, a *api.NATMapping, g *api.NATGateway) *record {
 	uid := string(a.UID)
 	return &record{
-		journal: journal{Format: 1, AppUID: uid, Gateway: g.Name, GatewayUID: string(g.UID), Connection: connection(g.Spec),
+		journal: journal{Format: journalFormat, AppUID: uid, Gateway: g.Name, GatewayUID: string(g.UID), Connection: connection(g.Spec),
 			App: client.ObjectKeyFromObject(a), Entries: map[string]*responsibility{}},
 		secret: &core.Secret{ObjectMeta: meta.ObjectMeta{Name: prefix + uid, Namespace: ns,
 			Annotations: map[string]string{purpose: g.Name}, Labels: map[string]string{purpose: uid}}, Type: purpose},

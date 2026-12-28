@@ -39,7 +39,7 @@ func dynamicAttempt(addr, version string, sec int64) gateway.Endpoint {
 	return gateway.Endpoint{Address: addr, EndpointVersion: version, Category: "GlobalUnicast", Commit: gateway.Commit{Result: "Succeeded", AppliedAt: &at}, Runtime: gateway.Runtime{Result: "Match", CheckedAt: &at}}
 }
 
-func TestDynamicJournalPromotion(t *testing.T) {
+func TestDynamicMixedJournalRecovery(t *testing.T) {
 	c, q, r := firewallCycle(t)
 	v, o := dynamicObservation(t)
 	add := func(candidate mapping.Candidate) {
@@ -50,9 +50,6 @@ func TestDynamicJournalPromotion(t *testing.T) {
 	}
 	add(q.Choices[0].Options[0])
 	add(v.Candidate)
-	if r.Format != 3 || len(r.Entries) != 2 {
-		t.Fatal("dynamic did not promote format")
-	}
 	direct := firewallCandidate(t, "Firewall")
 	direct.Mapping.TargetPort, direct.Mapping.ExternalPort = 444, 444
 	var err error
@@ -61,9 +58,6 @@ func TestDynamicJournalPromotion(t *testing.T) {
 		t.Fatal(err)
 	}
 	add(direct)
-	if r.Format != 3 || len(r.Entries) != 3 {
-		t.Fatal("direct downgraded format")
-	}
 	v.inspect(o, true)
 	o.Mappings[0].Reasons = nil
 	o.Mappings[0].Endpoints = []gateway.Endpoint{dynamicAttempt("2001:0db8::1", "12", 12), dynamicAttempt("2001:db8::2", "15", 15)}
@@ -79,15 +73,8 @@ func TestDynamicJournalPromotion(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved := got.Entries[v.Mapping.MappingID]
-	if got.Format != 3 || !saved.ModeChanged || len(saved.History) != 2 || saved.History[0].Address.String() != "2001:db8::1" {
+	if !got.hasDynamic() || len(got.Entries) != 3 || !saved.ModeChanged || len(saved.History) != 2 || saved.History[0].Address.String() != "2001:db8::1" {
 		t.Fatal("bad dynamic recovery")
-	}
-	for _, format := range []int{1, 2, 4} {
-		j := got.journal
-		j.Format = format
-		if j.valid() {
-			t.Fatal("accepted incompatible format", format)
-		}
 	}
 	for _, addr := range []string{"192.0.2.1", "::ffff:192.0.2.1", "fe80::1%en0", ""} {
 		v.History[0].Address = gateway.ParseAddress(addr)
@@ -259,7 +246,6 @@ func TestDynamicEmptyClaimDeletion(t *testing.T) {
 func TestDynamicEvidenceCapacity(t *testing.T) {
 	c, q, r := firewallCycle(t)
 	v, o := dynamicObservation(t)
-	r.Format = 3
 	r.Entries[v.Mapping.MappingID] = v
 	d := &o.Mappings[0]
 	old := dynamicAttempt("2001:db8::1", "12", 12)

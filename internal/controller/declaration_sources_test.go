@@ -39,7 +39,7 @@ func TestRememberDeclarationSource(t *testing.T) {
 	}
 	c.writer = &writer{Store: c.Store, ctx: ctx, key: client.ObjectKeyFromObject(&lease), lease: lease, renewed: time.Now(), stop: func() {}}
 
-	// No core update is needed for a legacy backfill or an unambiguous rename.
+	// Neither a missing hint nor an unambiguous rename needs a core update.
 	initial := r.secret.Data["journal"]
 	save := func() {
 		t.Helper()
@@ -112,49 +112,16 @@ func TestOptionalDeclarationSources(t *testing.T) {
 	}
 }
 
-func TestLegacySourceCodec(t *testing.T) {
-	c, q, r, id := sourceFixture(t)
-	source := q.Choices[0].Source
-	for _, format := range []int{1, 2} {
-		r.Format = format
-		data, err := encode(r.journal)
-		if err != nil {
-			t.Fatal(err)
+func TestRejectUnknownJournalFields(t *testing.T) {
+	_, q, r, _ := sourceFixture(t)
+	for _, field := range []string{`"FutureCandidateField":1`, `"Source":"` + q.Choices[0].Source + `"`, `"PortError":false`, `"Group":"public"`, `"WaitingRenewal":true`} {
+		s := r.secret.DeepCopy()
+		b := bytes.Replace(s.Data["journal"], []byte(`"Group":"public"`), []byte(`"Group":"public",`+field), 1)
+		sum := sha256.Sum256(b)
+		s.Data = map[string][]byte{"journal": b, "checksum": sum[:]}
+		if _, err := decode(s); err == nil {
+			t.Fatal("invalid core entry accepted", field)
 		}
-		withField := func(field string) *core.Secret {
-			s := r.secret.DeepCopy()
-			b := bytes.Replace(data["journal"], []byte(`"Group":"public"`), []byte(`"Group":"public",`+field), 1)
-			sum := sha256.Sum256(b)
-			s.Data = map[string][]byte{"journal": b, "checksum": sum[:]}
-			return s
-		}
-		for _, field := range []string{`"FutureCandidateField":1`, `"Source":42`, `"Source":"a","Source":"b"`, `"WaitingRenewal":true`} {
-			if _, err := decode(withField(field)); err == nil {
-				t.Fatal("invalid core entry accepted", field)
-			}
-		}
-		legacy := withField(`"Source":"` + source + `"`)
-		if err := c.Writer.Update(t.Context(), legacy); err != nil {
-			t.Fatal(err)
-		}
-		r, err = decode(legacy)
-		if err != nil || r.sources[id] != source {
-			t.Fatal("legacy attribution lost", err)
-		}
-		rv := legacy.ResourceVersion
-		if err := c.changedRecord(t.Context(), r); err != nil || r.secret.ResourceVersion != rv {
-			t.Fatal("legacy source alone dirtied the journal", err)
-		}
-		r.Entries[id].Cleaning = true
-		if err := c.changedRecord(t.Context(), r); err != nil || bytes.Contains(r.secret.Data["journal"], []byte(`"Source"`)) {
-			t.Fatal("core change failed to migrate the hint", err)
-		}
-		r, err = decode(r.secret)
-		if err != nil || r.sources[id] != source || !r.Entries[id].Cleaning {
-			t.Fatal("migration lost cleanup or attribution", err)
-		}
-		r.Entries[id].Cleaning = false
-		delete(r.secret.Annotations, sourceAnnotation)
 	}
 }
 

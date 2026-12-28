@@ -16,7 +16,7 @@ import (
 type Candidate struct {
 	Owner       Owner
 	Mapping     gateway.Mapping
-	PortError   bool
+	PortError   bool `json:"-"` // Recomputed from current Service status during selection.
 	Reservation string
 	Group       api.GroupName
 }
@@ -46,7 +46,7 @@ func preferSource(original, next, current string) bool {
 			return n
 		}
 	}
-	// A legacy record or a removed original has no unique match. Pick one
+	// A missing hint or a removed original has no unique match. Pick one
 	// reproducibly without using the current position as its identity.
 	return next < current
 }

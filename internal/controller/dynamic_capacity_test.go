@@ -13,7 +13,6 @@ import (
 func TestDynamicOverflowWithoutNegativeTime(t *testing.T) {
 	_, q, r := firewallCycle(t)
 	v, o := dynamicObservation(t)
-	r.Format = 3
 	r.Entries[v.Mapping.MappingID] = v
 	v.inspect(o, true)
 	save := func() {
@@ -57,11 +56,10 @@ func TestDynamicOverflowWithoutNegativeTime(t *testing.T) {
 }
 
 func TestDynamicCompactedExitReplay(t *testing.T) {
-	for _, baseline := range []string{"partial", "legacy"} {
+	for _, baseline := range []string{"complete-first-read", "partial-first-read"} {
 		t.Run(baseline, func(t *testing.T) {
 			_, _, r := firewallCycle(t)
 			v, o := dynamicObservation(t)
-			r.Format = 3
 			id := v.Mapping.MappingID
 			r.Entries[id] = v
 			restart := func() {
@@ -82,15 +80,16 @@ func TestDynamicCompactedExitReplay(t *testing.T) {
 			b := dynamicAttempt("2001:db8::2", "15", 15)
 			c := dynamicAttempt("2001:db8::3", "15", 15)
 			d.Reasons, d.Endpoints = nil, []gateway.Endpoint{a}
+			o.Coverage.Runtime = baseline == "complete-first-read"
 			v.inspect(o, true)
 			restart()
 			d.Endpoints = []gateway.Endpoint{a, b}
-			o.Coverage.Runtime = baseline == "legacy"
+			o.Coverage.Runtime = false
 			v.inspect(o, true)
-			if baseline == "legacy" {
-				v.CompleteThrough = ""
-			}
 			restart()
+			if (v.CompleteThrough != "") != (baseline == "complete-first-read") || len(v.History) != 2 {
+				t.Fatal("partial read changed the inventory baseline or lost an attempt")
+			}
 			o.Coverage.Runtime = true
 			// B exits. Another address from the same transaction and A
 			// are still present in the inventory that no longer fits.
@@ -179,7 +178,6 @@ func TestDynamicCompactedStop(t *testing.T) {
 func TestDynamicWaitingProjectionCapacity(t *testing.T) {
 	_, q, r := firewallCycle(t)
 	v, _ := dynamicObservation(t)
-	r.Format = 3
 	id := v.Mapping.MappingID
 	r.Entries[id] = v
 	r.Entries["other"] = &responsibility{}

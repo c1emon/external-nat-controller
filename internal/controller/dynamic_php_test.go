@@ -261,7 +261,7 @@ func runDynamicPHP(t *testing.T, family api.Family) {
 		rec, err := decode(&journal)
 		must(t, err)
 		v := rec.Entries[d.Mapping.MappingID]
-		if uid != "" && uid != journal.UID || rec.Format != 3 || len(rec.Entries) != 1 || v == nil || !v.matchesClaim(reserved) ||
+		if uid != "" && uid != journal.UID || rec.Format != journalFormat || len(rec.Entries) != 1 || v == nil || !v.matchesClaim(reserved) ||
 			v.Version != d.MappingVersion || v.Base != d.BaseRevision || v.Op == nil || v.Op.Pending || v.Withdrawn || v.Cleaning || len(v.History) != len(eps) {
 			t.Fatal("unreconciled journal", step)
 		}

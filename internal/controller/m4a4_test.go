@@ -33,6 +33,7 @@ type renewalWitness struct {
 	l                 *pairLab
 	old               pairEndpoint
 	members           map[string]pairEndpoint
+	siblings          map[string]pairEndpoint
 	request, revision string
 }
 
@@ -46,6 +47,8 @@ func (tr renewalTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		if req.Body != nil {
 			req.Body.Close()
 		}
+		// A later successful retry must not hide an earlier unverified PUT.
+		tr.w.l.Errorf("Claim update blocked by renewal witness")
 		return nil, errors.New("unproved shared Claim renewal")
 	}
 	return tr.RoundTripper.RoundTrip(req)
@@ -67,7 +70,15 @@ func (w *renewalWitness) verify(req *http.Request) bool {
 	}
 	defer body.Close()
 	var next, prev VIPReservationClaim
-	if json.NewDecoder(io.LimitReader(body, 1<<20)).Decode(&next) != nil || next.UID != old.claim.UID || next.Name != old.claim.Name {
+	if json.NewDecoder(io.LimitReader(body, 1<<20)).Decode(&next) != nil {
+		return false
+	}
+	for _, peer := range w.siblings {
+		if next.UID == peer.claim.UID {
+			return next.Name == peer.claim.Name && next.Spec.equal(peer.claim.Spec)
+		}
+	}
+	if next.UID != old.claim.UID || next.Name != old.claim.Name {
 		return false
 	}
 	if next.Spec.Intent == "Release" {
@@ -98,12 +109,21 @@ func (w *renewalWitness) verify(req *http.Request) bool {
 		return false
 	}
 	r, err := decode(&s)
-	if err != nil || len(r.Entries) != 1 {
+	if err != nil || len(r.Entries) != 1+len(w.siblings) {
 		return false
 	}
 	o, err := w.l.observe(ctx)
-	if err != nil || o.Revision == nil || !gateway.ValidVersion(*o.Revision) || !clearView(o) || !gatewayProtectionActive(o.Protection) || len(o.Mappings) != 0 {
+	if err != nil || o.Revision == nil || !gateway.ValidVersion(*o.Revision) || !clearView(o) || !gatewayProtectionActive(o.Protection) || len(o.Mappings) != len(w.siblings) {
 		return false
+	}
+	for id, peer := range w.siblings {
+		v := r.Entries[id]
+		if v == nil || v.Version != peer.version || v.Base != peer.base || !v.matchesClaim(&peer.claim) || v.Cleaning ||
+			!slices.ContainsFunc(o.Mappings, func(d gateway.Declaration) bool {
+				return d.Mapping.MappingID == id && d.MappingVersion == peer.version && len(d.Endpoints) == 1 && d.Endpoints[0].EndpointVersion == peer.endpoint
+			}) {
+			return false
+		}
 	}
 	for _, member := range w.members {
 		if gateway.Compare(*o.Revision, member.version) <= 0 || gateway.Compare(*o.Revision, member.endpoint) <= 0 {
@@ -111,6 +131,9 @@ func (w *renewalWitness) verify(req *http.Request) bool {
 		}
 	}
 	for id, v := range r.Entries {
+		if _, sibling := w.siblings[id]; sibling {
+			continue
+		}
 		member, ok := w.members[id]
 		if !ok || member.version != v.Version || member.base != v.Base || !v.matchesClaim(&prev) ||
 			!v.readyForRenewal() || v.RenewID != expected.RequestID || v.Op == nil || v.Op.Kind != "Delete" ||

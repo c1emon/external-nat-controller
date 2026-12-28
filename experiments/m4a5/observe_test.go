@@ -70,6 +70,16 @@ func TestReceiptAndBlockage(t *testing.T) {
 
 // Exercise the wire format only on loopback, without invoking lab-host tools.
 func TestFixedEcho(t *testing.T) {
+	t.Setenv("ENAT_M4A5", "")
+	checkEcho(t, "")
+}
+
+func TestLBEcho(t *testing.T) {
+	t.Setenv("ENAT_M4A5", "isolated")
+	checkEcho(t, "a:")
+}
+
+func checkEcho(t *testing.T, prefix string) {
 	for _, host := range []string{"127.0.0.1", "::1"} {
 		for _, proto := range []string{"tcp", "udp"} {
 			t.Run(proto+"/"+host, func(t *testing.T) {
@@ -102,7 +112,11 @@ func TestFixedEcho(t *testing.T) {
 						b := make([]byte, 16)
 						_, err = io.ReadFull(c, b)
 						if err = check(b, err); err == nil {
-							_, err = c.Write(b)
+							_, err = io.WriteString(c, prefix+string(b))
+							if err == nil && prefix != "" {
+								// Like the LB pod, wait for the client to close.
+								_, err = io.Copy(io.Discard, c)
+							}
 						}
 						done <- err
 					}()
@@ -118,7 +132,7 @@ func TestFixedEcho(t *testing.T) {
 						b := make([]byte, 17)
 						n, peer, err := c.ReadFromUDP(b)
 						if err = check(b[:n], err); err == nil {
-							_, err = c.WriteToUDP(b[:n], peer)
+							_, err = c.WriteToUDP(append([]byte(prefix), b[:n]...), peer)
 						}
 						done <- err
 					}()

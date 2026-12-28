@@ -30,6 +30,7 @@ type labCase struct {
 	serviceReady      func(*core.Service) bool
 	wan6, vip6        string
 	firewall          bool
+	dynamic           bool
 }
 
 type pairLab struct {
@@ -39,6 +40,13 @@ type pairLab struct {
 	app     *api.NATMapping
 	svc     core.Service
 	witness releaseWitness
+}
+
+func (l *pairLab) dynamicAddress(k dualKey) string {
+	if k.family == "IPv6" {
+		return l.wan6
+	}
+	return "10.40.0.3"
 }
 
 // Only the independent WAN/PF observer may acknowledge a stage. Failure
@@ -97,6 +105,9 @@ func (l *pairLab) declaration(k dualKey, id string, direct6 bool) gateway.Mappin
 			m.Mode, m.AddressType, m.ExternalAddress = "Firewall", "Direct", l.vip6
 		}
 	}
+	if l.dynamic {
+		m.AddressType, m.ExternalAddress = "Dynamic", ""
+	}
 	return m
 }
 
@@ -130,12 +141,20 @@ func (l *pairLab) preflight() {
 	cap := f.Capabilities
 	// Both IPv6 modes need authorization but share each protocol's slot.
 	n := uint64(2 * len(families))
+	endpoints := n
+	if l.dynamic {
+		endpoints += 2 // second IPv6 address for both protocols
+		l.Log("dynamic device plugin", cap.PluginVersion)
+	}
 	if f.Reason != "" || cap.PluginVersion != l.plugin || cap.PlatformVersion != "26.7" || cap.Compatibility != "Full" ||
-		!slices.Equal(cap.Permissions, []string{"Read", "Write"}) || len(cap.Profiles) != len(req.Choices) || cap.Limits.MaxMappings != n || cap.Limits.MaxEndpoints != n {
+		!slices.Equal(cap.Permissions, []string{"Read", "Write"}) || len(cap.Profiles) != len(req.Choices) || cap.Limits.MaxMappings != n || cap.Limits.MaxEndpoints != endpoints {
 		l.Fatal("unqualified lab gateway", f.Reason, cap.Compatibility, f.Status.Health)
 	}
 	for _, p := range cap.Profiles {
-		if p.MultipleExternalEntries == nil || len(p.MultipleExternalEntries) != 0 {
+		if l.dynamic && p.Family == "IPv6" && slices.Equal(p.MultipleExternalEntries, []string{"Addresses"}) {
+			continue
+		}
+		if p.MultipleExternalEntries == nil || len(p.MultipleExternalEntries) != 0 || l.dynamic && p.Family == "IPv6" {
 			l.Fatal("expected explicit single-entry profile", p.Family, p.Mode, p.Protocol)
 		}
 	}
@@ -166,6 +185,12 @@ func (l *pairLab) gateway(cfg gateway.Config, cred gateway.Credentials) *api.NAT
 		g.Spec.IPv6 = &api.IPv6Config{Rules: []api.IPv6Rule{{CIDRs: []api.Name{api.Name(l.vip6 + "/128")}, Mode: "DNAT"}}}
 		p.AllowedVIPCIDRs = append(p.AllowedVIPCIDRs, api.Name(l.vip6+"/128"))
 		p.AllowedExternalIPGroups = append(p.AllowedExternalIPGroups, "public6")
+	}
+	if l.dynamic {
+		for i := range g.Spec.ExternalIPGroups {
+			g.Spec.ExternalIPGroups[i].Mode = "Dynamic"
+			g.Spec.ExternalIPGroups[i].Addresses = nil
+		}
 	}
 	return g
 }
@@ -237,6 +262,9 @@ func (l *pairLab) applyPair(g *api.NATGateway, name string) {
 	policy := "defaultFamilies: [" + families + "]\nvipReservation:\n  default: Cooperative\n  deployments:\n    - class: " + fixtureLBClass + "\n      allowedVIPCIDRs: [" + cidrs + "]\n      watchNamespaces: [" + pairNS + "]"
 	l.create(&core.ConfigMap{ObjectMeta: labObject(PolicyName), Data: map[string]string{"policy.yaml": policy}})
 	l.confirm(g)
+	if l.dynamic {
+		l.checkpoint("before")
+	}
 	port := intstr.FromInt(pairPort)
 	l.app = &api.NATMapping{ObjectMeta: meta.ObjectMeta{Namespace: pairNS, Name: name}, Spec: api.NATMappingSpec{Gateway: "edge", ServiceRef: api.ServiceReference{Name: pairService}, Mappings: []api.MappingGroup{{ServicePorts: &port}}}}
 	l.create(l.app)
@@ -401,6 +429,10 @@ func (l *pairLab) active(keys ...dualKey) map[dualKey]pairEndpoint {
 }
 
 func (l *pairLab) activeMode(direct6 bool, keys ...dualKey) map[dualKey]pairEndpoint {
+	return l.protectedPair(direct6, false, keys...)
+}
+
+func (l *pairLab) protectedPair(direct6, waiting bool, keys ...dualKey) map[dualKey]pairEndpoint {
 	var app api.NATMapping
 	l.wait("expected active endpoints", func() bool {
 		app = api.NATMapping{}
@@ -411,11 +443,30 @@ func (l *pairLab) activeMode(direct6 bool, keys ...dualKey) map[dualKey]pairEndp
 		if app.Status.ObservedGeneration != app.Generation || len(app.Status.Mappings) != len(keys) {
 			return false
 		}
+		if l.dynamic {
+			s := app.Status.Summary
+			if s == nil || waiting && (s.State != "Pending" || s.Waiting != int64(len(keys)) || s.Confirmed != 0) ||
+				!waiting && s.Confirmed != int64(len(keys)) {
+				return false
+			}
+		}
 		for _, m := range app.Status.Mappings {
+			if l.dynamic && (m.ExternalAddress != "" || m.ConfigSynced != "True" || len(m.Waiting) > 0) {
+				return false
+			}
+			if waiting {
+				if m.Reason != "WaitingForAddress" || len(m.Endpoints) != 0 {
+					return false
+				}
+				continue
+			}
 			if len(m.Endpoints) != 1 || m.Mode != l.declaration(dualKey{m.Family, m.Protocol}, m.MappingID, direct6).Mode {
 				return false
 			}
 			ep := m.Endpoints[0]
+			if l.dynamic && ep.Address != l.dynamicAddress(dualKey{m.Family, m.Protocol}) {
+				return false
+			}
 			if ep.RuntimeVerified != "True" || ep.Eligible != "True" || ep.ConfigSynced != "True" || ep.Applied != "True" {
 				return false
 			}
@@ -429,11 +480,14 @@ func (l *pairLab) activeMode(direct6 bool, keys ...dualKey) map[dualKey]pairEndp
 	result := map[dualKey]pairEndpoint{}
 	for _, m := range app.Status.Mappings {
 		v := r.Entries[m.MappingID]
-		ep := m.Endpoints[0]
+		var ep api.EndpointResult
+		if !waiting {
+			ep = m.Endpoints[0]
+		}
 		k := dualKey{m.Family, m.Protocol}
 		want := l.declaration(k, m.MappingID, direct6)
 		if !slices.Contains(keys, k) || v == nil || v.Op == nil || v.Op.Pending || v.Op.Outcome != "Accepted" || v.risky() || v.Cleaning || v.Version != m.MappingVersion ||
-			!gateway.ValidVersion(m.MappingVersion) || !gateway.ValidVersion(ep.EndpointVersion) || m.Mode != want.Mode || m.Group != v.Group || m.TargetAddress != want.TargetAddress || m.TargetPort != pairPort || m.ExternalPort != pairPort || ep.Address != want.ExternalAddress || v.Owner.ServiceUID != string(l.svc.UID) {
+			!gateway.ValidVersion(m.MappingVersion) || !waiting && !gateway.ValidVersion(ep.EndpointVersion) || m.Mode != want.Mode || m.Group != v.Group || m.TargetAddress != want.TargetAddress || m.TargetPort != pairPort || m.ExternalPort != pairPort || !l.dynamic && ep.Address != want.ExternalAddress || v.Owner.ServiceUID != string(l.svc.UID) {
 			l.Fatal("unexpected accepted mapping", k)
 		}
 		journal := v.Mapping
@@ -473,10 +527,26 @@ func (l *pairLab) verifyDevice(pair map[dualKey]pairEndpoint, direct6 bool) {
 		p, ok := pair[key]
 		want := l.declaration(key, p.id, direct6)
 		d.Mapping.Metadata = nil
-		if !ok || seen[key] || d.Mapping != want || d.Phase != "Active" || d.BaseRevision != p.base || d.MappingVersion != p.version || len(d.Endpoints) != 1 || len(d.Deviations) != 0 {
+		if !ok || seen[key] || d.Mapping != want || d.Phase != "Active" || d.BaseRevision != p.base || d.MappingVersion != p.version || len(d.Deviations) != 0 {
 			l.Fatal("wrong declaration")
 		}
 		seen[key] = true
+		if l.dynamic {
+			if len(o.Risks) != 0 || len(d.Waiting) != 0 {
+				l.Fatal("unexpected risk or waiting address")
+			}
+			if p.endpoint == "" {
+				if len(d.Endpoints) != 0 || !slices.Contains(d.Reasons, "WaitingForAddress") {
+					l.Fatal("unexpected dynamic endpoint or reason")
+				}
+				l.Log(key.family, key.protocol, "protected waiting declaration", p.version, "base", p.base, "revision", *o.Revision)
+				continue
+			}
+			want.ExternalAddress = l.dynamicAddress(key)
+		}
+		if len(d.Endpoints) != 1 {
+			l.Fatal("wrong endpoint count")
+		}
 		e := d.Endpoints[0]
 		if e.Address != want.ExternalAddress || e.EndpointVersion != p.endpoint || e.Commit.Result != "Succeeded" || e.Commit.AppliedAt == nil || stamp(*e.Commit.AppliedAt) != p.applied ||
 			e.Runtime.Result != "Match" || e.Runtime.CheckedAt == nil {

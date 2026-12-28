@@ -111,7 +111,8 @@ func blocked(err error) bool {
 		errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, context.DeadlineExceeded)
 }
 
-// Adapted from M4A.4. The fixed PHP listener closes after one TCP echo.
+// The fixed PHP listener closes after one TCP echo. The LB pod prefixes
+// its reply with its generation and keeps TCP connections open.
 func probe(f flow) error {
 	tcp := f.proto == "tcp"
 	d := net.Dialer{Timeout: 2 * time.Second, LocalAddr: net.UDPAddrFromAddrPort(f.src)}
@@ -136,8 +137,15 @@ func probe(f flow) error {
 	if _, err = io.WriteString(c, want); err != nil {
 		return err
 	}
+	lb := os.Getenv("ENAT_M4A5") == "isolated"
+	if lb {
+		want = "a:" + want
+	}
 	buf := make([]byte, len(want)+1)
-	if tcp {
+	if tcp && lb {
+		buf = buf[:len(want)]
+		_, err = io.ReadFull(c, buf)
+	} else if tcp {
 		buf, err = io.ReadAll(io.LimitReader(c, int64(len(buf))))
 	} else {
 		var n int

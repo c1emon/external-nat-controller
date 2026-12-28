@@ -136,7 +136,7 @@ M4A.1 已完成两端[本地验证](docs/m4a-handoff.md#已完成的本地验证
 
 [M4A.4a 至 4g](docs/m4a4.md) 完成本地展开、共享仲裁、Claim 交接、批量恢复和部分成功回归。[4h 与 4i](docs/m4a4-lab.md)已用 0.10.0 隔离实验包验证 IPv4 TCP 静态 DNAT 多入口、独立撤销、容量重算和同一 Claim 的失效换号及释放。仓库候选版仍关闭资格。
 
-[M4A.5a 至 5f](docs/m4a5.md) 已完成动态选址、稳定期、逐址存储与自主跟随、Controller 证据保护及[跨仓本地验证](docs/m4a5.md#5f-跨仓本地复验)。[5g 初测](docs/m4a5-lab.md)按原判据未通过。[设备复测](docs/m4a5-retest.md)后按[正常换址边界](docs/external-addresses.md#匹配方式与换址)重评，留下重载后父级调用点缺失一项阻断。[5g-R1～R4](docs/m4a5.md) 完成本地修复与跨仓回归，[R5 定向复测](docs/m4a5-r5.md)通过。5g 在隔离固定后端范围通过。候选资格保持关闭，5h 正式 LB 尚未启动。
+[M4A.5a 至 5f](docs/m4a5.md) 已完成动态选址、稳定期、逐址存储与自主跟随、Controller 证据保护及[跨仓本地验证](docs/m4a5.md#5f-跨仓本地复验)。[5g 初测](docs/m4a5-lab.md)按原判据未通过。[设备复测](docs/m4a5-retest.md)后按[正常换址边界](docs/external-addresses.md#匹配方式与换址)重评，留下重载后父级调用点缺失一项阻断。[5g-R1～R4](docs/m4a5.md) 完成本地修复与跨仓回归，[R5 定向复测](docs/m4a5-r5.md)通过。5g 在隔离固定后端范围通过。[5h 正式 LB](docs/m4a5-h.md) 完成十组隔离联测。M4A.5 阶段通过，默认资格保持关闭。
 
 - 验证 TCP / UDP、端口范围与列表、双栈 VIP 选择、多个静态地址、IPv6 DNAT 及 Firewall 直连。验证权限、冲突、额度、部分成功和模式切换。
 - 验证设备事件、巡检、逻辑接口改绑、动态空集接纳、断联首次开放、同址重现、混合能力限制、两种设备额度与申请逻辑上限，Controller 使用接口快照规划静态成员，动态跟随由插件完成。

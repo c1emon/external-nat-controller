@@ -12,6 +12,20 @@ my %check = (
 die "expected rules, empty or receipts\n" unless @ARGV == 1 && exists $check{$ARGV[0]};
 my ($cmd, $valid) = @{$check{$ARGV[0]}};
 alarm 20;
+if ($ARGV[0] eq 'receipts' && ($ENV{ENAT_M4A5} // '') eq 'isolated') {
+    my @pods = ('dual-a');
+    push @pods, 'dual-b' if ($ENV{ENAT_M4A5_TAKEOVER} // '') eq '1';
+    for my $pod (@pods) {
+        open my $pipe, '-|', '/usr/bin/incus', 'exec', 'm6k3s', '--project', 'm4a2',
+            '--', 'kubectl', '-n', 'lb-test', 'logs', $pod or die "pod logs unavailable\n";
+        while (<$pipe>) {
+            die "unexpected pod receipt\n" unless /^(?:TCP|UDP)[46] [ -~]{15}$/;
+            print;
+        }
+        close $pipe or die "cannot confirm pod receipts\n";
+    }
+    exit 0;
+}
 chdir '/srv/lab/m4a5-gw' or die;
 open my $lock, '>>', 'console.lock' or die;
 flock($lock, LOCK_EX) or die;

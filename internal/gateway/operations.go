@@ -148,10 +148,14 @@ func (c *Client) Check(ctx context.Context, in CheckRequest) (out Checks, err er
 	}
 	err = c.call(ctx, "check", in, len(index), false, func(data []byte) error {
 		var b batch
-		if Decode(data, &b, false) != nil || !b.Header.valid() || b.Revision == nil || *b.Revision != in.ExpectedRevision {
+		if Decode(data, &b, false) != nil || !b.Header.valid() || b.Revision == nil {
 			return ErrProtocol
 		}
+		// Retain a validated revision for diagnosis, never results from another revision.
 		out.Header = b.Header
+		if *b.Revision != in.ExpectedRevision {
+			return ErrProtocol
+		}
 		return associate(b.Results, index, func(i int, raw jsontext.Value) bool {
 			var d Decision
 			if Decode(raw, &d, false) != nil || !one(d.Decision, "Allow", "Deny", "Unknown") || (d.Decision == "Allow") != (d.Reason == nil) || d.Reason != nil && !textOK(*d.Reason) {

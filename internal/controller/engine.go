@@ -21,10 +21,11 @@ import (
 )
 
 type Engine struct {
-	claimSynced atomic.Bool
-	writer      *writer
-	serial      sync.Mutex
-	closing     sync.Map
+	claimSynced   atomic.Bool
+	writer        *writer
+	serial        sync.Mutex
+	closing       sync.Map
+	probeFailures sync.Map // gateway name -> last reported failure
 	*Store
 	Client client.Client
 	Risk   func(string) bool

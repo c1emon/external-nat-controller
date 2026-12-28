@@ -26,6 +26,10 @@ func (a *planner) collectCandidates(fits func(RequestPlan) bool) map[string]Requ
 		requests[string(q.App.UID)] = q
 		for j := range q.Rows {
 			p := &q.Rows[j]
+			// Resolve duplicate ownership using the original selection result first.
+			if p.Reason == "Unknown" && p.choice.Reason == "" && len(p.choice.Options) > 0 && len(p.Depends) == 0 {
+				p.Reason = a.unknownCheck()
+			}
 			if p.Reason != "" || p.Mapping.MappingID == "" {
 				continue
 			}
@@ -104,6 +108,16 @@ func (r Request) CapacityBounds(members map[string]int) (int64, int64) {
 	return low, high
 }
 
+// A missing check can block either the whole VIP selection or one member.
+// Keep explicit local decisions and the ownership/competition logic independent.
+func (a *planner) unknownCheck() string {
+	switch a.in.Facts.Reason {
+	case "ProtectionUnknown", "GatewayHealthUnknown", "GatewayHealthDegraded":
+		return a.in.Facts.Reason
+	}
+	return "Unknown"
+}
+
 // A family's VIP selection precedes expansion across static addresses.
 // The gateway may deny a different VIP on each member. Choosing locally per
 // address in that case would split one request across two different targets.
@@ -155,7 +169,7 @@ func (a *planner) selectScope(r Request, choices []Choice) []Choice {
 	if len(possible) > 1 || len(held) > 1 {
 		reason := "AmbiguousVIP"
 		if len(allowed) < 2 && len(held) < 2 {
-			reason = "Unknown"
+			reason = a.unknownCheck()
 			for _, c := range all.Options {
 				if decisions[c.Mapping.MappingID] != "Deny" && a.in.gate(r, c) == "" {
 					a.unknown = append(a.unknown, c)

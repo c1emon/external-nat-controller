@@ -81,6 +81,7 @@ func management(g *api.NATGateway, f mapping.Facts) {
 		}
 	}
 	disabled := s.DeviceRetiring || inhibited || !confirmed || s.Paused || s.Retired || s.Retiring || connected && (!permissions || c.Compatibility != "Full") || f.Status.Protection.EmergencyDisabled != nil && *f.Status.Protection.EmergencyDisabled
-	ok := connected && !f.Failed && f.Reason != "GatewayUnknown" && !disabled && gatewayProtectionActive(f.Status.Protection) && gatewayProtectionActive(f.Observation.Protection) && f.Status.Health == "Ready"
+	ok := connected && !f.Failed && f.Reason != "GatewayUnknown" && f.Reason != "ProtectionUnknown" && !disabled &&
+		gatewayProtectionActive(f.Status.Protection) && gatewayProtectionActive(f.Observation.Protection) && f.Status.Health == "Ready"
 	set("Ready", ok, ok || disabled)
 }

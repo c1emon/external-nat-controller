@@ -105,6 +105,18 @@ kubectl ext-nat action describe resume-edge-abc12
 
 `gateway`、`reservation` 和 `action` 查询集群级资源。`mapping` 默认查询当前命名空间，可用 `-n` 指定 `NATMapping` 所在的命名空间，`mapping list -A` 列出所有命名空间的映射。示例中的 `web-public` 位于 `network-system`，其引用的 Service 位于 `production`。
 
+### 网关读取诊断
+
+管理员可对照 `NATGateway.status.reason`、`Ready` 条件和 Controller 日志中的 `Gateway probe incomplete`。以下情况均限制扩张，清理及 Claim 交接仍分别依赖完整证据。
+
+| 原因 | 如何判断 |
+| --- | --- |
+| `GatewayUnknown` | 按 `stage` 和 `failure` 区分请求失败、协议问题、版本不一致或候选依赖的接口信息未知。先对照 `expectedRevision`、`receivedRevision` 和 `invalidatedRead`，跨版读取不能拼成一轮 |
+| `ProtectionUnknown` | 同版 status 或 observe 的保护不满足条件、观察覆盖不完整，或存在网关级风险。核对两次保护摘要、三项覆盖和风险数量 |
+| `GatewayHealthUnknown`、`GatewayHealthDegraded` | 前述保护检查通过，status 仍报告 Unknown 或 Degraded。运行提示未刷新可能短暂出现 Unknown，单凭原因码无法判断持续时间或根因 |
+
+同一网关首次失败及失败类别变化时记录，单纯版本或数量变化不重复记录。正常读取后再次出错会重新记录。日志只包含网关资源名、受限的版本和状态字段及聚合计数。缺失字段不能当作零风险，运行计数不能证明真实新流已送达。
+
 ### 地址组与映射查询
 
 **M4A.5e 当前入口**　管理员读取 `NATGateway.status.interfaces`。与 Controller 同版安装更新后的 NATGateway CRD。接口诊断按逻辑接口和地址族列出状态、地址、类别、原因和观察时间。观测不完整时旧值标为 `stale`，不参与计算。完整枚举中消失的组合不再展示。诊断列表序列化超过 256 KiB 时整份省略，条件 `InterfaceStatusComplete=False`，原因 `StatusCapacityExceeded`。业务侧只使用本声明的 observe 结果。以下 CLI 为目标用法。

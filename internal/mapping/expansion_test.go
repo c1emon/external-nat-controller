@@ -82,6 +82,25 @@ func TestOrderedPairsAndLocalFailures(t *testing.T) {
 	}
 }
 
+func TestHealthBlocksSharedVIPSelection(t *testing.T) {
+	r := multiAddressRequest()
+	r.Service.Status.LoadBalancer.Ingress = append(r.Service.Status.LoadBalancer.Ingress, core.LoadBalancerIngress{IP: "192.0.2.2"})
+	r.Resolve()
+	in := Input{Gateway: r.Gateway, Current: true, Requests: []Request{r}, Facts: Facts{Revision: "1"}}
+	for _, reason := range []string{"GatewayHealthUnknown", "GatewayHealthDegraded", "ProtectionUnknown"} {
+		in.Facts.Reason = reason
+		plans := in.Plans()
+		if len(plans) != 2 {
+			t.Fatal("lost static members")
+		}
+		for _, p := range plans {
+			if p.Reason != reason || p.Action != Wait || p.Selected {
+				t.Fatalf("unresolved VIP selection lost %s", reason)
+			}
+		}
+	}
+}
+
 func TestMemberSelectionSharesOneVIP(t *testing.T) {
 	for _, reverse := range []bool{false, true} {
 		r := multiAddressRequest()

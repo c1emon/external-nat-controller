@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -191,6 +192,9 @@ func (c *cycle) resolveBatch(ctx context.Context) error {
 
 func (c *cycle) resolveGateway(ctx context.Context) error {
 	g := c.batch.Gateway
+	if g == nil || g.DeletionTimestamp != nil {
+		c.probeFailures.Delete(c.batch.Name)
+	}
 	if g == nil {
 		var live api.NATGateway
 		if err := c.Reader.Get(ctx, client.ObjectKey{Name: c.batch.Name}, &live); err == nil || client.IgnoreNotFound(err) != nil {
@@ -268,7 +272,10 @@ func (c *cycle) runManagementRound(ctx context.Context) error {
 			c.serial.Unlock()
 			defer c.serial.Lock()
 		}
-		return probe(ctx, r, requests)
+		var d probeDiagnostic
+		f := d.probe(ctx, r, requests)
+		c.reportProbe(slog.Default(), g, d, f)
+		return f
 	}
 	facts, err := c.manage(ctx, g, c.input.Requests, c.refs, run, read)
 	if err != nil || !c.refs.current(ctx, c.Engine, g) {

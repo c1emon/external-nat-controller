@@ -24,7 +24,7 @@ func (t *tally) reason(reason string) {
 		"Cleaning", "DeviceDeleting", "InterfaceNotReady", "StaticAddressUnavailable", "WaitingGroup", "Backoff", "Unconfirmed", "Frozen", "GatewayBlocked":
 		t.Waiting++
 	case "Unknown", "ServiceUnknown", "PolicyUnknown", "PolicyPending", "GatewayUnknown", "ClaimUnknown", "ClaimOwnerUnknown",
-		"ClaimUnavailable", "OperationUnknown", "PendingVerification", "ProtectionUnknown", "ReservationUnknown",
+		"ClaimUnavailable", "OperationUnknown", "PendingVerification", "ProtectionUnknown", "GatewayHealthUnknown", "GatewayHealthDegraded", "ReservationUnknown",
 		"IdentityUnknown", "DependencyUnknown", "ClaimCreateUnknown", "EvidenceIncomplete", "PolicyUnreadable", "ConnectionInvalid", "PermissionDenied", "RevisionConflict":
 		t.unknown = true
 	case "", "Existing":

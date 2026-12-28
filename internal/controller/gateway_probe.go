@@ -21,12 +21,19 @@ func gatewayProtectionActive(p g.Protection) bool {
 	return p.Complete && p.EmergencyDisabled != nil && !*p.EmergencyDisabled && p.Retiring != nil && !*p.Retiring && len(p.Incidents) == 0
 }
 func probe(ctx context.Context, r reads, requests []mapping.Request) mapping.Facts {
+	var d probeDiagnostic
+	return d.probe(ctx, r, requests)
+}
+
+func (d *probeDiagnostic) probe(ctx context.Context, r reads, requests []mapping.Request) mapping.Facts {
+	*d = probeDiagnostic{stage: "capabilities"}
 	f := mapping.Facts{Reason: "GatewayUnknown", Decisions: map[string]string{}}
 	failed := func(err error) bool {
 		if err == nil {
 			return false
 		}
 		f.Failed = true
+		d.recordError(err)
 		if http, ok := err.(*g.HTTPError); ok {
 			f.WriteRetry = !http.Retry.Write.IsZero()
 		}
@@ -46,10 +53,23 @@ func probe(ctx context.Context, r reads, requests []mapping.Request) mapping.Fac
 		return f
 	}
 	if cap.Revision == nil {
+		d.failure = "MissingRevision"
 		return f
 	}
 	rev := *cap.Revision
-	same := func(h g.Header) bool { return h.Revision != nil && *h.Revision == rev }
+	same := func(h g.Header) bool {
+		d.revision = h.Revision
+		if h.Revision == nil {
+			d.failure = "MissingRevision"
+			return false
+		}
+		if *h.Revision != rev {
+			d.failure = "RevisionMismatch"
+			return false
+		}
+		return true
+	}
+	d.stage = "status"
 	status, err := r.Status(ctx)
 	if failed(err) {
 		return f
@@ -59,6 +79,7 @@ func probe(ctx context.Context, r reads, requests []mapping.Request) mapping.Fac
 		f.InvalidatedRead = true
 		return f
 	}
+	d.stage = "observe"
 	obs, err := r.Observe(ctx)
 	if failed(err) {
 		return f
@@ -72,19 +93,40 @@ func probe(ctx context.Context, r reads, requests []mapping.Request) mapping.Fac
 	}
 	f.Observation = obs
 	f.Revision = rev
-	if !gatewayProtectionActive(status.Protection) || !gatewayProtectionActive(obs.Protection) || !mapping.CompleteCoverage(obs.Coverage) || status.Health != "Ready" {
+	switch {
+	case !gatewayProtectionActive(status.Protection):
+		d.stage, d.failure = "status", "Protection"
+		f.Reason = "ProtectionUnknown"
+		return f
+	case !gatewayProtectionActive(obs.Protection):
+		d.failure = "Protection"
+		f.Reason = "ProtectionUnknown"
+		return f
+	case !mapping.CompleteCoverage(obs.Coverage):
+		d.failure = "Coverage"
 		f.Reason = "ProtectionUnknown"
 		return f
 	}
 	affected := map[string]bool{}
 	for _, risk := range obs.Risks {
 		if risk.Scope == "Gateway" {
+			d.failure = "GatewayRisk"
 			f.Reason = "ProtectionUnknown"
 			return f
 		}
 		for _, id := range risk.MappingIDs {
 			affected[id] = true
 		}
+	}
+	// Health is a separate admission gate. Even a complete observation
+	// cannot establish why the device has not reported Ready.
+	if status.Health != "Ready" {
+		d.stage, d.failure = "status", "Health"
+		f.Reason = "GatewayHealthUnknown"
+		if status.Health == "Degraded" {
+			f.Reason = "GatewayHealthDegraded"
+		}
+		return f
 	}
 	var candidates []g.Mapping
 	seen := map[string]bool{}
@@ -101,6 +143,7 @@ func probe(ctx context.Context, r reads, requests []mapping.Request) mapping.Fac
 	}
 	// Enumerate the read-authorized scope even with no applications. Only
 	// static checks require a current, available address from this round.
+	d.stage = "interfaces"
 	res, err := r.Interfaces(ctx, g.InterfaceRequest{})
 	if failed(err) {
 		if http, ok := err.(*g.HTTPError); ok && http.Code == "RevisionConflict" {
@@ -118,6 +161,7 @@ func probe(ctx context.Context, r reads, requests []mapping.Request) mapping.Fac
 	}
 	candidates, known := f.CheckCandidates(candidates)
 	if !known {
+		d.failure = "InterfaceUnknown"
 		return f
 	}
 	slices.SortFunc(candidates, func(a, b g.Mapping) int { return strings.Compare(a.MappingID, b.MappingID) })
@@ -142,11 +186,15 @@ func probe(ctx context.Context, r reads, requests []mapping.Request) mapping.Fac
 			f.Reason = "RequestTooLarge"
 			return f
 		}
+		d.stage = "check"
 		out, err := r.Check(ctx, in)
 		partial = partial || err == g.ErrProtocol
 		if err != g.ErrProtocol && failed(err) || !same(out.Header) {
-			// A mismatched revision may surface as ErrProtocol without a header.
-			// Do not retire ownership using the earlier observation in this round.
+			if err == g.ErrProtocol && out.Revision == nil {
+				d.recordError(err)
+			}
+			// Neither a different revision nor an unverifiable response
+			// can authorize retirement using the earlier observation.
 			f.InvalidatedRead = true
 			f.Decisions = nil
 			f.Revision = ""
@@ -158,11 +206,15 @@ func probe(ctx context.Context, r reads, requests []mapping.Request) mapping.Fac
 		candidates = candidates[len(in.Candidates):]
 	}
 	if partial {
+		d.stage = "observeRetry"
 		o, err := r.Observe(ctx)
 		if err == nil {
 			f.Additional = &o
 		}
 		if failed(err) || !same(o.Header) || !clearView(o) || !gatewayProtectionActive(o.Protection) {
+			if d.failure == "" {
+				d.failure = "UnclearObservation"
+			}
 			// Both reads may contain negative evidence. Neither can authorize
 			// a withdrawal, handoff or positive status in this round.
 			f.InvalidatedRead = true

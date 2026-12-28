@@ -150,6 +150,19 @@ func TestTimeout(t *testing.T) {
 	}
 }
 
+func TestCheckRevisionConflict(t *testing.T) {
+	for _, revision := range []string{"2", "invalid"} {
+		c := ready(t, func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, `{"apiVersion":"v1","revision":%q,"results":[{"mappingId":"a","decision":"Allow","reason":null}]}`, revision)
+		})
+		out, err := c.Check(t.Context(), CheckRequest{"1", []Mapping{candidate("a")}})
+		if err != ErrProtocol || out.Results[0].Decision != "Unknown" ||
+			(revision == "2") != (out.Revision != nil) || out.Revision != nil && *out.Revision != revision {
+			t.Fatal("cross-revision check must expose only a valid header and no decisions")
+		}
+	}
+}
+
 func TestAssociation(t *testing.T) {
 	const good = `{"mappingId":"a","decision":"Allow","reason":null}`
 	const bad = `{"mappingId":"b","decision":"Deny","reason":"LocalDenied"}`

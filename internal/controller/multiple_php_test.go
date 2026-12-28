@@ -173,9 +173,12 @@ func TestMultipleEntriesPHP(t *testing.T) {
 		eventually(t, "status after allocation", func() bool {
 			must(t, c.Get(ctx, key, a))
 			for _, decision := range a.Status.Decisions {
-				if (decision.Reason == "ProtectionUnknown" || decision.Reason == "GatewayUnknown") && decision.Reason != lastReason {
-					lastReason = decision.Reason
-					t.Logf("target=%d observed interim reason=%s", active, lastReason)
+				switch decision.Reason {
+				case "ProtectionUnknown", "GatewayUnknown", "GatewayHealthUnknown", "GatewayHealthDegraded":
+					if decision.Reason != lastReason {
+						lastReason = decision.Reason
+						t.Logf("target=%d observed interim reason=%s", active, lastReason)
+					}
 				}
 			}
 			if a.Status.ObservedGeneration != a.Generation || len(a.Status.Mappings) != len(accepted) {

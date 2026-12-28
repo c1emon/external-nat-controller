@@ -65,7 +65,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -mod=readonly \
 
 ## 复建双栈 LB 冒烟环境
 
-后续 NAT 联测优先使用 [M4A.2f 独立项目和新 VM](m4a2-lab.md)，保持常驻实验室在线。以下为早期单独验证 LB 时复用节点的历史方法。
+后续 NAT 联测优先使用 [M4A.2f 独立项目和新 VM](m4a2-lab.md)，保持常驻实验室在线。涉及直连时按 [M4A.3g 与 3h](m4a3-lab.md) 核实隔离的 IPv6 VIP 和经 OPNsense 的精确往返路由，不能直接套用 M4A.2 的 ULA。以下为早期单独验证 LB 时复用节点的历史方法。
 
 外层目录 `/srv/lab/dual040/` 保存了 `README.md`、`controller.tar`、`echo.tar`、`echo.go`、`probe`、`probe.go`、`claims.yaml`、`lb.yaml`、`pod-a.yaml`、`pod-b.yaml`、`svc-a.yaml` 和 `svc-b.yaml`。这些文件配套使用，不要直接应用到常驻集群。
 

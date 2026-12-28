@@ -130,7 +130,7 @@ C6 与 OPNsense P5 先核对 IPv4 UDP，再验证 IPv6 TCP、UDP 和多入口独
 
 M4A.1 已完成两端[本地验证](docs/m4a-handoff.md#已完成的本地验证)和[隔离联测](docs/m4a1.md)。OPNsense 26.7、插件 0.7.0 最终实验包和 LB v0.4.0 已验证 IPv4 静态 DNAT 的 TCP、UDP 同号收发、管理 CA 缺失时重启、保护与独立撤销。范围限单网关、单个 IPv4 VIP 和每协议一个入口。
 
-[M4A.2a 至 2e](docs/m4a2.md) 已在本地验证双栈 VIP 的四项静态 DNAT、独立撤销及丢回执恢复。2f 尚未开展，需在隔离环境核实原生 IPv6 地址资格、PF 和真实 LB 收发。
+[M4A.2a 至 2e](docs/m4a2.md) 已在本地验证双栈 VIP 的四项静态 DNAT、独立撤销及丢回执恢复。[2f 隔离联测](docs/m4a2-lab.md) 已通过单网关、每族一个静态地址和一个 VIP 的 TCP、UDP 同号收发、失址恢复、失联重启和双向撤销。下一步 M4A.3 验证 IPv6 Firewall 和模式切换。
 
 - 验证 TCP / UDP、端口范围与列表、双栈 VIP 选择、多个静态地址、IPv6 DNAT 及 Firewall 直连。验证权限、冲突、额度、部分成功和模式切换。
 - 验证设备事件、巡检、逻辑接口改绑、动态空集接纳、断联首次开放、同址重现、混合能力限制、两种设备额度与申请逻辑上限，Controller 使用接口快照规划静态成员，动态跟随由插件完成。

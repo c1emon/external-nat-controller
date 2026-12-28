@@ -1,4 +1,4 @@
-//go:build integration && m4a1
+//go:build integration && (m4a1 || m4a2)
 
 package controller
 
@@ -48,15 +48,20 @@ func pairConfig(data []byte) *rest.Config {
 
 func pairServiceReady(s *core.Service) bool {
 	ips := s.Status.LoadBalancer.Ingress
+	return len(ips) == 1 && ips[0].IP == pairVIP && labServiceReady(s)
+}
+
+func labServiceReady(s *core.Service) bool {
 	if s.Namespace != pairNS || s.Name != pairService || s.UID == "" || s.DeletionTimestamp != nil ||
 		s.Spec.Type != core.ServiceTypeLoadBalancer || s.Spec.LoadBalancerClass == nil || *s.Spec.LoadBalancerClass != fixtureLBClass ||
-		s.Spec.ExternalTrafficPolicy != core.ServiceExternalTrafficPolicyLocal || len(s.Spec.Ports) != 2 ||
-		len(ips) != 1 || ips[0].IP != pairVIP {
+		s.Spec.ExternalTrafficPolicy != core.ServiceExternalTrafficPolicyLocal || len(s.Spec.Ports) != 2 {
 		return false
 	}
-	for _, p := range ips[0].Ports {
-		if p.Error != nil && *p.Error != "" {
-			return false
+	for _, ip := range s.Status.LoadBalancer.Ingress {
+		for _, p := range ip.Ports {
+			if p.Error != nil && *p.Error != "" {
+				return false
+			}
 		}
 	}
 	var tcp, udp bool

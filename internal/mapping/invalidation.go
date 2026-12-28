@@ -129,7 +129,7 @@ func (d selectors) priorTarget(r Request, old Prior) (selectedTarget, bool) {
 
 // AuthorizedChoice is for projecting a retained record when the request
 // exceeds the expansion budget. It grants no new eligibility or selection.
-func (r Request) AuthorizedChoice(old Candidate) (Choice, bool) {
+func (r Request) AuthorizedChoice(old Candidate, source string) (Choice, bool) {
 	if r.App == nil || r.App.DeletionTimestamp != nil || r.Service == nil || r.Service.DeletionTimestamp != nil ||
 		r.Gateway == nil || r.Service.Spec.Type != core.ServiceTypeLoadBalancer ||
 		r.Reason != "" && r.Reason != "CapacityExceeded" ||
@@ -152,7 +152,6 @@ func (r Request) AuthorizedChoice(old Candidate) (Choice, bool) {
 		return Choice{}, false
 	}
 	var best Choice
-	var source string
 	for i, g := range r.App.Spec.Mappings {
 		d := parseSelectors(g, r.Policy, r.Service)
 		if d.width() == 0 || d.service.count == 0 {
@@ -161,12 +160,11 @@ func (r Request) AuthorizedChoice(old Candidate) (Choice, bool) {
 		t, ok := d.priorTarget(r, Prior{Candidate: old})
 		if ok && t.authorizedMember(r.Gateway, r.owner(), r.groupID(t.group.Name), old) {
 			next := groupSource(g)
-			if best.Count == 0 || preferSource(old.Source, next, source) {
-				source = next
-				best = Choice{Index: i, Count: 1, Family: m.Family, Protocol: m.Protocol, ExternalPort: m.ExternalPort, TargetPort: m.TargetPort,
+			if best.Count == 0 || preferSource(source, next, best.Source) {
+				best = Choice{Index: i, Source: next, Count: 1, Family: m.Family, Protocol: m.Protocol, ExternalPort: m.ExternalPort, TargetPort: m.TargetPort,
 					ExternalAddress: m.ExternalAddress, TargetAddress: m.TargetAddress, Options: []Candidate{old}, scope: &t}
 			}
-			if source == old.Source {
+			if source != "" && source == best.Source {
 				break
 			}
 		}

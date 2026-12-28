@@ -19,9 +19,6 @@ type Candidate struct {
 	PortError   bool
 	Reservation string
 	Group       api.GroupName
-	// Display attribution only. Never part of Owner, mappingId or the
-	// gateway payload. Older journals have no declaration hint.
-	Source string `json:",omitempty"`
 }
 
 // A name survives selector edits. The digest also distinguishes anonymous
@@ -56,6 +53,8 @@ func preferSource(original, next, current string) bool {
 
 type Choice struct {
 	Index int
+	// Display attribution only. Every option came from this declaration.
+	Source string
 	// Only explicit selectors and locally authorized candidates are public.
 	Family                         string
 	Protocol                       string
@@ -243,7 +242,8 @@ func (r *Request) Resolve() {
 						continue
 					}
 					t := d.target(r.App.Namespace, r.Gateway.Spec, f, ip, string(proto))
-					if !r.resolveTarget(t, c, source, errors, &budget) {
+					c.Source = source
+					if !r.resolveTarget(t, c, errors, &budget) {
 						r.exceedCapacity(true)
 						return
 					}
@@ -295,7 +295,7 @@ func (r Request) groupID(group api.GroupName) string {
 
 // All static members of one target share a scope. The planner must select
 // one VIP for the whole scope even when members have different check results.
-func (r *Request) resolveTarget(t selectedTarget, base Choice, source string, portErrors map[portErrorKey]bool, budget *int) bool {
+func (r *Request) resolveTarget(t selectedTarget, base Choice, portErrors map[portErrorKey]bool, budget *int) bool {
 	gw, svc := r.Gateway, r.Service
 	group, a := t.group, t.dnat
 	owner := r.owner()
@@ -315,7 +315,7 @@ func (r *Request) resolveTarget(t selectedTarget, base Choice, source string, po
 	}
 	for ip := range t.vips(svc) {
 		access := t.permissions(gw.Spec, ip)
-		cand := Candidate{Owner: owner, Reservation: reservation, Source: source}
+		cand := Candidate{Owner: owner, Reservation: reservation}
 		m := gateway.Mapping{Interface: string(gw.Spec.Interface), Family: string(t.family), Mode: access.mode, Protocol: a.Protocol,
 			ExternalPort: a.External, TargetAddress: ip.String(), TargetPort: a.Service}
 		// A denied candidate must not disclose VIP-derived mode details.

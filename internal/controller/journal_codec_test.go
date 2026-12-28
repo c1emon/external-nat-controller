@@ -32,6 +32,25 @@ func TestWaitingRenewalJournal(t *testing.T) {
 		t.Fatal("ordinary journal must retain its existing representation", err)
 	}
 	v.WaitingRenewal = true
+	// Both optional fields coexisted in older journals. The waiting
+	// marker remains core state even if the display hint is later lost.
+	r.secret.UID, r.secret.ResourceVersion = "record", "1"
+	data, err = encode(r.journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := q.Choices[0].Source
+	b := bytes.Replace(data["journal"], []byte(`"Group":"public"`), []byte(`"Group":"public","Source":"`+source+`"`), 1)
+	sum := sha256.Sum256(b)
+	r.secret.Data = map[string][]byte{"journal": b, "checksum": sum[:]}
+	restored, err := decode(r.secret)
+	if err != nil || restored.sources[c.Mapping.MappingID] != source || !restored.Entries[c.Mapping.MappingID].WaitingRenewal {
+		t.Fatal("legacy source or waiting receiver lost", err)
+	}
+	r.secret.Data, err = encode(restored.journal)
+	if err != nil || !bytes.Equal(r.secret.Data["journal"], data["journal"]) {
+		t.Fatal("display migration changed the renewal record", err)
+	}
 	for _, change := range []func(*responsibility){
 		func(v *responsibility) { v.Reservation = "Independent" },
 		func(v *responsibility) { v.ReservationUID = "" },

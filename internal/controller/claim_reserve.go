@@ -81,6 +81,7 @@ func (e *Engine) reserveEntry(ctx context.Context, db inventory, a *api.NATMappi
 			r.Format = format
 			return err
 		}
+		r.setSource(id, p.DeclarationSource())
 		if err = e.persist(ctx, r); err != nil {
 			return err
 		}

@@ -8,6 +8,7 @@ import (
 )
 
 type Prior struct {
+	Source         string // Optional display hint, independent of intent and evidence.
 	Pending        bool
 	ReservationUID string
 	Candidate
@@ -268,6 +269,9 @@ func Public(r Request, plans []Plan) api.NATMappingStatus {
 	}
 	return s
 }
+
+// DeclarationSource is optional display metadata for a newly held ID.
+func (p Plan) DeclarationSource() string { return p.choice.Source }
 
 // DecisionFor excludes prior records and other applicants from both
 // the read-only decision list and protected status projection.

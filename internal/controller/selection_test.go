@@ -1,9 +1,7 @@
 package controller
 
 import (
-	"bytes"
 	"slices"
-	"strings"
 	"testing"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
@@ -46,7 +44,8 @@ func existingMapping() (*cycle, mapping.Request, *responsibility) {
 	r.Resolve()
 	old := r.Choices[0].Options[0]
 	v := &responsibility{Candidate: old, Base: "1", Version: "2"}
-	db := inventory{"a": {journal: journal{AppUID: "a", Gateway: "edge", Entries: map[string]*responsibility{old.Mapping.MappingID: v}}}}
+	db := inventory{"a": {journal: journal{AppUID: "a", Gateway: "edge", Entries: map[string]*responsibility{old.Mapping.MappingID: v}},
+		sources: map[string]string{old.Mapping.MappingID: r.Choices[0].Source}}}
 	in := mapping.Input{Gateway: g, Current: true, Facts: mapping.Facts{Revision: "2", Decisions: map[string]string{old.Mapping.MappingID: "Allow"}}}
 
 	r.App.Status = api.NATMappingStatus{StartedUID: "a", StartBinding: "binding", Eligible: "True", Mappings: []api.MappingResult{{MappingID: old.Mapping.MappingID, Eligible: "True"}}}
@@ -165,7 +164,7 @@ func TestExistingDuplicate(t *testing.T) {
 				t.Fatalf("wrong duplicate owner at %d", i)
 			}
 		}
-		if ch, ok := r.AuthorizedChoice(v.Candidate); !ok || ch.Index != index {
+		if ch, ok := c.db["a"].authorizedChoice(r, v); !ok || ch.Index != index {
 			t.Fatal("budget fallback chose a different declaration")
 		}
 	}
@@ -192,64 +191,11 @@ func TestExistingDuplicate(t *testing.T) {
 
 	// Without a source hint, distinct declarations still have a stable
 	// display owner across permutations, independent of their list index.
-	v.Source = ""
+	c.db["a"].sources = nil
 	another := copyGroup
 	another.Name = "another"
 	r.App.Spec.Mappings = append(r.App.Spec.Mappings, another)
 	check(1, "Existing", "True")
 	slices.Reverse(r.App.Spec.Mappings)
 	check(0, "Existing", "True")
-}
-
-func TestRememberDeclarationSource(t *testing.T) {
-	c, r, v := existingMapping()
-	rec := newRecord("system", r.App, r.Gateway)
-	rec.UID, rec.secret.UID, rec.secret.ResourceVersion = "record", "record", "1"
-	v.Service, v.Policy, v.Generation = target(r.App), "p", 1
-	id := v.Mapping.MappingID
-	rec.Entries[id] = v
-	reload := func() {
-		t.Helper()
-		var err error
-		rec.secret.Data, err = encode(rec.journal)
-		if err != nil || (v.Source != "") != bytes.Contains(rec.secret.Data["journal"], []byte(`"Source"`)) {
-			t.Fatal("unexpected journal encoding", err)
-		}
-		rec, err = decode(rec.secret)
-		if err != nil || rec.Entries[id].Source != v.Source {
-			t.Fatal("declaration source did not survive recovery", err)
-		}
-		v = rec.Entries[id]
-	}
-	v.Source = "" // pre-upgrade journal
-	reload()
-	r.App.Spec.Mappings[0].Name = "original"
-	r.Resolve()
-	rec.secret.Annotations["padding"] = strings.Repeat("p", 1500<<10)
-	rec.rememberSources(r)
-	if v.Source != "" {
-		t.Fatal("display metadata consumed cleanup capacity")
-	}
-	delete(rec.secret.Annotations, "padding")
-	rec.rememberSources(r)
-	if v.Source == "" || v.Source != r.Choices[0].Options[0].Source {
-		t.Fatal("missing legacy backfill")
-	}
-	reload()
-	copyGroup := r.App.Spec.Mappings[0]
-	copyGroup.Name = "copy"
-	r.App.Spec.Mappings = append([]api.MappingGroup{copyGroup}, r.App.Spec.Mappings...)
-	r.Resolve()
-	rec.rememberSources(r)
-	c.input.Requests[0], c.input.Old = r, []mapping.Prior{v.prior()}
-	if p := c.input.Plans(); p[1].Reason != "Duplicate" || p[2].Reason != "Existing" || p[2].Mapping.MappingID != id {
-		t.Fatal("prepended named duplicate took over a recovered declaration")
-	}
-	r.App.Spec.Mappings = r.App.Spec.Mappings[:1]
-	r.Resolve()
-	rec.rememberSources(r)
-	if v.Source != r.Choices[0].Options[0].Source || v.Mapping.MappingID != id || v.Version != "2" {
-		t.Fatal("sole surviving declaration lost the existing mapping")
-	}
-	reload()
 }

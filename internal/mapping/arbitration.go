@@ -217,7 +217,13 @@ func (a *planner) planChoice(r Request, choice Choice) Plan {
 		if old := a.old[id]; old != nil {
 			if old.shown >= 0 {
 				previous := &a.out[old.shown]
-				if !preferSource(old.source, c.Source, previous.Source) {
+				// The hint may break a tie only between equivalent decisions.
+				// A display-only failure cannot displace a selected identity.
+				replace := why == "" && !previous.Selected
+				if previous.Candidate == c && (why == "" && previous.Selected || why == previous.Reason) {
+					replace = preferSource(old.source, choice.Source, previous.choice.Source)
+				}
+				if !replace {
 					p.Reason = "Duplicate"
 					return p
 				}

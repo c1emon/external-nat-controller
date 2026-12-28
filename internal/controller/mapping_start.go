@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
@@ -102,16 +103,26 @@ func recordFits(r *record, reserve int) bool {
 }
 func recordCapacity(r *record, reserve int) error {
 	s := *r.secret
+	// Display hints are evicted before a core write needs space. Never
+	// modify the snapshot used for the next UID and resource version check.
+	if _, ok := s.Annotations[sourceAnnotation]; ok {
+		s.Annotations = maps.Clone(s.Annotations)
+		delete(s.Annotations, sourceAnnotation)
+	}
 	data, err := encode(r.journal)
 	if err != nil {
 		return err
 	}
 	s.Data = data
+	return secretCapacity(&s, reserve)
+}
+
+func secretCapacity(s *core.Secret, reserve int) error {
 	size := 0
 	for _, v := range s.Data {
 		size += len(v)
 	}
-	raw, err := json.Marshal(&s)
+	raw, err := json.Marshal(s)
 	if err != nil {
 		return errSync
 	}

@@ -177,9 +177,7 @@ func TestFirewallMixedChoiceRetainsPrior(t *testing.T) {
 			}
 			g.Families, g.IPs = nil, []api.Name{api.Name(old.Mapping.TargetAddress), api.Name(next.Mapping.TargetAddress)}
 			r.Resolve()
-			// Only the declaration hint changes when the exact same mapping
-			// is written as an explicit IP instead of a family selector.
-			next.Source = groupSource(*g)
+			// An explicit IP and a family selector yield the same identity.
 			in.Requests[0], in.Old = r, []Prior{prior(old)}
 			if p := in.Plans()[2]; p.Action != Add || p.Candidate != next {
 				t.Fatal("separate explicit IPs treated as alternatives")

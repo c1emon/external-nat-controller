@@ -7,6 +7,7 @@ import (
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -67,6 +68,7 @@ func (e *Engine) persist(ctx context.Context, r *record) error {
 	}
 	s := r.secret.DeepCopy()
 	s.Data = data
+	r.attachSources(s)
 	var got core.Secret
 	key := client.ObjectKeyFromObject(s)
 	if s.UID == "" {
@@ -75,7 +77,16 @@ func (e *Engine) persist(ctx context.Context, r *record) error {
 		if e.Reader.Get(ctx, key, &got) != nil || got.UID != s.UID || got.ResourceVersion != s.ResourceVersion {
 			return errSync
 		}
-		_ = e.Writer.Update(ctx, s)
+		err := e.Writer.Update(ctx, s)
+		if s.Annotations[sourceAnnotation] != "" && (apierrors.IsBadRequest(err) || apierrors.IsInvalid(err) ||
+			apierrors.IsForbidden(err) || apierrors.IsRequestEntityTooLargeError(err)) {
+			// A definitive rejection can be retried at the original UID/RV
+			// without optional metadata. Never retry an uncertain outcome.
+			fallback := r.secret.DeepCopy()
+			fallback.Data = data
+			delete(fallback.Annotations, sourceAnnotation)
+			_ = e.Writer.Update(ctx, fallback)
+		}
 	}
 	got = core.Secret{}
 	if e.Reader.Get(ctx, key, &got) != nil || s.UID != "" && got.UID != s.UID || !bytes.Equal(got.Data["journal"], data["journal"]) {
@@ -84,7 +95,7 @@ func (e *Engine) persist(ctx context.Context, r *record) error {
 	if _, err = decode(&got); err != nil {
 		return err
 	}
-	r.secret = &got
+	r.secret, r.legacyCore = &got, nil
 	return nil
 }
 
@@ -93,7 +104,7 @@ func (e *Engine) changedRecord(ctx context.Context, r *record) error {
 	if err != nil {
 		return err
 	}
-	if bytes.Equal(d["journal"], r.secret.Data["journal"]) {
+	if bytes.Equal(d["journal"], r.secret.Data["journal"]) || bytes.Equal(d["journal"], r.legacyCore) {
 		return nil
 	}
 	return e.persist(ctx, r)

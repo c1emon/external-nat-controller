@@ -106,6 +106,37 @@ func TestWholeApplication(t *testing.T) {
 		t.Fatal("replacement")
 	}
 }
+
+func TestSourceOnlyBreaksEquivalentTies(t *testing.T) {
+	in := competition()
+	in.Requests = in.Requests[:1]
+	r := &in.Requests[0]
+	duplicate := r.App.Spec.Mappings[0]
+	duplicate.Name = "copy"
+	r.App.Spec.Mappings = append(r.App.Spec.Mappings, duplicate)
+	r.Resolve()
+	c := r.Choices[0].Options[0]
+	if r.Choices[1].Options[0] != c || r.Choices[0].Source == r.Choices[1].Source {
+		t.Fatal("declaration name changed the candidate or lost the attribution")
+	}
+	in.Old = []Prior{prior(c)}
+	in.Old[0].Evidence.Phase = "Stopped"
+	// Deliberately give one otherwise identical option a failing result.
+	// Even an exact hint cannot transfer eligibility to that display row.
+	r.Choices[1].Options[0].PortError = true
+	for _, source := range []string{"", r.Choices[0].Source, r.Choices[1].Source} {
+		in.Old[0].Source = source
+		for range 2 {
+			plans, requests := in.PlanRequests(nil)
+			p := requests[c.Owner.MappingUID].ByID[c.Mapping.MappingID]
+			if plans[0].Action != Keep || plans[0].Evidence.Phase != "Stopped" || p == nil || !p.Selected || p.Candidate != c || p.Reason != "Existing" {
+				t.Fatal("a display hint changed operational selection")
+			}
+			slices.Reverse(r.Choices)
+		}
+	}
+}
+
 func TestSharedEndpoint(t *testing.T) {
 	in := competition()
 	r := &in.Requests[1]

@@ -122,7 +122,7 @@ func filterLimited(r mapping.Request, rec *record) api.NATMappingStatus {
 			continue
 		}
 		v := rec.Entries[d.MappingID]
-		ch, ok := r.AuthorizedChoice(v.Candidate)
+		ch, ok := rec.authorizedChoice(r, v)
 		if !ok || int32(ch.Index) != d.Index {
 			continue
 		}

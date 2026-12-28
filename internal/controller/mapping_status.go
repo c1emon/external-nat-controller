@@ -95,37 +95,6 @@ func inactiveStatus(r mapping.Request, reason string, rec *record) api.NATMappin
 	return s
 }
 
-// Backfill a legacy display hint or follow a rename while the declaration
-// is unambiguous. Never guess which of two different sources was original.
-func (rec *record) rememberSources(r mapping.Request) {
-	if r.App == nil || r.App.DeletionTimestamp != nil || r.Reason != "" || rec.secret == nil || len(rec.Entries) == 0 {
-		return
-	}
-	unique := make(map[string]string)
-	for _, ch := range r.Choices {
-		for _, o := range ch.Options {
-			id := o.Mapping.MappingID
-			if prior, ok := unique[id]; ok && prior != o.Source {
-				unique[id] = ""
-			} else {
-				unique[id] = o.Source
-			}
-		}
-	}
-	previous := make(map[*responsibility]string)
-	for id, v := range rec.Entries {
-		if source := unique[id]; source != "" && source != v.Source && !v.Cleaning {
-			previous[v], v.Source = v.Source, source
-		}
-	}
-	// Attribution is optional. Preserve space for withdrawal and evidence.
-	if len(previous) != 0 && !fits(r.App, rec, 0) {
-		for v, source := range previous {
-			v.Source = source
-		}
-	}
-}
-
 // Best effort before any management request. A failed status update must
 // never discard the cleanup decision or postpone an independently safe delete.
 func (c *cycle) invalidate(ctx context.Context) {
@@ -410,7 +379,7 @@ func retainedStatus(r mapping.Request, rec *record, f mapping.Facts) api.NATMapp
 	slices.Sort(ids)
 	for _, id := range ids {
 		v := rec.Entries[id]
-		c, ok := r.AuthorizedChoice(v.Candidate)
+		c, ok := rec.authorizedChoice(r, v)
 		if !ok {
 			continue
 		}

@@ -153,6 +153,9 @@ func (c *cycle) reconcile(ctx context.Context, onPlans func(string, []mapping.Pl
 	if c.retry {
 		return 0, errSync
 	}
+	if c.writeEnabled {
+		c.saveSources(ctx)
+	}
 	return c.after, nil
 }
 

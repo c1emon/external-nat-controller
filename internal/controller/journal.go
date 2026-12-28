@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"time"
 
@@ -33,20 +34,20 @@ type operation struct {
 }
 
 type responsibility struct {
-	ModeChanged            bool           `json:",omitempty"`
-	Unscoped               bool           `json:",omitempty"`
-	Review                 *cleanupReview `json:",omitempty"`
+	ModeChanged            bool
+	Unscoped               bool
+	Review                 *cleanupReview
 	RiskUnknown            bool
-	ScopedRisk             []string `json:",omitempty"`
+	ScopedRisk             []string
 	RetryAfter             time.Time
 	Rejection              string
 	Phase, EndpointVersion string
 	Deviations             []gateway.Deviation
 	CreateOp               *operation
-	Requester              string `json:",omitempty"`
-	Handoff                string `json:",omitempty"`
-	RequestGeneration      int64  `json:",omitempty"`
-	WaitingRenewal         bool   `json:",omitzero"`
+	Requester              string
+	Handoff                string
+	RequestGeneration      int64
+	WaitingRenewal         bool
 	RenewID                string
 	Creating, Invalidated  bool
 	mapping.Candidate
@@ -72,7 +73,10 @@ type journal struct {
 
 type record struct {
 	journal
-	secret *core.Secret
+	secret  *core.Secret
+	sources map[string]string
+	// Canonical data for legacy journals that still contain inline hints.
+	legacyCore []byte
 }
 
 type inventory map[string]*record
@@ -90,9 +94,11 @@ func (v *responsibility) prior() mapping.Prior {
 func (db inventory) Prior(name string) (p []mapping.Prior) {
 	for _, r := range db {
 		if r.Gateway == name {
-			for _, v := range r.Entries {
+			for id, v := range r.Entries {
 				if !v.Withdrawn && (v.Version != "" || v.Op != nil && v.Op.Pending) {
-					p = append(p, v.prior())
+					prior := v.prior()
+					prior.Source = r.sources[id]
+					p = append(p, prior)
 				}
 			}
 		}
@@ -179,13 +185,27 @@ func decode(s *core.Secret) (*record, error) {
 	if len(s.Data) != 2 || !bytes.Equal(sum[:], s.Data["checksum"]) {
 		return nil, errSync
 	}
-	if json.Unmarshal(b, &j, json.RejectUnknownMembers(true)) != nil || !j.valid() {
+	legacy := make(map[string]string)
+	entries := json.UnmarshalFromFunc(func(dec *jsontext.Decoder, v *responsibility) error {
+		return readEntry(dec, v, legacy)
+	})
+	if json.Unmarshal(b, &j, json.WithUnmarshalers(entries), json.RejectUnknownMembers(true)) != nil || !j.valid() {
 		return nil, errSync
 	}
 	if s.Name != prefix+j.AppUID || s.Labels[purpose] != j.AppUID || j.UID != "" && j.UID != string(s.UID) {
 		return nil, errSync
 	}
-	return &record{j, s}, nil
+	r := &record{journal: j, secret: s, sources: legacy}
+	if len(legacy) != 0 {
+		// Do not dirty an old journal solely to migrate its display hints.
+		var err error
+		r.legacyCore, err = json.Marshal(j, json.Deterministic(true))
+		if err != nil {
+			return nil, errSync
+		}
+	}
+	r.loadSources()
+	return r, nil
 }
 
 func newRecord(ns string, a *api.NATMapping, g *api.NATGateway) *record {

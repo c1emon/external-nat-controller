@@ -185,12 +185,12 @@ func TestLimitsAndIndependentOldRecords(t *testing.T) {
 	if len(r.Choices) != 0 || !r.CountLowerBound || r.LogicalCount < 65536 || r.Reason != "CapacityExceeded" || in.Invalid(r, prior(old)) {
 		t.Fatal("hard cap lost the old pair or produced a prefix")
 	}
-	if c, ok := r.AuthorizedChoice(old); !ok || c.ExternalAddress != old.Mapping.ExternalAddress || c.TargetPort != 443 {
+	if c, ok := r.AuthorizedChoice(old, ""); !ok || c.ExternalAddress != old.Mapping.ExternalAddress || c.TargetPort != 443 {
 		t.Fatal("could not project an authorized old entry outside the expansion budget")
 	}
 	g.ExternalPorts = portList("1-65535,8444")
 	r.Resolve()
-	if _, ok := r.AuthorizedChoice(old); ok || !in.Invalid(r, prior(old)) {
+	if _, ok := r.AuthorizedChoice(old, ""); ok || !in.Invalid(r, prior(old)) {
 		t.Fatal("same port numbers at different positions retained the old pair")
 	}
 	r.App.Spec.Mappings = append(r.App.Spec.Mappings, api.MappingGroup{ExternalPorts: portList("8443")})
@@ -200,7 +200,7 @@ func TestLimitsAndIndependentOldRecords(t *testing.T) {
 	}
 	r.Gateway.Spec.ExternalIPGroups[0].Addresses = r.Gateway.Spec.ExternalIPGroups[0].Addresses[:1]
 	r.Resolve()
-	if _, ok := r.AuthorizedChoice(old); ok || in.invalid(r, prior(old)) != "MemberRemoved" {
+	if _, ok := r.AuthorizedChoice(old, ""); ok || in.invalid(r, prior(old)) != "MemberRemoved" {
 		t.Fatal("a cap masked member removal")
 	}
 }

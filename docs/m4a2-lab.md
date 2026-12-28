@@ -26,7 +26,7 @@ WAN 客户端没有默认路由。仅为两阶段的目标 VIP 配置经 vtnet1 
 
 ## 复测入口
 
-本入口锁定已验的 0.8.0 最终实验包。插件 0.8.1 的设备资格与联合复测待验证，不沿用下文结果。
+本入口从 `8cdff72` 起锁定 0.8.1 最终实验包。回放 0.8.0 需使用旧版本入口。两次复测的构建和结果分别记录。
 
 K3s 使用[双栈环境](lab-host.md#复建双栈-lb-冒烟环境)的 Pod 与 Service CIDR，使用官方 LB v0.4.0 的 amd64 镜像和项目专属的受限证书。按[LB 消费者准入](m4a1.md#lb-消费者准入)渲染 NAT 专用补丁并核实两份 Deny 绑定，入口会以 Manager 身份验证 Explicit Reserve 正反例。Service 为 RequireDualStack、Local，选择 dual-a。用[记录实收的回显程序](../experiments/m4a2/echo/main.go)构建临时镜像，设置 GEN=a。只记录每项的实际协议、族和 15 字符随机标记。先查两个 VIP 各两个监听，直接请求四项，确认后端可用。
 
@@ -37,7 +37,7 @@ go build -mod=readonly -o bin/m4a2-echo ./experiments/m4a2/echo
 go test -mod=readonly -tags=integration,m2,m4a2 -c -o bin/m4a2.test ./internal/controller
 ```
 
-在 lab-host 的 /srv/lab/m4a2-wan 内放置 [wan](../experiments/m4a2/wan.go) 和 [observe.sh](../experiments/m4a2/observe.sh)，在 /srv/lab/m4a2-gw 内按插件仓库的 [pf-console](../../opnsense-external-nat/tests/m4a2/pf-console) 约定提供串口只读检查。目录、脚本和程序均为 0700。先用 fixed 在候选盘验证。确认设备资格后在全新最终盘复核版本、权限和组合。查空后才可联写。
+在 lab-host 的 /srv/lab/m4a2-wan 内放置 [wan](../experiments/m4a2/wan.go) 和 [observe.sh](../experiments/m4a2/observe.sh)，在 /srv/lab/m4a2-gw 内按插件仓库的 [pf-console](../../opnsense-external-nat/tests/m4a2/pf-console) 约定提供串口只读检查。目录、脚本和程序均为 0700。改用其他临时网关目录时，同步修改临时副本中 observe.sh 的 console 路径和 pf-console 的 chdir 路径。先用 fixed 在候选盘验证。确认设备资格后在全新最终盘复核版本、权限和组合。查空后才可联写。
 
 在临时 m6k3s 安装本仓三个 NAT CRD。准备 /run/m4a2 目录和 /srv/m4a2-nat 可执行目录，均为 0700。在前者按仓库路径放置 config/examples/claim-consumer.yaml、internal/controller 工作目录和根下的四份 0600 文件。kubeconfig 仅连接该节点的回环 API，cluster-uid 为 kube-system UID，api 和 ca.crt 在实验室内直接传递。将测试程序放在后者。
 
@@ -54,7 +54,34 @@ ENAT_M4A2=isolated /srv/m4a2-nat/m4a2.test -test.v -test.run '^TestM4A2$' -test.
 
 仅在核对通过后向临时 VM 的 /run/m4a2/continue 写入与 stage 完全相同的阶段名，权限 0600。失败时暂停，不跳过证据或移除保护。完成后先确认设备、PF、日志与 Claim 撤净，再正常删除 Service，核实 OVN 监听回收。删除一次性凭据、磁盘、网络、证书和临时项目，复查常驻环境。
 
-## 本轮环境核对
+## 0.8.1 隔离回归
+
+2026-12-28 使用 Controller `8cdff72` 对应的测试入口，Linux amd64 联测程序 SHA-256 为 `47582f4b2b35bd9df90f4f35c4ad4601347cca73ec8c40af953ba33a81501fff`。临时单节点 K3s v1.37.4+k3s1 使用独立 OVN 项目，LB v0.4.0 镜像摘要为 `sha256:65947cb1d77a387eee65f8c744ab7af19e012a47c8fb3be152fbce544a3bc05e`。两份准入策略均为 Fail，绑定均为 Deny，联测入口通过消费者正反例。
+
+[候选与最终盘记录](../../opnsense-external-nat/docs/m4a2-device.md)分别列出包摘要和构建来源。候选盘保持 Unsupported，九组固定后端 WAN 共 46 次实收、26 次阻断，另 12 次 VIP 直连未收到完整标记。原生 configd 在回执后重绑。IPv4 地址恢复而 IPv6 事实未知的两轮中，revision 保持 30。事实恢复后仅 IPv4 端点换版。最终实验包使用另一块全新盘，限定 OPNsense 26.7 CE amd64。独立管理身份只有 Read 和 Write。管理连接经 en6gw 代理，临时节点通过 TLS 主机名和信任链校验，宿主双族转发始终关闭。
+
+下表是最终盘独立观测结果。端点版本依次为 TCP4、UDP4、TCP6、UDP6，与各自逻辑版本一致。直连列的横线表示该轮不做额外直连。
+
+| 检查点 | 探针参数 | revision | 端点版本 | WAN 实收 / 阻断 | 直连拒绝 |
+| --- | --- | --- | --- | --- | --- |
+| 启动前 | empty 52000 direct | 56 | — | 0 / 8 | 4 |
+| dual | all 52020 direct | 68 | 57、63、60、66 | 8 / 0 | 4 |
+| offline | all 52040 | 68 | 57、63、60、66 | 8 / 0 | — |
+| three | no6udp 52060 | 71 | 57、63、60、— | 6 / 2 | — |
+| ipv4 | v4 52080 | 74 | 57、63、—、— | 4 / 4 | — |
+| restored | all 52100 direct | 80 | 57、63、75、78 | 8 / 0 | 4 |
+| ipv6 | v6 52120 | 86 | —、—、75、78 | 4 / 4 | — |
+| empty | empty 52140 direct | 92 | — | 0 / 8 | 4 |
+
+`TestM4A2` 用时 140.72 秒，含七次独立检查点等待。64 次 WAN 新流中 38 次逐项回显且后端各实收一次，26 次按预期阻断，另 16 次直连无完整标记。移除管理 CA 并重启 Manager 时，四份 Claim 与四项映射保持保护。恢复后 IPv6 UDP、TCP 分别在 revision 71、74 核清再释放，重建后复用映射 ID，Claim UID、端点版本和 PF 标签更新。保留项的 PF 标签不变。IPv4 两项在 revision 86、IPv6 两项在 92 核清再释放。六份 Released 回执均匹配 generation 2。
+
+最终网关 Ready，逻辑与实际占用均为零，PF 独立验空且无 Anchor 风险。申请、日志与 Claim 均已回收。后端 Pod 无重启，两个 VIP 各保留两个监听。en6gw 直测四项各 3/3。
+
+正常删除临时 Service 后，OVN 监听归零。额外运行历史 LB 停服探针，TCP4、UDP4、UDP6 各 1/1。TCP6 两次均为 0/1，独立检查发现主机路由仍指向 OVN 下一跳，连接报 `Network is unreachable`，未建连。旧探针仅接受拒绝或超时，故这项单列，未计入上述 WAN 联测。
+
+清理完成后，仅余 default、lab 两个项目。一次性网关盘、网络、代理、凭据、证书、临时节点和联测文件均已清理，宿主 IPv4、IPv6 转发均为 0。常驻 k3s Ready，LB 1/1，lab-hold 仍为 10.90.0.40 Confirmed Protected，原 80:30530/TCP 监听保留，HTTP 三次返回 lab-A。历史目录保留。
+
+## 0.8.0 历史联测
 
 2026-12-28，Controller 基于 `7c2ddd7`，插件基于 `926cd17`，随本次联测增加实验入口。临时集群为 K3s v1.37.4+k3s1 单节点，Incus OVN，正式 LB v0.4.0 amd64 运行镜像摘要 `sha256:65947cb1d77a387eee65f8c744ab7af19e012a47c8fb3be152fbce544a3bc05e`。两份准入均为 Fail 和 Deny，四个监听共用 NodePort 32389。通过独立客户端从网关网络直接访问两个 VIP，TCP、UDP 各 3/3。此项仅验证后端和路由。
 

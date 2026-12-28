@@ -47,7 +47,9 @@ func (s *statusReads) collect(ctx context.Context, e *Engine, r mapping.Request,
 		}
 		fact := reservationStatus{priorMode: db.mode(p.Candidate)}
 		if v != nil {
-			if !v.Cleaning && !v.Invalidated && v.Rejection == "" {
+			// Device rejection and the LB's receipt for an already bound
+			// shared Claim are independent facts.
+			if !v.Cleaning && !v.Invalidated && (v.Rejection == "" || v.Reservation == "Cooperative" && v.ReservationUID != "") {
 				fact.reason = s.existing(ctx, e, v)
 				fact.showReason = fact.reason != "" && (v.Reservation == "Cooperative" || e.ClaimAccess && strings.HasPrefix(fact.reason, "Claim"))
 			}

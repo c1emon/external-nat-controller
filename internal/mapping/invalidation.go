@@ -151,6 +151,8 @@ func (r Request) AuthorizedChoice(old Candidate) (Choice, bool) {
 	if !published {
 		return Choice{}, false
 	}
+	var best Choice
+	var source string
 	for i, g := range r.App.Spec.Mappings {
 		d := parseSelectors(g, r.Policy, r.Service)
 		if d.width() == 0 || d.service.count == 0 {
@@ -158,11 +160,18 @@ func (r Request) AuthorizedChoice(old Candidate) (Choice, bool) {
 		}
 		t, ok := d.priorTarget(r, Prior{Candidate: old})
 		if ok && t.authorizedMember(r.Gateway, r.owner(), r.groupID(t.group.Name), old) {
-			return Choice{Index: i, Count: 1, Family: m.Family, Protocol: m.Protocol, ExternalPort: m.ExternalPort, TargetPort: m.TargetPort,
-				ExternalAddress: m.ExternalAddress, TargetAddress: m.TargetAddress, Options: []Candidate{old}, scope: &t}, true
+			next := groupSource(g)
+			if best.Count == 0 || preferSource(old.Source, next, source) {
+				source = next
+				best = Choice{Index: i, Count: 1, Family: m.Family, Protocol: m.Protocol, ExternalPort: m.ExternalPort, TargetPort: m.TargetPort,
+					ExternalAddress: m.ExternalAddress, TargetAddress: m.TargetAddress, Options: []Candidate{old}, scope: &t}
+			}
+			if source == old.Source {
+				break
+			}
 		}
 	}
-	return Choice{}, false
+	return best, best.Count != 0
 }
 
 func (t selectedTarget) covers(old Prior) bool {

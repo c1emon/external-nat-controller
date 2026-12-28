@@ -112,7 +112,7 @@ func (a *planner) conflictsWithHeld(c, h Candidate) bool {
 		return false
 	}
 	s := a.shared[targetKey(c.Mapping)]
-	if !a.old[c.Mapping.MappingID] {
+	if a.old[c.Mapping.MappingID] == nil {
 		if s.blocked {
 			return true
 		}

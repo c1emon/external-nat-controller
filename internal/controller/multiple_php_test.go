@@ -179,7 +179,7 @@ func TestMultipleEntriesPHP(t *testing.T) {
 			t.Fatal("shared protection changed")
 		}
 		for _, d := range a.Status.Decisions {
-			if accepted[d.MappingID] != "" && (d.ClaimName != x.Name || d.ClaimState != "Reserved") {
+			if d.ClaimName != x.Name || d.ClaimState != "Reserved" {
 				t.Fatal("status lost the shared Claim")
 			}
 		}

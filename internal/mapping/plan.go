@@ -109,7 +109,7 @@ func (in Input) gate(r Request, c Candidate) string {
 // Plans keeps prior responsibilities first, then emits one result per
 // unresolved request or choice. Only the final pass may grant an Add.
 func (in Input) Plans() []Plan {
-	a := planner{in: in, old: map[string]bool{}, cleaning: map[string]bool{}, counts: map[string]int{}}
+	a := planner{in: in, old: map[string]*original{}, cleaning: map[string]bool{}, counts: map[string]int{}}
 	a.collectPrior()
 	a.collectCandidates()
 	a.arbitrate()
@@ -121,12 +121,18 @@ type planner struct {
 	in  Input
 	out []Plan
 	// Include unowned device declarations in held, never in old.
-	held          []Candidate
-	shared        map[socket]sharing
-	old, cleaning map[string]bool
-	counts        map[string]int
-	contend       []int
-	unknown       []Candidate
+	held     []Candidate
+	shared   map[socket]sharing
+	old      map[string]*original
+	cleaning map[string]bool
+	counts   map[string]int
+	contend  []int
+	unknown  []Candidate
+}
+
+type original struct {
+	source string
+	shown  int // index in out, or -1 until a declaration is selected
 }
 
 func (a *planner) collectPrior() {
@@ -143,7 +149,7 @@ func (a *planner) collectPrior() {
 		a.recordHolder(v.Candidate, v.ReservationUID, p.Action != Keep)
 	}
 	for _, d := range a.in.Facts.Observation.Mappings {
-		if !a.old[d.Mapping.MappingID] {
+		if a.old[d.Mapping.MappingID] == nil {
 			c := Candidate{Mapping: d.Mapping}
 			a.held = append(a.held, c)
 			a.recordHolder(c, "", true)
@@ -168,7 +174,7 @@ func (a *planner) planPrior(r Request, v Prior) Plan {
 		p.Reason = "OwnershipUnknown"
 		return p
 	}
-	a.old[id] = true
+	a.old[id] = &original{source: v.Source, shown: -1}
 	if reason := in.invalid(r, v); reason != "" {
 		p.Action, p.Reason = Cleanup, reason
 		a.cleaning[id] = true
@@ -192,7 +198,7 @@ func (a *planner) inspectPrior() {
 	selected := map[string]bool{}
 	for _, p := range a.out[len(a.in.Old):] {
 		id := p.Mapping.MappingID
-		if p.Selected && a.old[id] {
+		if p.Selected && a.old[id] != nil {
 			selected[id] = true
 		}
 	}
@@ -226,11 +232,17 @@ func (p Plan) DecisionFor(r Request) (api.Decision, Choice, bool) {
 		return api.Decision{}, Choice{}, false
 	}
 	c := p.choice
-	d := api.Decision{Index: int32(p.Index), Family: c.Family, Protocol: c.Protocol, Reason: p.Reason,
-		ExternalAddress: c.ExternalAddress, TargetAddress: c.TargetAddress, ExternalPort: int32(c.ExternalPort), TargetPort: int32(c.TargetPort)}
+	d := c.Decision()
+	d.Index, d.Reason = int32(p.Index), p.Reason
 	if p.Selected && p.Mapping.MappingID != "" {
 		d.MappingID = p.Mapping.MappingID
 		d.ReservationMode = p.Reservation
 	}
 	return d, c, true
+}
+
+// Decision contains only selectors visible after local authorization.
+func (c Choice) Decision() api.Decision {
+	return api.Decision{Index: int32(c.Index), Family: c.Family, Protocol: c.Protocol, Reason: c.Reason,
+		ExternalAddress: c.ExternalAddress, TargetAddress: c.TargetAddress, ExternalPort: int32(c.ExternalPort), TargetPort: int32(c.TargetPort)}
 }

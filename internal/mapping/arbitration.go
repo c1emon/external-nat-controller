@@ -1,5 +1,15 @@
 package mapping
 
+import api "external-nat.clemon.icu/controller/api/v1alpha1"
+
+func scopeWidth(choices []Choice) int {
+	n := 1
+	for n < len(choices) && choices[0].scope != nil && choices[n].scope == choices[0].scope {
+		n++
+	}
+	return n
+}
+
 func (a *planner) collectCandidates() {
 	for _, r := range a.in.Requests {
 		if r.Reason != "" {
@@ -11,10 +21,7 @@ func (a *planner) collectCandidates() {
 		selected := make([]Choice, 0, len(r.Choices))
 		priorUnknown := len(a.unknown)
 		for choices := r.Choices; len(choices) > 0; {
-			n := 1
-			for n < len(choices) && choices[0].scope != nil && choices[n].scope == choices[0].scope {
-				n++
-			}
+			n := scopeWidth(choices)
 			selected = append(selected, a.selectScope(r, choices[:n])...)
 			choices = choices[n:]
 		}
@@ -55,6 +62,47 @@ func (r Request) WithPlanCounts(plans []Plan) Request {
 	return r
 }
 
+// CapacityBounds describes the widths independently reproducible from
+// authorized choices and retained decisions. It is for display only. A
+// selected Direct slot has width one, DNAT uses all authorized members.
+func (r Request) CapacityBounds(rows []api.Decision) (int64, int64) {
+	if len(r.Choices) == 0 {
+		return r.LogicalCount, r.LogicalCount
+	}
+	shown := make(map[string]int32, len(rows))
+	for _, d := range rows {
+		if d.MappingID != "" {
+			shown[d.MappingID] = d.Index
+		}
+	}
+	low, high := int64(len(r.Choices)), int64(len(r.Choices))
+	for choices := r.Choices; len(choices) > 0; {
+		n := scopeWidth(choices)
+		scope := choices[:n]
+		choices = choices[n:]
+		if !scope[0].variableWidth {
+			continue
+		}
+		// The first member carries both the Direct alternative and every
+		// DNAT VIP. A retained sibling can also establish the DNAT width.
+		mode := ""
+		for _, ch := range scope {
+			for _, o := range ch.Options {
+				if i, ok := shown[o.Mapping.MappingID]; ok && i == int32(ch.Index) {
+					mode = o.Mapping.Mode
+				}
+			}
+		}
+		if mode != "DNAT" {
+			low -= int64(n - 1)
+		}
+		if mode == "Firewall" {
+			high -= int64(n - 1)
+		}
+	}
+	return low, high
+}
+
 // A family's VIP selection precedes expansion across static addresses.
 // The gateway may deny a different VIP on each member. Choosing locally per
 // address in that case would split one request across two different targets.
@@ -93,7 +141,7 @@ func (a *planner) selectScope(r Request, choices []Choice) []Choice {
 	held := map[string]bool{}
 	for _, c := range all.Options {
 		vip, id := c.Mapping.TargetAddress, c.Mapping.MappingID
-		if a.old[id] {
+		if a.old[id] != nil {
 			held[vip] = true
 		}
 		if decisions[id] != "Deny" {
@@ -147,7 +195,7 @@ func (a *planner) planChoice(r Request, choice Choice) Plan {
 	// only. Keep the failure so it cannot qualify or contend.
 	switch why {
 	case "Unknown", "Denied", "UnsupportedProfile", "InterfaceNotReady", "StaticAddressUnavailable":
-		if len(choice.Options) == 1 && a.old[choice.Options[0].Mapping.MappingID] {
+		if len(choice.Options) == 1 && a.old[choice.Options[0].Mapping.MappingID] != nil {
 			c = choice.Options[0]
 		}
 	}
@@ -157,14 +205,22 @@ func (a *planner) planChoice(r Request, choice Choice) Plan {
 		// Project an owned ID only once. Extra copies get a decision, not
 		// the original's evidence or a second claim on its eligibility.
 		// For new IDs arbitration still rejects every copy.
-		if a.old[id] && a.counts[id] > 1 {
-			p.Reason = "Duplicate"
-			return p
+		if old := a.old[id]; old != nil {
+			if old.shown >= 0 {
+				previous := &a.out[old.shown]
+				if !preferSource(old.source, c.Source, previous.Source) {
+					p.Reason = "Duplicate"
+					return p
+				}
+				previous.Candidate = Candidate{Owner: Owner{MappingUID: c.Owner.MappingUID}}
+				previous.Reason, previous.Selected = "Duplicate", false
+			}
+			old.shown = len(a.out)
 		}
 		p.Candidate = c
 		p.Selected = why == ""
 		switch {
-		case p.Selected && a.old[id]:
+		case p.Selected && a.old[id] != nil:
 			why = "Existing"
 		case why == "":
 			why = a.in.gate(r, c)
@@ -189,11 +245,11 @@ func (a *planner) selectCandidate(r Request, choice Choice, p *Plan) (Candidate,
 	// A family choice grants one VIP. Losing a profile or a device check
 	// does not retire its existing declaration, even when another VIP has
 	// a different external address and would pass both collision checks.
-	if why == "" && !a.old[c.Mapping.MappingID] {
+	if why == "" && a.old[c.Mapping.MappingID] == nil {
 		var retained Candidate
 		for _, o := range choice.Options {
 			id := o.Mapping.MappingID
-			if !a.old[id] {
+			if a.old[id] == nil {
 				continue
 			}
 			if a.cleaning[id] {
@@ -251,23 +307,30 @@ func (a *planner) decisions(choice Choice, p *Plan) (map[string]string, int) {
 	unsupported := 0
 	for _, o := range choice.Options {
 		id := o.Mapping.MappingID
+		// No correlated read means neither a usable check nor proof that
+		// an existing shared target has lost its profile. Do not infer a
+		// conflict with its other holders from an empty capability set.
+		if a.in.Facts.Revision == "" || a.in.Facts.InvalidatedRead {
+			decisions[id] = "Unknown"
+			continue
+		}
 		block := a.in.Facts.CheckBlock(o.Mapping)
 		// Capability loss suspends restoration of the whole affected
 		// endpoint without revoking any declaration or claim.
-		if block == "UnsupportedProfile" || a.old[id] && !a.shared[targetKey(o.Mapping)].allowed(a.in.Facts.Capabilities) {
+		if block == "UnsupportedProfile" || a.old[id] != nil && !a.shared[targetKey(o.Mapping)].allowed(a.in.Facts.Capabilities) {
 			decisions[id] = "Deny"
 			unsupported++
 			continue
 		}
 		decisions[id] = a.in.Facts.Decisions[id]
-		if block != "" && (a.in.Facts.InvalidatedRead || a.in.Facts.Interfaces != nil) {
+		if block != "" && a.in.Facts.Interfaces != nil {
 			decisions[id] = "Unknown"
 		}
 		if decisions[id] != "Deny" && a.in.uncertainConflict(o) {
 			decisions[id] = "Unknown"
 		}
 		for _, h := range a.held {
-			if h.Mapping.MappingID == id && !a.old[id] {
+			if h.Mapping.MappingID == id && a.old[id] == nil {
 				decisions[id] = "Unknown"
 				continue
 			}

@@ -94,6 +94,8 @@ func assess(s *api.NATMappingStatus) tally {
 	t.Listed = int64(len(s.Decisions))
 	if s.Reason == "CapacityExceeded" {
 		t.failed = true
+	} else if s.Reason == "PendingVerification" {
+		t.unknown = true
 	} else if s.Reason != "" && t.Listed == 0 {
 		t.reason(s.Reason)
 	}
@@ -124,6 +126,13 @@ func summarize(s *api.NATMappingStatus, r mapping.Request) {
 	t := assess(s)
 	if s.Reason == "CapacityExceeded" {
 		t.Limit = int64(r.Policy.MappingLimit())
+		// A mixed selection with no retained evidence for its individual
+		// widths cannot be revalidated from an aggregate after revocation.
+		// Publish the reproducible lower bound in both passes. The actual
+		// plan count still gates admission and submission.
+		if low, high := r.CapacityBounds(s.Decisions); low < r.LogicalCount && r.LogicalCount < high {
+			r.LogicalCount, r.CountLowerBound = low, true
+		}
 		t.Unexpanded = max(0, r.LogicalCount-t.Listed)
 		t.LowerBound = r.CountLowerBound
 	}

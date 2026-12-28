@@ -1,11 +1,16 @@
 package mapping
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json/v2"
+	"net/netip"
+	"slices"
+	"strings"
+
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/gateway"
 	core "k8s.io/api/core/v1"
-	"net/netip"
-	"slices"
 )
 
 type Candidate struct {
@@ -14,7 +19,41 @@ type Candidate struct {
 	PortError   bool
 	Reservation string
 	Group       api.GroupName
+	// Display attribution only. Never part of Owner, mappingId or the
+	// gateway payload. Older journals have no declaration hint.
+	Source string `json:",omitempty"`
 }
+
+// A name survives selector edits. The digest also distinguishes anonymous
+// declarations (and differently written groups with the same name).
+func groupSource(g api.MappingGroup) string {
+	b, err := json.Marshal(g)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(b)
+	return string(g.Name) + "/" + hex.EncodeToString(sum[:])
+}
+
+func preferSource(original, next, current string) bool {
+	if next == current || current == original && original != "" {
+		return false
+	}
+	if next == original && original != "" {
+		return true
+	}
+	name, _, _ := strings.Cut(original, "/")
+	if name != "" {
+		n, c := strings.HasPrefix(next, name+"/"), strings.HasPrefix(current, name+"/")
+		if n != c {
+			return n
+		}
+	}
+	// A legacy record or a removed original has no unique match. Pick one
+	// reproducibly without using the current position as its identity.
+	return next < current
+}
+
 type Choice struct {
 	Index int
 	// Only explicit selectors and locally authorized candidates are public.
@@ -168,6 +207,7 @@ func (r *Request) Resolve() {
 			r.Choices = append(r.Choices, Choice{Index: i, Count: 1, Reason: "PortCountMismatch"})
 			continue
 		}
+		source := groupSource(g)
 		for d := range group.pairs(ports) {
 			if len(g.Protocols) == 0 && len(d.protocols) > 1 {
 				r.LogicalCount += int64(len(d.protocols)-1) * int64(max(1, d.width()))
@@ -203,7 +243,7 @@ func (r *Request) Resolve() {
 						continue
 					}
 					t := d.target(r.App.Namespace, r.Gateway.Spec, f, ip, string(proto))
-					if !r.resolveTarget(t, c, errors, &budget) {
+					if !r.resolveTarget(t, c, source, errors, &budget) {
 						r.exceedCapacity(true)
 						return
 					}
@@ -255,7 +295,7 @@ func (r Request) groupID(group api.GroupName) string {
 
 // All static members of one target share a scope. The planner must select
 // one VIP for the whole scope even when members have different check results.
-func (r *Request) resolveTarget(t selectedTarget, base Choice, portErrors map[portErrorKey]bool, budget *int) bool {
+func (r *Request) resolveTarget(t selectedTarget, base Choice, source string, portErrors map[portErrorKey]bool, budget *int) bool {
 	gw, svc := r.Gateway, r.Service
 	group, a := t.group, t.dnat
 	owner := r.owner()
@@ -275,7 +315,7 @@ func (r *Request) resolveTarget(t selectedTarget, base Choice, portErrors map[po
 	}
 	for ip := range t.vips(svc) {
 		access := t.permissions(gw.Spec, ip)
-		cand := Candidate{Owner: owner, Reservation: reservation}
+		cand := Candidate{Owner: owner, Reservation: reservation, Source: source}
 		m := gateway.Mapping{Interface: string(gw.Spec.Interface), Family: string(t.family), Mode: access.mode, Protocol: a.Protocol,
 			ExternalPort: a.External, TargetAddress: ip.String(), TargetPort: a.Service}
 		// A denied candidate must not disclose VIP-derived mode details.

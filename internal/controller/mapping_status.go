@@ -95,6 +95,37 @@ func inactiveStatus(r mapping.Request, reason string, rec *record) api.NATMappin
 	return s
 }
 
+// Backfill a legacy display hint or follow a rename while the declaration
+// is unambiguous. Never guess which of two different sources was original.
+func (rec *record) rememberSources(r mapping.Request) {
+	if r.App == nil || r.App.DeletionTimestamp != nil || r.Reason != "" || rec.secret == nil || len(rec.Entries) == 0 {
+		return
+	}
+	unique := make(map[string]string)
+	for _, ch := range r.Choices {
+		for _, o := range ch.Options {
+			id := o.Mapping.MappingID
+			if prior, ok := unique[id]; ok && prior != o.Source {
+				unique[id] = ""
+			} else {
+				unique[id] = o.Source
+			}
+		}
+	}
+	previous := make(map[*responsibility]string)
+	for id, v := range rec.Entries {
+		if source := unique[id]; source != "" && source != v.Source && !v.Cleaning {
+			previous[v], v.Source = v.Source, source
+		}
+	}
+	// Attribution is optional. Preserve space for withdrawal and evidence.
+	if len(previous) != 0 && !fits(r.App, rec, 0) {
+		for v, source := range previous {
+			v.Source = source
+		}
+	}
+}
+
 // Best effort before any management request. A failed status update must
 // never discard the cleanup decision or postpone an independently safe delete.
 func (c *cycle) invalidate(ctx context.Context) {
@@ -104,21 +135,13 @@ func (c *cycle) invalidate(ctx context.Context) {
 			continue
 		}
 		reason := unavailableReason(q)
-		if rec := c.db[string(a.UID)]; rec != nil && reason == "" {
-			for _, m := range a.Status.Mappings {
-				if v := rec.Entries[m.MappingID]; v != nil && v.Cleaning {
-					reason = "Cleaning"
-					if v.Invalidated {
-						reason = "ClaimInvalidated"
-					}
-					break
-				}
-			}
-		}
-		next := a.Status
-		if reason != "" {
-			next = inactiveStatus(q, reason, c.db[string(a.UID)])
+		rec := c.db[string(a.UID)]
+		var next api.NATMappingStatus
+		if reason != "" && (reason != "CapacityExceeded" || a.DeletionTimestamp != nil) {
+			next = inactiveStatus(q, reason, rec)
 			summarize(&next, q)
+		} else {
+			next = filterStatus(q, rec)
 		}
 		if len(a.Status.CleanupReviews) > 0 {
 			next.CleanupReviews = nil
@@ -230,7 +253,7 @@ func projectStatus(r mapping.Request, plans []mapping.Plan, db inventory, f mapp
 				decision.ClaimState = "Invalidated"
 			case v.Intent == "Release":
 				decision.ClaimState = "Releasing"
-			case observed && reservation.reason == "" && v.Rejection == "" && !v.Cleaning:
+			case observed && reservation.reason == "" && !v.Cleaning:
 				decision.ClaimState = "Reserved"
 			case reservation.reason == "ClaimPending":
 				decision.ClaimState = "Pending"
@@ -266,13 +289,18 @@ func projectStatus(r mapping.Request, plans []mapping.Plan, db inventory, f mapp
 		decision.Reason = x.Reason
 		s.Mappings = append(s.Mappings, x)
 	}
+	decisionEligibility(&s)
+	return s
+}
+
+func decisionEligibility(s *api.NATMappingStatus) {
+	s.Eligible = "Unknown"
 	if len(s.Decisions) == 1 {
 		s.Eligible = s.Decisions[0].Eligible
 		if s.Decisions[0].Reason == "Cleaning" || s.Decisions[0].Reason == "ClaimInvalidated" {
 			s.Reason = s.Decisions[0].Reason
 		}
 	}
-	return s
 }
 
 func (v *responsibility) mappingResult(p mapping.Plan, f mapping.Facts, decision api.Decision) api.MappingResult {
@@ -353,7 +381,7 @@ func (v *responsibility) mappingResult(p mapping.Plan, f mapping.Facts, decision
 		historical := v.Phase == "Active" && v.Version == h.MappingVersion && !v.Cleaning && !v.Invalidated && !v.risky() &&
 			(v.Op == nil || !v.Op.Pending) && h.InvalidatedAt.IsZero() && applied == mapping.Yes &&
 			h.Runtime == mapping.Yes && !h.AppliedAt.IsZero() && !h.CheckedAt.IsZero() && decision.Eligible == "Unknown" &&
-			(decision.Reason == "GatewayUnknown" || decision.Reason == "Unknown") && f.Observation.Revision == nil && !f.InvalidatedRead
+			(decision.Reason == "GatewayUnknown" || decision.Reason == "Unknown" || decision.Reason == "Backoff") && f.Observation.Revision == nil && !f.InvalidatedRead
 		x.Endpoints = append(x.Endpoints, api.EndpointResult{
 			PreviouslyConfirmed: historical,
 			Address:             h.Address.String(), EndpointVersion: h.EndpointVersion,

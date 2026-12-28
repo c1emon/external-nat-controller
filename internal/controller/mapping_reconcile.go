@@ -48,6 +48,7 @@ func (c *cycle) local(ctx context.Context) error {
 			}
 			v.withdraw(gateway.Observation{}, false)
 		}
+		r.rememberSources(q)
 		if err := c.changedRecord(ctx, r); err != nil {
 			return err
 		}

@@ -162,6 +162,52 @@ func TestHistoricalSummaryIsNotReady(t *testing.T) {
 	check(0)
 }
 
+func TestSharedHistoryRequiresKnownCapabilityLoss(t *testing.T) {
+	c, r, v := existingMapping()
+	r.Gateway.Spec.ExternalIPGroups[0].Addresses = []api.Name{"203.0.113.10", "203.0.113.11", "203.0.113.12"}
+	r.Resolve()
+	c.input.Requests[0] = r
+	// Two admitted addresses share a target. A third has no admission.
+	for _, ch := range r.Choices[:2] {
+		entry := *v
+		entry.Candidate = ch.Options[0]
+		entry.EndpointVersion, entry.Phase = "2", "Active"
+		m := entry.Mapping
+		entry.History = []mapping.History{{EndpointKey: mapping.EndpointKey{MappingID: m.MappingID, MappingVersion: entry.Version,
+			Address: gateway.ParseAddress(m.ExternalAddress), EndpointVersion: entry.EndpointVersion},
+			Entry: mapping.Entry{AppliedAt: time.Unix(1, 0), CheckedAt: time.Unix(2, 0), Commit: mapping.Yes, Runtime: mapping.Yes}}}
+		c.db["a"].Entries[m.MappingID] = &entry
+	}
+	c.input.Old = c.db.Prior("edge")
+	check := func(f mapping.Facts, reason, state string, confirmed int64) {
+		t.Helper()
+		c.input.Facts = f
+		plans := c.input.Plans()
+		for _, p := range plans {
+			if p.Action == mapping.Add || p.Reason == "Existing" || p.Selected || p.Action == mapping.Cleanup {
+				t.Fatalf("unexpected expansion, recovery or cleanup during %s", reason)
+			}
+		}
+		s := c.results(t.Context(), r, plans, c.db, f, true)
+		got := assess(&s)
+		if len(s.Mappings) != 2 || got.State != state || got.Confirmed != confirmed || got.Attempted != 2 {
+			t.Fatalf("%s: wrong status for shared history: %+v", reason, got.MappingSummary)
+		}
+		for _, m := range s.Mappings {
+			if m.Reason != reason || m.Eligible == "True" || m.Endpoints[0].RuntimeVerified == "True" ||
+				m.Endpoints[0].PreviouslyConfirmed != (confirmed != 0) {
+				t.Fatalf("unexpected shared result %s / %s", m.Reason, m.Eligible)
+			}
+		}
+	}
+	for _, why := range []string{"GatewayUnknown", "Backoff"} {
+		check(mapping.Facts{Reason: why}, why, "Degraded", 2)
+	}
+	check(mapping.Facts{Reason: "GatewayUnknown", InvalidatedRead: true}, "GatewayUnknown", "Degraded", 0)
+	check(mapping.Facts{Revision: "3", Capabilities: gateway.Capabilities{Compatibility: "Full"}},
+		"UnsupportedProfile", "Failed", 0)
+}
+
 func TestGatewayCapacityBindsRevision(t *testing.T) {
 	c, _, _ := existingMapping()
 	g := c.input.Gateway

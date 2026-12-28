@@ -78,25 +78,25 @@ func TestEligibleAfterArbitration(t *testing.T) {
 			t.Fatal("missing alternative")
 		}
 		v := &responsibility{Candidate: p.Candidate}
-		if !eligible(q, v, in.Facts, plans, true) {
+		if !eligible(mapping.IndexRequest(q, plans), v, in.Facts, true) {
 			t.Error("unique free VIP blocked at submission")
 		}
-		if eligible(q, v, in.Facts, plans, false) {
+		if eligible(mapping.IndexRequest(q, plans), v, in.Facts, false) {
 			t.Fatal("pending policy")
 		}
 		stale := in.Facts
 		stale.Revision = "3"
-		if eligible(q, v, stale, plans, true) || eligible(q, v, in.Facts, append(slices.Clone(plans), p), true) {
+		if eligible(mapping.IndexRequest(q, plans), v, stale, true) || eligible(mapping.IndexRequest(q, append(slices.Clone(plans), p)), v, in.Facts, true) {
 			t.Fatal("stale or duplicate selection")
 		}
 		v.Reservation = "Cooperative"
-		if eligible(q, v, in.Facts, plans, true) {
+		if eligible(mapping.IndexRequest(q, plans), v, in.Facts, true) {
 			t.Fatal("wrong protection mode")
 		}
 		v.Reservation = p.Reservation
 		v.Base, v.Version = "1", "2"
 		in.Old = append(in.Old, v.prior())
-		if !eligible(q, v, in.Facts, in.Plans(), true) {
+		if !eligible(mapping.IndexRequest(q, in.Plans()), v, in.Facts, true) {
 			t.Error("existing alternative lost eligibility")
 		}
 		in.Old = in.Old[:1]
@@ -104,7 +104,7 @@ func TestEligibleAfterArbitration(t *testing.T) {
 	}
 	in.Old = nil
 	p := in.Plans()[1]
-	if p.Reason != "AmbiguousVIP" || eligible(q, &responsibility{Candidate: q.Choices[0].Options[0]}, in.Facts, in.Plans(), true) {
+	if p.Reason != "AmbiguousVIP" || eligible(mapping.IndexRequest(q, in.Plans()), &responsibility{Candidate: q.Choices[0].Options[0]}, in.Facts, true) {
 		t.Fatal("unresolved ambiguity allowed")
 	}
 }
@@ -123,7 +123,7 @@ func TestExistingSelectionFailure(t *testing.T) {
 			in := c.input
 			in.Requests[0] = r
 			plans := in.Plans()
-			if plans[0].Action != mapping.Keep || plans[1].Reason != why || eligible(r, v, in.Facts, plans, true) {
+			if plans[0].Action != mapping.Keep || plans[1].Reason != why || eligible(mapping.IndexRequest(r, plans), v, in.Facts, true) {
 				t.Errorf("prior=%s decision=%s", plans[0].Action, plans[1].Reason)
 			}
 			s := c.results(t.Context(), r, plans, c.db, in.Facts, true)
@@ -134,7 +134,7 @@ func TestExistingSelectionFailure(t *testing.T) {
 			r.Policy.VIP.Default = "Independent"
 			r.Resolve()
 			in.Requests[0] = r
-			if !eligible(r, v, in.Facts, in.Plans(), true) {
+			if !eligible(mapping.IndexRequest(r, in.Plans()), v, in.Facts, true) {
 				t.Fatal("recovered selection blocked")
 			}
 		})

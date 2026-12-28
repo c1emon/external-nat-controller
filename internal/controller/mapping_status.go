@@ -195,7 +195,8 @@ func decisionOnly(reason string) bool {
 }
 
 // Projection uses only this request's authorized plan and display facts.
-func projectStatus(r mapping.Request, plans []mapping.Plan, db inventory, f mapping.Facts, current bool, reservations map[string]reservationStatus) api.NATMappingStatus {
+func projectStatus(q mapping.RequestPlan, db inventory, f mapping.Facts, current bool, reservations map[string]reservationStatus) api.NATMappingStatus {
+	r := q.Request
 	rec := db[string(r.App.UID)]
 	if reason := unavailableReason(r); reason != "" {
 		if reason == "CapacityExceeded" && r.App.DeletionTimestamp == nil {
@@ -204,7 +205,7 @@ func projectStatus(r mapping.Request, plans []mapping.Plan, db inventory, f mapp
 		return inactiveStatus(r, reason, rec)
 	}
 	s := api.NATMappingStatus{ObservedGeneration: r.App.Generation, Eligible: "Unknown"}
-	for _, p := range plans {
+	for _, p := range q.Rows {
 		d, choice, ok := p.DecisionFor(r)
 		if !ok || r.OverLimit && (rec == nil || rec.Entries[p.Mapping.MappingID] == nil) {
 			continue
@@ -274,7 +275,7 @@ func projectStatus(r mapping.Request, plans []mapping.Plan, db inventory, f mapp
 			continue
 		}
 		reason := reservation.reason
-		ready := observed && reason == "" && eligible(r, v, f, plans, current)
+		ready := observed && reason == "" && eligible(q, v, f, current)
 		if ready {
 			decision.Eligible = "True"
 		}

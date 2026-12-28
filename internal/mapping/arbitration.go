@@ -10,56 +10,65 @@ func scopeWidth(choices []Choice) int {
 	return n
 }
 
-func (a *planner) collectCandidates() {
+func (a *planner) collectCandidates(fits func(RequestPlan) bool) map[string]RequestPlan {
+	start := len(a.out)
+	ends := make([]int, 0, len(a.in.Requests))
 	for _, r := range a.in.Requests {
-		if r.Reason != "" {
-			p := a.in.base(r)
-			p.Reason = r.Reason
-			a.out = append(a.out, p)
-			continue
+		a.collectRequest(r)
+		ends = append(ends, len(a.out))
+	}
+	// Build indexes only after the last append, so pointers remain valid
+	// as the arbitration pass updates decisions in place.
+	requests := make(map[string]RequestPlan, len(ends))
+	for i, end := range ends {
+		q := IndexRequest(a.in.Requests[i], a.out[start:end])
+		if q.Reason == "" && !q.OverLimit && fits != nil && !fits(q) {
+			q.OverLimit = true
 		}
-		selected := make([]Choice, 0, len(r.Choices))
-		priorUnknown := len(a.unknown)
-		for choices := r.Choices; len(choices) > 0; {
-			n := scopeWidth(choices)
-			selected = append(selected, a.selectScope(r, choices[:n])...)
-			choices = choices[n:]
-		}
-		// Resolve the entire request before allowing even its first member
-		// to contend. A late DNAT selection can raise the logical count.
-		if len(selected) > r.Policy.MappingLimit() {
-			r.OverLimit = true
-			a.unknown = a.unknown[:priorUnknown]
-		}
-		for _, choice := range selected {
-			p := a.planChoice(r, choice)
-			if p.Reason == "" && p.Mapping.MappingID != "" {
-				a.contend = append(a.contend, len(a.out))
+		requests[string(q.App.UID)] = q
+		for j := range q.Rows {
+			p := &q.Rows[j]
+			if p.Reason != "" || p.Mapping.MappingID == "" {
+				continue
 			}
-			a.out = append(a.out, p)
+			if q.OverLimit {
+				p.Reason = "CapacityExceeded"
+			} else {
+				a.contend = append(a.contend, start+j)
+			}
 		}
+		start = end
+	}
+	kept := a.unknown[:0]
+	for _, c := range a.unknown {
+		if !requests[c.Owner.MappingUID].OverLimit {
+			kept = append(kept, c)
+		}
+	}
+	a.unknown = kept
+	return requests
+}
+
+func (a *planner) collectRequest(r Request) {
+	if r.Reason != "" {
+		p := a.in.base(r)
+		p.Reason = r.Reason
+		a.out = append(a.out, p)
+		return
+	}
+	for choices := r.Choices; len(choices) > 0; {
+		n := scopeWidth(choices)
+		for _, choice := range a.selectScope(r, choices[:n]) {
+			a.out = append(a.out, a.planChoice(r, choice))
+		}
+		choices = choices[n:]
 	}
 }
 
 // WithPlanCounts applies the VIP selection used for the plan to the
 // admission-time lower bound. Use this copy for storage and status checks.
 func (r Request) WithPlanCounts(plans []Plan) Request {
-	if !r.CountLowerBound || r.Reason != "" {
-		return r
-	}
-	var count int64
-	lower := false
-	for _, p := range plans {
-		if p.Index >= 0 && p.Owner.MappingUID == string(r.App.UID) {
-			count++
-			lower = lower || p.choice.variableWidth
-		}
-	}
-	if count >= r.LogicalCount {
-		r.LogicalCount, r.CountLowerBound = count, lower
-		r.OverLimit = r.OverLimit || count > int64(r.Policy.MappingLimit())
-	}
-	return r
+	return IndexRequest(r, plans).Request
 }
 
 // CapacityBounds describes the widths independently reproducible from

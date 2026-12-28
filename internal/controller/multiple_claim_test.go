@@ -124,8 +124,8 @@ func TestDeniedPreparationYieldsPublicEntry(t *testing.T) {
 	for _, decision := range []string{"Allow", "Unknown", "Deny"} {
 		f.Decisions[p.Mapping.MappingID] = decision
 		c.input.Facts = f
-		plans := c.input.Plans()
-		remove, err := c.observeEntries(ctx, f, plans)
+		plans, requests := c.input.PlanRequests(c.requestFits)
+		remove, err := c.observeEntries(ctx, f, requests)
 		must(t, err)
 		if len(remove) != 0 {
 			t.Fatal("prepared entry must not send Delete")
@@ -141,7 +141,7 @@ func TestDeniedPreparationYieldsPublicEntry(t *testing.T) {
 			t.Fatal("eligible alternative was not selected")
 		}
 		must(t, c.exit(ctx, f))
-		must(t, c.preparePlan(ctx, a, plans[0]))
+		must(t, c.preparePlan(ctx, a, plans[0], 1))
 	}
 	db, err = e.recover(ctx)
 	must(t, err)

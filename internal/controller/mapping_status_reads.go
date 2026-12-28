@@ -36,6 +36,7 @@ func (s *statusReads) collect(ctx context.Context, e *Engine, r mapping.Request,
 	}
 	out := make(map[string]reservationStatus)
 	rec := db[string(r.App.UID)]
+	var modes map[string]string
 	for _, p := range plans {
 		id := p.Mapping.MappingID
 		if _, _, ok := p.DecisionFor(r); !ok || id == "" || decisionOnly(p.Reason) {
@@ -45,16 +46,28 @@ func (s *statusReads) collect(ctx context.Context, e *Engine, r mapping.Request,
 		if rec != nil {
 			v = rec.Entries[id]
 		}
-		fact := reservationStatus{priorMode: db.mode(p.Candidate)}
+		if r.OverLimit && v == nil {
+			continue
+		}
+		var fact reservationStatus
 		if v != nil {
+			fact.priorMode = v.Reservation
 			// Device rejection and the LB's receipt for an already bound
 			// shared Claim are independent facts.
 			if !v.Cleaning && !v.Invalidated && (v.Rejection == "" || v.Reservation == "Cooperative" && v.ReservationUID != "") {
 				fact.reason = s.existing(ctx, e, v)
 				fact.showReason = fact.reason != "" && (v.Reservation == "Cooperative" || e.ClaimAccess && strings.HasPrefix(fact.reason, "Claim"))
 			}
-		} else if p.Action == mapping.Add && p.Reason != "Denied" && (fact.priorMode == "" || fact.priorMode == p.Reservation) {
-			fact = s.addition(ctx, e, r, p, db)
+		} else {
+			// Preparation mutates the inventory between requests. Never
+			// carry this display-only index into a later collect or write.
+			if modes == nil {
+				modes = db.reservationModes()
+			}
+			fact.priorMode = modes[endpointName(p.Candidate)]
+			if p.Action == mapping.Add && p.Reason != "Denied" && (fact.priorMode == "" || fact.priorMode == p.Reservation) {
+				fact = s.addition(ctx, e, r, p, db)
+			}
 		}
 		out[id] = fact
 	}

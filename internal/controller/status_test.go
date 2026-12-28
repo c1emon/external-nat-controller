@@ -23,7 +23,7 @@ func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping
 	if e.Store != nil {
 		reads.snap = e.Read(ctx)
 	}
-	return projectStatus(r, plans, db, f, current, reads.collect(ctx, e, r, plans, db))
+	return projectStatus(mapping.IndexRequest(r, plans), db, f, current, reads.collect(ctx, e, r, plans, db))
 }
 
 type statusUpdate struct {
@@ -222,7 +222,7 @@ func TestMissingVIPCleanupFollowsPlan(t *testing.T) {
 	// The two VIPs share a group, protocol and family. Even with the first
 	// choice filtered out, only the second has a matching responsibility.
 	for _, reordered := range [][]mapping.Plan{plans, plans[:1]} {
-		status := projectStatus(r, reordered, c.db, c.input.Facts, true, nil)
+		status := projectStatus(mapping.IndexRequest(r, reordered), c.db, c.input.Facts, true, nil)
 		if len(status.Decisions) != min(2, len(reordered)) || status.Decisions[0].Reason != "Cleaning" ||
 			len(status.Decisions) > 1 && status.Decisions[1].Reason != "WaitingVIP" || len(status.Mappings) != 0 {
 			t.Fatalf("cleanup followed output position: %v", status.Decisions)

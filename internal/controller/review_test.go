@@ -69,7 +69,7 @@ func TestIneligibleRuntimeFacts(t *testing.T) {
 		c.input.Facts = f
 		c.input.Old = c.db.Prior("edge")
 		plans := c.input.Plans()
-		if plans[0].Action != mapping.Keep || plans[1].Action != mapping.Wait || plans[1].Selected || eligible(r, v, f, plans, true) {
+		if plans[0].Action != mapping.Keep || plans[1].Action != mapping.Wait || plans[1].Selected || eligible(mapping.IndexRequest(r, plans), v, f, true) {
 			t.Fatal(reason, "unexpected selection or loss of ownership")
 		}
 		s := c.results(t.Context(), r, plans, c.db, f, true)

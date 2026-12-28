@@ -73,7 +73,7 @@ func TestApplyGroupPartialReply(t *testing.T) {
 	ids := []string{p.Mapping.MappingID, q.Mapping.MappingID}
 	slices.Sort(ids)
 	first, last := r.Entries[ids[0]], r.Entries[ids[1]]
-	items := []submission{{a, last}, {a, first}}
+	items := []submission{{a, last, 2}, {a, first, 2}}
 	_, err = e.managed(ctx, g, nil, &authVersions{}, func(cl *gateway.Client, f mapping.Facts) error {
 		one := f
 		one.Capabilities.Limits.MaxBatch = 1
@@ -176,7 +176,7 @@ func TestSplitRestoreReplay(t *testing.T) {
 				f.Decisions[v.Mapping.MappingID] = "Allow"
 				v.inspect(f.Observation, true)
 				if v.Version == "" || v.Phase == "Stopped" {
-					writes = append(writes, submission{a, v})
+					writes = append(writes, submission{a, v, 2})
 				}
 			}
 			if err := e.changedRecord(ctx, db[string(a.UID)]); err != nil {

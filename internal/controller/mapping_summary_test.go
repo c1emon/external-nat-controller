@@ -67,7 +67,7 @@ func TestMappingCapacityProjection(t *testing.T) {
 	check := func(listed, omitted int64) {
 		t.Helper()
 		c.input.Requests[0] = r
-		s := projectStatus(r, c.input.Plans(), c.db, c.input.Facts, true, nil)
+		s := projectStatus(mapping.IndexRequest(r, c.input.Plans()), c.db, c.input.Facts, true, nil)
 		summarize(&s, r)
 		if s.Reason != "CapacityExceeded" || s.Summary == nil || s.Summary.Limit != 1 || s.Summary.Listed != listed ||
 			s.Summary.Unexpanded != omitted || s.Summary.LowerBound != r.CountLowerBound || int64(len(s.Mappings)) != listed ||

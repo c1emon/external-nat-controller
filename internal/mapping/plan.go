@@ -109,12 +109,56 @@ func (in Input) gate(r Request, c Candidate) string {
 // Plans keeps prior responsibilities first, then emits one result per
 // unresolved request or choice. Only the final pass may grant an Add.
 func (in Input) Plans() []Plan {
+	plans, _ := in.PlanRequests(nil)
+	return plans
+}
+
+// RequestPlan is valid for one planning pass. Rows excludes prior journal
+// entries. A missing or duplicate ID cannot establish a unique selection.
+type RequestPlan struct {
+	Request
+	Rows []Plan
+	ByID map[string]*Plan
+}
+
+func IndexRequest(r Request, rows []Plan) RequestPlan {
+	q := RequestPlan{Request: r, Rows: rows, ByID: make(map[string]*Plan, len(rows))}
+	var count int64
+	lower := false
+	for i := range rows {
+		p := &rows[i]
+		if p.Index < 0 || p.Owner.MappingUID != string(r.App.UID) {
+			continue
+		}
+		count++
+		lower = lower || p.choice.variableWidth
+		id := p.Mapping.MappingID
+		if id == "" {
+			continue
+		}
+		if _, seen := q.ByID[id]; seen {
+			q.ByID[id] = nil
+		} else {
+			q.ByID[id] = p
+		}
+	}
+	if r.Reason == "" && count >= r.LogicalCount {
+		q.LogicalCount, q.CountLowerBound = count, lower
+		q.OverLimit = r.OverLimit || count > int64(r.Policy.MappingLimit())
+	}
+	return q
+}
+
+// PlanRequests checks storage after VIP selection has settled the logical
+// width, before any new member can compete. Rows reference the final
+// decisions in the ordered plan, including any changes from arbitration.
+func (in Input) PlanRequests(fits func(RequestPlan) bool) ([]Plan, map[string]RequestPlan) {
 	a := planner{in: in, old: map[string]*original{}, cleaning: map[string]bool{}, counts: map[string]int{}}
 	a.collectPrior()
-	a.collectCandidates()
+	requests := a.collectCandidates(fits)
 	a.arbitrate()
 	a.inspectPrior()
-	return a.out
+	return a.out, requests
 }
 
 type planner struct {

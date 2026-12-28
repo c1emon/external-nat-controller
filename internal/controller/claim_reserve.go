@@ -26,7 +26,7 @@ func (s Snapshot) allowsReservation(controller string, c mapping.Candidate, serv
 }
 
 // Called under the single writer's serialization. Never wait for LB status.
-func (e *Engine) prepareReservation(ctx context.Context, db inventory, a *api.NATMapping, p mapping.Plan, current func() bool) error {
+func (e *Engine) reserveEntry(ctx context.Context, db inventory, a *api.NATMapping, p mapping.Plan, slots int64, current func() bool) error {
 	r := db[p.Owner.MappingUID]
 	ref, ok := db.share(p.Candidate)
 	if !ok || !e.claimReady(ctx, db) || !started(a, r) || !current() || !e.endpointSafe(ctx, endpointName(p.Candidate)) {
@@ -52,6 +52,10 @@ func (e *Engine) prepareReservation(ctx context.Context, db inventory, a *api.NA
 					// A late first write is inert. A late second write can be
 					// fenced by changing the receiving Secret's version.
 					r.Join = endpointName(p.Candidate) + "/" + fresh()
+					if err := checkCapacity(a, r, slots, 0); err != nil {
+						r.Join = ""
+						return err
+					}
 					if err = e.persist(ctx, r); err != nil {
 						return err
 					}
@@ -72,10 +76,10 @@ func (e *Engine) prepareReservation(ctx context.Context, db inventory, a *api.NA
 			r.Format = 2
 		}
 		r.Entries[id] = v
-		if !fits(a, r, 0) {
+		if err := checkCapacity(a, r, slots, 0); err != nil {
 			delete(r.Entries, id)
 			r.Format = format
-			return errSync
+			return err
 		}
 		if err = e.persist(ctx, r); err != nil {
 			return err
@@ -90,6 +94,10 @@ func (e *Engine) prepareReservation(ctx context.Context, db inventory, a *api.NA
 	if x == nil {
 		if !current() || !v.beginClaimCreate(time.Now()) {
 			return nil
+		}
+		if err := checkCapacity(a, r, slots, 0); err != nil {
+			v.Creating = false
+			return err
 		}
 		if err = e.persist(ctx, r); err != nil {
 			return err

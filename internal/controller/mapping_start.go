@@ -3,17 +3,22 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"slices"
+
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	check "external-nat.clemon.icu/controller/internal/admission"
 	"external-nat.clemon.icu/controller/internal/mapping"
 	core "k8s.io/api/core/v1"
-	errors "k8s.io/apimachinery/pkg/api/errors"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"slices"
 )
 
 const finalizer = "external-nat.clemon.icu/protection"
 const termKey = "external-nat.clemon.icu/term"
 const releaseKey = "external-nat.clemon.icu/release"
+
+var errCapacity = errors.New("mapping capacity exceeded")
 
 func hasNATFinalizer(a client.Object) bool { return slices.Contains(a.GetFinalizers(), finalizer) }
 func (e *Engine) mark(ctx context.Context, a client.Object, add bool) error {
@@ -36,7 +41,7 @@ func (e *Engine) mark(ctx context.Context, a client.Object, add bool) error {
 		_ = e.Writer.Update(ctx, o)
 	}
 	err := e.Reader.Get(ctx, client.ObjectKeyFromObject(a), a)
-	if !add && errors.IsNotFound(err) {
+	if !add && apierrors.IsNotFound(err) {
 		return nil
 	}
 	if err != nil || a.GetUID() != uid || a.GetGeneration() != gen || hasNATFinalizer(a) != add || add && a.GetDeletionTimestamp() != nil {
@@ -55,25 +60,65 @@ func appFits(a *api.NATMapping, n int64) bool {
 	return err == nil && int64(len(app))+32768+n*1024 <= 1<<20
 }
 func fits(a *api.NATMapping, r *record, n int64) bool {
+	return checkCapacity(a, r, n, 0) == nil
+}
+
+func checkCapacity(a *api.NATMapping, r *record, n int64, results int) error {
 	if !appFits(a, n) {
-		return false
+		return errCapacity
 	}
 	reserve := 32768 + len(r.Entries)*1536 + max(0, int(n)-len(r.Entries))*3584
-	return recordFits(r, reserve)
+	return recordCapacity(r, max(reserve, results*resultReserve))
+}
+
+// A slot can reuse an existing entry only for that exact mapping ID. A
+// pending withdrawal must not subsidize the entry replacing it.
+func requestSlots(q mapping.RequestPlan, r *record) int64 {
+	n := check.Size(q.Request)
+	if r != nil {
+		for id := range r.Entries {
+			if _, represented := q.ByID[id]; !represented {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// Planning runs against the recovered inventory for this pass. A write
+// still needs live dependency and Secret checks, including after staging.
+func (c *cycle) requestFits(q mapping.RequestPlan) bool {
+	if q.App.DeletionTimestamp != nil || q.Gateway == nil {
+		return true
+	}
+	r := c.db[string(q.App.UID)]
+	if r == nil {
+		r = newRecord(c.Namespace, q.App, q.Gateway)
+	}
+	return fits(q.App, r, requestSlots(q, r))
 }
 func recordFits(r *record, reserve int) bool {
-	s := r.secret.DeepCopy()
+	return recordCapacity(r, reserve) == nil
+}
+func recordCapacity(r *record, reserve int) error {
+	s := *r.secret
 	data, err := encode(r.journal)
-	s.Data = data
 	if err != nil {
-		return false
+		return err
 	}
+	s.Data = data
 	size := 0
 	for _, v := range s.Data {
 		size += len(v)
 	}
-	raw, err := json.Marshal(s)
-	return err == nil && size+reserve <= 1<<20 && len(raw)+(reserve*4+2)/3 < 1500<<10
+	raw, err := json.Marshal(&s)
+	if err != nil {
+		return errSync
+	}
+	if size+reserve > 1<<20 || len(raw)+(reserve*4+2)/3 >= 1500<<10 {
+		return errCapacity
+	}
+	return nil
 }
 func (e *Engine) start(ctx context.Context, a *api.NATMapping, g *api.NATGateway, db inventory, n int64) error {
 	uid := string(a.UID)

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
@@ -106,8 +107,8 @@ func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) er
 		return errSync
 	}
 	c.input.Facts = f
-	plans := roundPlans(c.input)
-	remove, err := c.observeEntries(ctx, f, plans)
+	requests := c.roundPlans()
+	remove, err := c.observeEntries(ctx, f, requests)
 	if err != nil {
 		return err
 	}
@@ -122,30 +123,49 @@ func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) er
 		return nil
 	}
 	var writes []submission
-	for _, p := range plans {
-		if p.Action != mapping.Add && p.Reason != "Existing" {
+	for _, request := range c.input.Requests {
+		q := requests[string(request.App.UID)]
+		r := c.db[string(q.App.UID)]
+		if r == nil || q.Reason != "" {
 			continue
 		}
-		r := c.db[p.Owner.MappingUID]
-		if r == nil {
-			continue
+		expanded := requestSlots(q, r)
+		checked := make(map[int64]bool, 2)
+		for _, p := range q.Rows {
+			if p.Action != mapping.Add && p.Reason != "Existing" {
+				continue
+			}
+			v := r.Entries[p.Mapping.MappingID]
+			if v == nil || v.RetryAfter.After(time.Now()) || v.Cleaning || v.Reservation != p.Reservation {
+				continue
+			}
+			slots := expanded
+			if p.Reason == "Existing" {
+				// Restore can only address the selected, already owned stopped
+				// version. A lost reply must stay recoverable during a resize.
+				if !v.restorable(f) || v.Op.RetryAfter.After(time.Now()) {
+					continue
+				}
+				slots = int64(len(r.Entries))
+			} else if q.OverLimit || v.Version != "" {
+				continue
+			}
+			candidate := *v
+			if v.sameRestore(f) {
+				candidate.Op = nil
+			}
+			if !eligible(q, &candidate, f, c.snap.Current) {
+				continue
+			}
+			if _, ok := checked[slots]; !ok {
+				// Observation may have grown this journal since planning.
+				checked[slots] = fits(q.App, r, slots)
+			}
+			if !checked[slots] || !c.canUseReservation(ctx, v) {
+				continue
+			}
+			writes = append(writes, submission{app: q.App, entry: v, slots: slots})
 		}
-		v := r.Entries[p.Mapping.MappingID]
-		if v == nil || v.RetryAfter.After(time.Now()) || v.Cleaning || v.Reservation != p.Reservation || !c.canUseReservation(ctx, v) {
-			continue
-		}
-		if p.Reason == "Existing" && (!v.restorable(f) || v.Op.RetryAfter.After(time.Now())) {
-			continue
-		}
-		q := c.request(r.AppUID).WithPlanCounts(plans)
-		candidate := *v
-		if v.sameRestore(f) {
-			candidate.Op = nil
-		}
-		if q.App == nil || q.OverLimit || !eligible(q, &candidate, f, plans, c.snap.Current) {
-			continue
-		}
-		writes = append(writes, submission{app: q.App, entry: v})
 	}
 	return c.send(ctx, cl, g, writes, f, check)
 }
@@ -172,13 +192,13 @@ func (c *cycle) retainNegatives(ctx context.Context, f mapping.Facts) error {
 
 // Persist evidence for the whole gateway before choosing a single wire request.
 // A pending deletion takes precedence over all additions.
-func (c *cycle) observeEntries(ctx context.Context, f mapping.Facts, plans []mapping.Plan) ([]submission, error) {
+func (c *cycle) observeEntries(ctx context.Context, f mapping.Facts, requests map[string]mapping.RequestPlan) ([]submission, error) {
 	var remove []submission
 	for _, r := range c.db {
 		if r.Gateway != c.batch.Gateway.Name {
 			continue
 		}
-		q := c.request(r.AppUID)
+		q := requests[r.AppUID]
 		for _, v := range r.Entries {
 			v.checkRisk(f, true)
 			if v.deniedPreparation(f) {
@@ -191,7 +211,7 @@ func (c *cycle) observeEntries(ctx context.Context, f mapping.Facts, plans []map
 			if f.Additional != nil {
 				v.negative(*f.Additional)
 			}
-			v.inspect(f.Observation, eligible(q, v, f, plans, c.snap.Current) && c.reservationReason(ctx, v, false) == "")
+			v.inspect(f.Observation, eligible(q, v, f, c.snap.Current) && c.reservationReason(ctx, v, false) == "")
 			v.withdraw(f.Observation, c.writer.check(ctx))
 			if v.Review != nil && v.Review.ConfirmedBy == "" && (!v.reviewable() || v.Review.EntryID != v.entryID()) {
 				v.Review = nil
@@ -255,12 +275,13 @@ func (c *cycle) renewalReceivers(f mapping.Facts) map[string]*responsibility {
 	}
 	in := c.input
 	in.Old, in.Facts, in.Now = c.db.Prior(c.batch.Name), f, time.Now()
-	for _, p := range in.Plans() {
+	plans, requests := in.PlanRequests(c.requestFits)
+	for _, p := range plans {
 		if !p.Selected || p.Reservation != "Cooperative" {
 			continue
 		}
 		r := c.db[p.Owner.MappingUID]
-		q := c.request(p.Owner.MappingUID)
+		q := requests[p.Owner.MappingUID]
 		if q.App == nil || !started(q.App, r) || r.Gateway != c.batch.Name {
 			continue
 		}
@@ -290,8 +311,8 @@ func (c *cycle) awaitSelection(ctx context.Context, r *record, v *responsibility
 	return err != nil || x == nil || x.DeletionTimestamp == nil && x.Spec.Intent == "Reserve" && !releasing(x)
 }
 
-func (c *cycle) preparePlan(ctx context.Context, a *api.NATMapping, p mapping.Plan) error {
-	return c.prepareReservation(ctx, c.db, a, p, func() bool { return c.writeCurrent(ctx) && c.sameRecords(ctx, c.db) })
+func (c *cycle) preparePlan(ctx context.Context, a *api.NATMapping, p mapping.Plan, slots int64) error {
+	return c.reserveEntry(ctx, c.db, a, p, slots, func() bool { return c.writeCurrent(ctx) && c.sameRecords(ctx, c.db) })
 }
 
 func (c *cycle) send(ctx context.Context, cl *gateway.Client, g *api.NATGateway, writes []submission, f mapping.Facts, check func() bool) error {
@@ -304,11 +325,27 @@ func (c *cycle) send(ctx context.Context, cl *gateway.Client, g *api.NATGateway,
 		return true
 	}
 	defer func() { cl.BeforeSend = before }()
-	return c.submitSet(ctx, cl, g, c.db, writes, f, check)
+	for len(writes) != 0 {
+		err := c.submitSet(ctx, cl, g, c.db, writes, f, check)
+		blocked, ok := err.(blockedOwner)
+		if !ok {
+			return err
+		}
+		// No prefix left room for its WAL and receipts. Exclude this
+		// owner from this pass, including any subsequent preparation.
+		for i := range c.input.Requests {
+			if string(c.input.Requests[i].App.UID) == blocked.uid {
+				c.input.Requests[i].OverLimit = true
+				break
+			}
+		}
+		writes = slices.DeleteFunc(writes, func(s submission) bool { return s.entry.Owner.MappingUID == blocked.uid })
+	}
+	return nil
 }
 
-func eligible(r mapping.Request, v *responsibility, f mapping.Facts, plans []mapping.Plan, current bool) bool {
-	if !current || v.Version == "" && r.WithPlanCounts(plans).OverLimit || v.Op != nil && v.Op.Pending {
+func eligible(r mapping.RequestPlan, v *responsibility, f mapping.Facts, current bool) bool {
+	if !current || v.Version == "" && r.OverLimit || v.Op != nil && v.Op.Pending {
 		return false
 	}
 	if r.App == nil || r.App.DeletionTimestamp != nil || r.Reason != "" || v.Cleaning || f.Reason != "" || r.Gateway == nil || r.Gateway.Status.Paused || r.Gateway.Status.ConfirmedBy == "" {
@@ -320,18 +357,7 @@ func eligible(r mapping.Request, v *responsibility, f mapping.Facts, plans []map
 	}
 	// The planner already excluded occupied alternatives. Re-selecting
 	// from raw gateway checks here would reintroduce those alternatives.
-	found := false
-	for _, p := range plans {
-		if p.Index < 0 || p.Mapping.MappingID != id {
-			continue
-		}
-		if found || !p.Selected || p.Owner != v.Owner || p.Revision != f.Revision || p.Reason != "Existing" && p.Action != mapping.Add {
-			return false
-		}
-		if v.Version == "" && p.Reservation != v.Reservation {
-			return false
-		}
-		found = true
-	}
-	return found
+	p := r.ByID[id]
+	return p != nil && p.Selected && p.Owner == v.Owner && p.Revision == f.Revision &&
+		(p.Reason == "Existing" || p.Action == mapping.Add) && (v.Version != "" || p.Reservation == v.Reservation)
 }

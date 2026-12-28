@@ -35,11 +35,13 @@ func writable(g *api.NATGateway, f mapping.Facts, create bool) bool {
 }
 
 // Only the matching management round may discount its own pending marker.
-func roundPlans(in mapping.Input) []mapping.Plan {
+func (c *cycle) roundPlans() map[string]mapping.RequestPlan {
+	in := c.input
 	in.Gateway = in.Gateway.DeepCopy()
 	in.Gateway.Status.PendingRound = ""
 	in.Now = time.Now()
-	return in.Plans()
+	_, requests := in.PlanRequests(c.requestFits)
+	return requests
 }
 
 func (v *responsibility) mayDelete(f mapping.Facts) bool {
@@ -65,9 +67,9 @@ func (e *Engine) maySubmit(ctx context.Context, db inventory, s submission, r *r
 	if s.kind() == "Delete" {
 		return v.mayDelete(f)
 	}
-	if s.app == nil || !started(s.app, r) || !f.Capabilities.Supports(v.Mapping) ||
+	if s.app == nil || s.slots < int64(len(r.Entries)) || !started(s.app, r) || !f.Capabilities.Supports(v.Mapping) ||
 		(s.kind() == "Restore" && (!v.restorable(f) || v.Op.RetryAfter.After(time.Now()))) ||
-		v.Op != nil && v.Op.Pending && !v.sameRestore(f) || !fits(s.app, r, 0) {
+		v.Op != nil && v.Op.Pending && !v.sameRestore(f) {
 		return false
 	}
 	// A lost Restore can be retried only against the exact stopped version.
@@ -98,10 +100,10 @@ func (e *Engine) selectGroup(ctx context.Context, g *api.NATGateway, db inventor
 	for _, s := range writes {
 		v := s.entry
 		r := db[v.Owner.MappingUID]
-		if batch.record != nil && (r != batch.record || s.kind() != batch.kind) {
+		if batch.record != nil && (r != batch.record || s.kind() != batch.kind || s.app != batch.app || s.slots != batch.slots) {
 			break
 		}
-		if uint64(len(batch.entries)) >= f.Capabilities.Limits.MaxBatch {
+		if uint64(len(batch.entries)) >= f.Capabilities.Limits.MaxBatch || len(batch.entries) >= (1<<20)/resultReserve {
 			break
 		}
 		if !writable(g, f, s.kind() != "Delete") || r == nil || r.Entries[v.Mapping.MappingID] != v ||
@@ -128,10 +130,11 @@ func (e *Engine) selectGroup(ctx context.Context, g *api.NATGateway, db inventor
 	return batch, nil
 }
 
-// Keep the single-item caller on the very same registration and recovery path.
-func (e *Engine) submit(ctx context.Context, cl *gateway.Client, g *api.NATGateway, db inventory, a *api.NATMapping, v *responsibility, f mapping.Facts, current func() bool) error {
-	return e.submitSet(ctx, cl, g, db, []submission{{app: a, entry: v}}, f, current)
-}
+// Only a proven local non-dispatch allows selection of a different owner
+// against the same observation. Never turn an API/CAS error into a skip.
+type blockedOwner struct{ uid string }
+
+func (blockedOwner) Error() string { return errCapacity.Error() }
 
 func (e *Engine) submitSet(ctx context.Context, cl *gateway.Client, g *api.NATGateway, db inventory, writes []submission, f mapping.Facts, current func() bool) error {
 	if len(writes) == 0 || !current() {
@@ -142,9 +145,12 @@ func (e *Engine) submitSet(ctx context.Context, cl *gateway.Client, g *api.NATGa
 		return err
 	}
 	r := batch.record
-	rollback, ok := batch.stage(e.writer.term, g.Status.PendingRound, f)
-	if !ok {
-		return errSync
+	rollback, err := batch.stage(e.writer.term, g.Status.PendingRound, f)
+	if err == errCapacity {
+		return blockedOwner{r.AppUID}
+	}
+	if err != nil {
+		return err
 	}
 	if err := e.persist(ctx, r); err != nil {
 		return err
@@ -153,11 +159,11 @@ func (e *Engine) submitSet(ctx context.Context, cl *gateway.Client, g *api.NATGa
 		var live api.NATGateway
 		if e.Reader.Get(ctx, client.ObjectKeyFromObject(g), &live) != nil ||
 			live.UID != g.UID || live.ResourceVersion != g.ResourceVersion || live.Status.PendingRound != g.Status.PendingRound ||
-			!writable(&live, f, batch.kind != "Delete") || !e.sameRecords(ctx, db) {
+			!writable(&live, f, batch.kind != "Delete") || !e.sameRecords(ctx, db) || batch.capacity() != nil {
 			return false
 		}
 		if batch.kind != "Delete" {
-			if !e.claimReady(ctx, db) || !fits(batch.app, r, 0) {
+			if !e.claimReady(ctx, db) {
 				return false
 			}
 			for _, v := range batch.entries {

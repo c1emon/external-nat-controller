@@ -72,6 +72,12 @@ type fixtureClient struct {
 
 func fixtureAdmin(e *Engine) client.Client { return e.Client.(fixtureClient).admin }
 
+// Low-level fixtures submit only the entries already in their journal.
+func (e *Engine) submit(ctx context.Context, cl *gateway.Client, g *api.NATGateway, db inventory, a *api.NATMapping, v *responsibility, f mapping.Facts, current func() bool) error {
+	s := submission{app: a, entry: v, slots: int64(len(db[v.Owner.MappingUID].Entries))}
+	return e.submitSet(ctx, cl, g, db, []submission{s}, f, current)
+}
+
 // Keep the lease renewer on its original client while injecting failed replies.
 func withTestWriter(e *Engine, w client.Writer) *Engine {
 	engine := &Engine{writer: e.writer, Client: e.Client, Store: &Store{

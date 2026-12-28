@@ -118,6 +118,42 @@ func TestSharedExternalKeyAndInvalidApplicants(t *testing.T) {
 	}
 }
 
+func TestCapacityBeforeArbitration(t *testing.T) {
+	in := sharingInput("Ports")
+	const address = "203.0.113.10"
+	a := addRequest(t, &in, "a", address, "8443")
+	b := addRequest(t, &in, "b", address, "8443")
+	c := addRequest(t, &in, "c", address, "9443")
+	for _, decision := range []string{"Allow", "Unknown"} {
+		in.Facts.Decisions[b.Mapping.MappingID] = decision
+		checks := map[string]int{}
+		ordered, byUID := in.PlanRequests(func(q RequestPlan) bool {
+			uid := string(q.App.UID)
+			checks[uid]++
+			return uid != "b"
+		})
+		for _, candidate := range []Candidate{a, c} {
+			uid := candidate.Owner.MappingUID
+			q := byUID[uid]
+			p := q.ByID[candidate.Mapping.MappingID]
+			if checks[uid] != 1 || len(q.Rows) != 1 || p != &q.Rows[0] || p.Action != Add {
+				t.Fatal("ineligible applicant blocked a peer or left a stale index")
+			}
+		}
+		if checks["b"] != 1 || !byUID["b"].OverLimit || byUID["b"].Rows[0].Action == Add ||
+			len(ordered) != 3 || ordered[0].Action != Add || ordered[2].Action != Add {
+			t.Fatal("capacity decision was not shared with arbitration")
+		}
+		// Capacity is scoped to that pass; the next one must again
+		// respect a conflict or an undecided rival.
+		_, next := in.PlanRequests(nil)
+		if next["a"].Rows[0].Action == Add || next["b"].Rows[0].Action == Add {
+			t.Fatal("lost cross-application conflict on the next pass")
+		}
+		slices.Reverse(in.Requests)
+	}
+}
+
 func TestSharedPriorAndLossOfCapability(t *testing.T) {
 	const x, y = "203.0.113.10", "203.0.113.11"
 	in := sharingInput("Addresses", "Ports")

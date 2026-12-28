@@ -57,7 +57,7 @@ func TestInvalidatePartialGatewayRevocation(t *testing.T) {
 				c.db = nil
 			}
 			c.input.Old = c.db.Prior("edge")
-			s := projectStatus(r, c.input.Plans(), c.db, *f, true, reservations)
+			s := projectStatus(mapping.IndexRequest(r, c.input.Plans()), c.db, *f, true, reservations)
 			for i := range s.Mappings {
 				m := &s.Mappings[i]
 				checked := "2026-01-02T00:00:00Z"
@@ -169,7 +169,7 @@ func TestStableCapacityInvalidation(t *testing.T) {
 			if tc == "byte budget" {
 				projected.Reason, projected.OverLimit = "CapacityExceeded", true
 			}
-			s := projectStatus(projected, plans, c.db, c.input.Facts, true, nil)
+			s := projectStatus(mapping.IndexRequest(projected, plans), c.db, c.input.Facts, true, nil)
 			summarize(&s, projected)
 			if s.Reason != "CapacityExceeded" || !variable && !slices.ContainsFunc(s.Decisions, func(d api.Decision) bool { return d.Reason == "Cleaning" }) {
 				t.Fatal("missing capacity or cleaning decision")

@@ -20,15 +20,14 @@ func (v *responsibility) unusedIndependent(s Snapshot) bool {
 	return s.Policy.ReservationMode(v.Owner.Class) == "Cooperative"
 }
 
-func (db inventory) mode(c mapping.Candidate) string {
+func (db inventory) reservationModes() map[string]string {
+	modes := make(map[string]string)
 	for _, r := range db {
 		for _, v := range r.Entries {
-			if endpointName(v.Candidate) == endpointName(c) {
-				return v.Reservation
-			}
+			modes[endpointName(v.Candidate)] = v.Reservation
 		}
 	}
-	return ""
+	return modes
 }
 func (db inventory) share(c mapping.Candidate) (*responsibility, bool) {
 	return db.checkShare(c, nil)

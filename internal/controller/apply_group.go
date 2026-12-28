@@ -14,6 +14,7 @@ import (
 type submission struct {
 	app   *api.NATMapping
 	entry *responsibility
+	slots int64 // full request, including retained journal-only entries
 }
 
 func (s submission) kind() string {
@@ -30,6 +31,7 @@ func (s submission) kind() string {
 type applyGroup struct {
 	app     *api.NATMapping
 	record  *record
+	slots   int64
 	kind    string
 	entries []*responsibility
 	request gateway.ApplyRequest
@@ -51,22 +53,32 @@ func (b *applyGroup) add(s submission, r *record, f mapping.Facts) bool {
 	if err != nil || !req.Valid() || uint64(len(data)) > f.Capabilities.Limits.MaxRequestBytes {
 		return false
 	}
-	b.app, b.record, b.kind, b.request = s.app, r, s.kind(), req
+	b.app, b.record, b.kind, b.request, b.slots = s.app, r, s.kind(), req, s.slots
 	b.entries = append(b.entries, s.entry)
 	return true
+}
+
+func (b *applyGroup) capacity() error {
+	if b.kind == "Delete" {
+		return recordCapacity(b.record, len(b.entries)*resultReserve)
+	}
+	if b.slots < int64(len(b.record.Entries)) {
+		return errSync
+	}
+	return checkCapacity(b.app, b.record, b.slots, len(b.entries))
 }
 
 // Stage the largest leading set that leaves durable room for every receipt.
 // A smaller prefix is allowed here because all contenders have already been
 // admitted to the global plan and this is only a transport boundary.
-func (b *applyGroup) stage(term, round string, f mapping.Facts) (func(), bool) {
+func (b *applyGroup) stage(term, round string, f mapping.Facts) (func(), error) {
 	var undos []func()
 	rollback := func() {
 		for _, undo := range undos {
 			undo()
 		}
 	}
-	for i, v := range b.entries {
+	for _, v := range b.entries {
 		op := &operation{ID: fresh(), Term: term, Round: round, Expected: f.Revision, Kind: b.kind, Pending: true}
 		if b.kind == "Restore" && v.sameRestore(f) {
 			origin := v.Op.origin()
@@ -75,20 +87,28 @@ func (b *applyGroup) stage(term, round string, f mapping.Facts) (func(), bool) {
 		review := v.Review
 		v.Review = nil
 		undo := v.register(op)
-		revert := func() { undo(); v.Review = review }
-		if !recordFits(b.record, (i+1)*resultReserve) || b.kind != "Delete" && !fits(b.app, b.record, 0) {
-			revert()
-			b.entries = b.entries[:i]
-			if b.kind == "Delete" {
-				b.request.Delete = b.request.Delete[:i]
-			} else {
-				b.request.Upsert = b.request.Upsert[:i]
-			}
-			break
-		}
-		undos = append(undos, revert)
+		undos = append(undos, func() { undo(); v.Review = review })
 	}
-	return rollback, len(undos) > 0
+	// Usually the whole group fits. Serialize that journal once, retrying
+	// shorter prefixes only at the storage boundary.
+	for len(undos) > 0 {
+		if err := b.capacity(); err == nil {
+			return rollback, nil
+		} else if err != errCapacity {
+			rollback()
+			return nil, err
+		}
+		i := len(undos) - 1
+		undos[i]()
+		undos = undos[:i]
+		b.entries = b.entries[:i]
+		if b.kind == "Delete" {
+			b.request.Delete = b.request.Delete[:i]
+		} else {
+			b.request.Upsert = b.request.Upsert[:i]
+		}
+	}
+	return nil, errCapacity
 }
 
 // Client.Apply verifies the envelope and assigns only individually valid,

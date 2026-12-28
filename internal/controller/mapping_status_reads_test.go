@@ -76,7 +76,7 @@ func TestPublicationReads(t *testing.T) {
 	plans := c.input.Plans()
 	status := func(reads *statusReads, request mapping.Request) api.NATMappingStatus {
 		facts := reads.collect(ctx, c.Engine, request, plans, c.db)
-		return projectStatus(request, plans, c.db, c.input.Facts, true, facts)
+		return projectStatus(mapping.IndexRequest(request, plans), c.db, c.input.Facts, true, facts)
 	}
 	reads := statusReads{snap: c.Read(ctx)}
 	if got := status(&reads, r); len(got.Mappings) != 2 || got.Mappings[0].Eligible != "True" || got.Mappings[1].Eligible != "True" {
@@ -177,7 +177,7 @@ func TestPublicationRechecksPreparedClaim(t *testing.T) {
 		x.Status.Result = tc.result
 		for range 2 {
 			facts := reads.collect(ctx, c.Engine, r, plans, c.db)
-			status := projectStatus(r, plans, c.db, c.input.Facts, true, facts)
+			status := projectStatus(mapping.IndexRequest(r, plans), c.db, c.input.Facts, true, facts)
 			if status.Eligible != tc.eligible || status.Decisions[0].Reason != tc.reason || reader.claimGets != i+3 {
 				t.Fatalf("stale or redundant %s observation, reads=%d status=%v", tc.result, reader.claimGets, status.Decisions)
 			}

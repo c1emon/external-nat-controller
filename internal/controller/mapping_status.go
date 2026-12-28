@@ -3,10 +3,12 @@ package controller
 import (
 	"context"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/mapping"
 )
 
@@ -36,6 +38,7 @@ func unavailableStatus(a *api.NATMapping, reason string, rec *record) api.NATMap
 // Only start and completion may change the journal binding. Keep the
 // original object (including its resource version) on a failed write.
 func (e *Engine) publishStatus(ctx context.Context, a *api.NATMapping, s api.NATMappingStatus) error {
+	mappingReady(a, &s)
 	s.StartedUID = a.Status.StartedUID
 	s.StartBinding = a.Status.StartBinding
 	s.CompletedUID = a.Status.CompletedUID
@@ -97,7 +100,7 @@ func inactiveStatus(r mapping.Request, reason string, rec *record) api.NATMappin
 func (c *cycle) invalidate(ctx context.Context) {
 	for _, q := range c.input.Requests {
 		a := q.App
-		if a.DeletionTimestamp == nil && len(a.Status.Mappings) == 0 && len(a.Status.Decisions) == 0 && len(a.Status.CleanupReviews) == 0 {
+		if a.DeletionTimestamp == nil && a.Status.Summary == nil && len(a.Status.Mappings) == 0 && len(a.Status.Decisions) == 0 && len(a.Status.CleanupReviews) == 0 {
 			continue
 		}
 		reason := unavailableReason(q)
@@ -115,6 +118,7 @@ func (c *cycle) invalidate(ctx context.Context) {
 		next := a.Status
 		if reason != "" {
 			next = inactiveStatus(q, reason, c.db[string(a.UID)])
+			summarize(&next, q)
 		}
 		if len(a.Status.CleanupReviews) > 0 {
 			next.CleanupReviews = nil
@@ -171,12 +175,15 @@ func decisionOnly(reason string) bool {
 func projectStatus(r mapping.Request, plans []mapping.Plan, db inventory, f mapping.Facts, current bool, reservations map[string]reservationStatus) api.NATMappingStatus {
 	rec := db[string(r.App.UID)]
 	if reason := unavailableReason(r); reason != "" {
+		if reason == "CapacityExceeded" && r.App.DeletionTimestamp == nil {
+			return retainedStatus(r, rec, f)
+		}
 		return inactiveStatus(r, reason, rec)
 	}
 	s := api.NATMappingStatus{ObservedGeneration: r.App.Generation, Eligible: "Unknown"}
 	for _, p := range plans {
 		d, choice, ok := p.DecisionFor(r)
-		if !ok {
+		if !ok || r.OverLimit && (rec == nil || rec.Entries[p.Mapping.MappingID] == nil) {
 			continue
 		}
 		s.Decisions = append(s.Decisions, d)
@@ -184,7 +191,7 @@ func projectStatus(r mapping.Request, plans []mapping.Plan, db inventory, f mapp
 		decision.Eligible = "Unknown"
 		switch {
 		case d.Reason == "WaitingVIP" && cleaningChoice(r, choice, rec):
-			decision.Reason, decision.Eligible = "Cleaning", "False"
+			*decision = api.Decision{Index: d.Index, Family: d.Family, Protocol: d.Protocol, Reason: "Cleaning", Eligible: "False"}
 			continue
 		case p.Reason == "Denied":
 			decision.Eligible = "False"
@@ -213,9 +220,26 @@ func projectStatus(r mapping.Request, plans []mapping.Plan, db inventory, f mapp
 			continue
 		}
 		v := rec.Entries[m.MappingID]
+		decision.MappingID = m.MappingID
+		decision.ReservationMode = v.Reservation
+		if v.Reservation == "Cooperative" && v.ReservationUID != "" {
+			decision.ClaimName = endpointName(v.Candidate)
+			decision.ClaimState = "Unknown"
+			switch {
+			case v.Invalidated:
+				decision.ClaimState = "Invalidated"
+			case v.Intent == "Release":
+				decision.ClaimState = "Releasing"
+			case observed && reservation.reason == "" && v.Rejection == "" && !v.Cleaning:
+				decision.ClaimState = "Reserved"
+			case reservation.reason == "ClaimPending":
+				decision.ClaimState = "Pending"
+			case strings.HasPrefix(reservation.reason, "ClaimRejected"):
+				decision.ClaimState = "Rejected"
+			}
+		}
 		if v.Cleaning || v.Invalidated {
-			decision.Eligible = "False"
-			decision.Reason = "Cleaning"
+			*decision = api.Decision{Index: d.Index, Family: d.Family, Protocol: d.Protocol, Reason: "Cleaning", Eligible: "False"}
 			if v.Invalidated {
 				decision.Reason = "ClaimInvalidated"
 			}
@@ -238,7 +262,9 @@ func projectStatus(r mapping.Request, plans []mapping.Plan, db inventory, f mapp
 				decision.Eligible = "False"
 			}
 		}
-		s.Mappings = append(s.Mappings, v.mappingResult(p, f, *decision))
+		x := v.mappingResult(p, f, *decision)
+		decision.Reason = x.Reason
+		s.Mappings = append(s.Mappings, x)
 	}
 	if len(s.Decisions) == 1 {
 		s.Eligible = s.Decisions[0].Eligible
@@ -254,13 +280,47 @@ func (v *responsibility) mappingResult(p mapping.Plan, f mapping.Facts, decision
 	prior := v.prior()
 	evidence := mapping.Inspect(prior.Intent, f.Observation, &prior.Evidence)
 	x := api.MappingResult{
-		Index: decision.Index, MappingID: m.MappingID, MappingVersion: v.Version, Group: v.Group,
+		Index: decision.Index, MappingID: m.MappingID, MappingVersion: v.Version, Group: v.Group, ExternalAddress: m.ExternalAddress,
 		Family: m.Family, Mode: m.Mode, Protocol: m.Protocol, ExternalPort: int32(m.ExternalPort),
 		TargetAddress: m.TargetAddress, TargetPort: int32(m.TargetPort),
 		Reason: decision.Reason, Eligible: decision.Eligible, ConfigSynced: truth(evidence.Accepted),
 	}
 	if v.Base == "" || v.Version == "" && evidence.Accepted == mapping.Yes {
 		x.ConfigSynced = "Unknown"
+	}
+	// Only this declaration, revision and address may contribute a waiting
+	// entry. Never join interface candidates or a previous endpoint version.
+	if x.ConfigSynced == "True" && !f.InvalidatedRead &&
+		f.Observation.Revision != nil && *f.Observation.Revision == f.Revision && evidence.Phase == "Active" {
+		for _, d := range f.Observation.Mappings {
+			if d.Mapping.MappingID != m.MappingID || d.MappingVersion != v.Version || d.BaseRevision != v.Base {
+				continue
+			}
+			for _, w := range d.Waiting {
+				if m.AddressType == "Dynamic" || gateway.ParseAddress(w.Address) != gateway.ParseAddress(m.ExternalAddress) {
+					continue
+				}
+				reason := "Unknown"
+				switch w.Reason {
+				case "WaitingForAddress", "Stabilizing", "CapacityExceeded", "EntryConflict", "LinkDown", "AdminConflict":
+					reason = w.Reason
+				}
+				x.Waiting = append(x.Waiting, api.WaitingEntry{Address: m.ExternalAddress, Reason: reason})
+			}
+		}
+	}
+	if x.Reason == "Existing" {
+		switch {
+		case evidence.Accepted == mapping.No && v.Version != "":
+			x.Reason = "DeclarationMissing"
+		case evidence.Accepted == mapping.Yes && evidence.Uncertain || v.risky():
+			x.Reason = "PendingVerification"
+		case len(x.Waiting) > 0:
+			x.Reason = x.Waiting[0].Reason
+		}
+	}
+	if len(x.Waiting) > 0 {
+		return x
 	}
 	for _, h := range v.History {
 		if h.EndpointVersion != v.EndpointVersion {
@@ -290,8 +350,13 @@ func (v *responsibility) mappingResult(p mapping.Plan, f mapping.Facts, decision
 				runtime = mapping.Yes
 			}
 		}
+		historical := v.Phase == "Active" && v.Version == h.MappingVersion && !v.Cleaning && !v.Invalidated && !v.risky() &&
+			(v.Op == nil || !v.Op.Pending) && h.InvalidatedAt.IsZero() && applied == mapping.Yes &&
+			h.Runtime == mapping.Yes && !h.AppliedAt.IsZero() && !h.CheckedAt.IsZero() && decision.Eligible == "Unknown" &&
+			(decision.Reason == "GatewayUnknown" || decision.Reason == "Unknown") && f.Observation.Revision == nil && !f.InvalidatedRead
 		x.Endpoints = append(x.Endpoints, api.EndpointResult{
-			Address: h.Address.String(), EndpointVersion: h.EndpointVersion,
+			PreviouslyConfirmed: historical,
+			Address:             h.Address.String(), EndpointVersion: h.EndpointVersion,
 			Eligible: x.Eligible, ConfigSynced: x.ConfigSynced,
 			Applied: truth(applied), RuntimeVerified: truth(runtime),
 			LastAppliedAt: stamp(h.AppliedAt), LastCheckedAt: stamp(h.CheckedAt),
@@ -299,4 +364,37 @@ func (v *responsibility) mappingResult(p mapping.Plan, f mapping.Facts, decision
 	}
 
 	return x
+}
+
+// No choice list survived the expansion or byte budget. Revalidate the
+// concrete identity of every retained item, never use prior public rows as
+// authority and never infer new eligibility from historical evidence.
+func retainedStatus(r mapping.Request, rec *record, f mapping.Facts) api.NATMappingStatus {
+	s := unavailableStatus(r.App, "CapacityExceeded", rec)
+	if rec == nil {
+		return s
+	}
+	ids := make([]string, 0, len(rec.Entries))
+	for id := range rec.Entries {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		v := rec.Entries[id]
+		c, ok := r.AuthorizedChoice(v.Candidate)
+		if !ok {
+			continue
+		}
+		d := api.Decision{Index: int32(c.Index), MappingID: id, Family: c.Family, Protocol: c.Protocol,
+			TargetAddress: c.TargetAddress, ExternalAddress: c.ExternalAddress, ExternalPort: int32(c.ExternalPort), TargetPort: int32(c.TargetPort),
+			Eligible: "Unknown", ReservationMode: v.Reservation, Reason: "CapacityExceeded"}
+		if v.Cleaning || v.Invalidated {
+			d.Eligible, d.Reason = "False", "Cleaning"
+		} else {
+			v.projectReason(&d, f)
+			s.Mappings = append(s.Mappings, v.mappingResult(mapping.Plan{Candidate: v.Candidate}, f, d))
+		}
+		s.Decisions = append(s.Decisions, d)
+	}
+	return s
 }

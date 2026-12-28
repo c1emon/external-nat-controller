@@ -1,12 +1,14 @@
 package controller
 
 import (
+	"math"
+	"slices"
+
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/mapping"
 	"k8s.io/apimachinery/pkg/api/meta"
 	v "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"slices"
 )
 
 func management(g *api.NATGateway, f mapping.Facts) {
@@ -16,6 +18,26 @@ func management(g *api.NATGateway, f mapping.Facts) {
 	s.Reason = f.Reason
 	s.Compatibility = c.Compatibility
 	s.Revision = f.Revision
+	s.Capacity, s.Profiles = nil, nil
+	if f.Revision != "" && !f.InvalidatedRead && c.Revision != nil && f.Status.Revision != nil &&
+		*c.Revision == f.Revision && *f.Status.Revision == f.Revision && c.Limits == f.Status.Limits && slices.Contains(c.Permissions, "Read") {
+		for _, p := range c.Profiles {
+			row := api.GatewayProfile{Family: p.Family, Mode: p.Mode, Protocol: p.Protocol, AddressType: p.AddressType}
+			row.MultipleExternalEntries = append(row.MultipleExternalEntries, p.MultipleExternalEntries...)
+			s.Profiles = append(s.Profiles, row)
+		}
+		if c.Limits.MaxMappings <= math.MaxInt64 && c.Limits.MaxEndpoints <= math.MaxInt64 {
+			count := func(x *uint64) *int64 {
+				if x == nil || *x > math.MaxInt64 {
+					return nil
+				}
+				n := int64(*x)
+				return &n
+			}
+			s.Capacity = &api.GatewayCapacity{MaxMappings: int64(c.Limits.MaxMappings), MaxEndpoints: int64(c.Limits.MaxEndpoints),
+				Mappings: count(f.Status.Usage.Mappings), Endpoints: count(f.Status.Usage.Endpoints)}
+		}
+	}
 	set := func(name string, value, known bool) {
 		state := v.ConditionUnknown
 		if known {

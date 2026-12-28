@@ -68,9 +68,13 @@ func unknownCoverage(c gateway.Coverage) bool {
 	return false
 }
 
-func unknownDeclaration(reasons []string) bool {
-	for _, reason := range reasons {
+func unknownDeclaration(d gateway.Declaration) bool {
+	for _, reason := range d.Reasons {
 		switch reason {
+		case "AdminConflict":
+			if len(d.Endpoints) > 0 || len(d.Waiting) != 1 || d.Waiting[0].Reason != reason {
+				return true
+			}
 		case "WaitingForAddress", "Stabilizing", "CapacityExceeded", "EntryConflict":
 			continue
 		default:
@@ -108,7 +112,7 @@ func Inspect(in Intent, o gateway.Observation, previous *Evidence) Evidence {
 		out.Accepted = Yes
 		out.MappingVersion = d.MappingVersion
 		out.Phase = d.Phase
-		limited := unknownCoverage(o.Coverage) || unknownDeclaration(d.Reasons)
+		limited := unknownCoverage(o.Coverage) || unknownDeclaration(d)
 		blocked := affected(o, id) || len(d.Deviations) > 0 || limited
 		out.Uncertain = blocked
 		out.Entries = map[EndpointKey]Entry{}

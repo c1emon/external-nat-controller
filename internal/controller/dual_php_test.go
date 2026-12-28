@@ -23,16 +23,16 @@ import (
 // TestDualStackPHP uses a single offline process to retain both simulated
 // PF and real SQLite across requests and across the manager restart.
 func TestDualStackPHP(t *testing.T) {
-	peer, _ := dualPHP(t, false)
+	peer, _ := dualPHP(t, "")
 	runDualStack(t, peer)
 }
 
 func TestDualStackPHPFirewall(t *testing.T) {
-	peer, facts := dualPHP(t, true)
+	peer, facts := dualPHP(t, "firewall")
 	runDualScenario(t, peer, facts)
 }
 
-func dualPHP(t *testing.T, firewall bool) (http.Handler, func(string)) {
+func dualPHP(t *testing.T, mode string) (http.Handler, func(string)) {
 	t.Helper()
 	root, err := filepath.Abs("../../../opnsense-external-nat")
 	must(t, err)
@@ -50,8 +50,8 @@ func dualPHP(t *testing.T, firewall bool) (http.Handler, func(string)) {
 		"--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"-v", filepath.Join(root, "net")+":/work/net:ro", "-v", filepath.Join(root, "tests")+":/work/tests:ro",
 		"-w", "/work", "php:8.3-cli-alpine", "php", "tests/support/dual-wire.php")
-	if firewall {
-		cmd.Args = append(cmd.Args, "firewall")
+	if mode != "" {
+		cmd.Args = append(cmd.Args, mode)
 	}
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()
@@ -112,7 +112,7 @@ func dualPHP(t *testing.T, firewall bool) (http.Handler, func(string)) {
 }
 
 func TestDualStackPHPRebind(t *testing.T) {
-	peer, facts := dualPHP(t, false)
+	peer, facts := dualPHP(t, "")
 	cfg, auth := gatewaytest.TLS(t, peer)
 	c, err := gateway.New(cfg, auth)
 	must(t, err)

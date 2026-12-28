@@ -208,7 +208,7 @@ func (a *planner) inspectPrior() {
 
 func Public(r Request, plans []Plan) api.NATMappingStatus {
 	s := api.NATMappingStatus{ObservedGeneration: r.App.Generation, Reason: r.Reason}
-	if r.Reason != "" {
+	if r.Reason != "" || r.OverLimit {
 		return s
 	}
 	for _, p := range plans {
@@ -225,5 +225,12 @@ func (p Plan) DecisionFor(r Request) (api.Decision, Choice, bool) {
 	if r.Reason != "" || p.Index < 0 || p.Owner.MappingUID != string(r.App.UID) {
 		return api.Decision{}, Choice{}, false
 	}
-	return api.Decision{Index: int32(p.Index), Family: p.choice.Family, Protocol: p.choice.Protocol, Reason: p.Reason}, p.choice, true
+	c := p.choice
+	d := api.Decision{Index: int32(p.Index), Family: c.Family, Protocol: c.Protocol, Reason: p.Reason,
+		ExternalAddress: c.ExternalAddress, TargetAddress: c.TargetAddress, ExternalPort: int32(c.ExternalPort), TargetPort: int32(c.TargetPort)}
+	if p.Selected && p.Mapping.MappingID != "" {
+		d.MappingID = p.Mapping.MappingID
+		d.ReservationMode = p.Reservation
+	}
+	return d, c, true
 }

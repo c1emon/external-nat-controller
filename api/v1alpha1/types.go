@@ -17,6 +17,13 @@ func AddToScheme(s *runtime.Scheme) error {
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Namespaced,path=natmappings
 // +kubebuilder:subresource:status
+// +kubebuilder:printcolumn:name="Gateway",type=string,JSONPath=".spec.gateway"
+// +kubebuilder:printcolumn:name="Service",type=string,JSONPath=".spec.serviceRef.name"
+// +kubebuilder:printcolumn:name="Confirmed",type=integer,JSONPath=".status.summary.confirmed"
+// +kubebuilder:printcolumn:name="Attempted",type=integer,JSONPath=".status.summary.attempted"
+// +kubebuilder:printcolumn:name="Waiting",type=integer,JSONPath=".status.summary.waiting"
+// +kubebuilder:printcolumn:name="Status",type=string,JSONPath=".status.summary.state"
+// +kubebuilder:printcolumn:name="Last-Checked",type=string,JSONPath=".status.summary.lastCheckedAt"
 type NATMapping struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -32,7 +39,26 @@ type CleanupReview struct {
 	Port         int32  `json:"port"`
 	TargetPort   int32  `json:"targetPort"`
 }
+
+// Counts refer to this authorized projection only. An absent summary
+// cannot be distinguished from an unreadable reference by counting rows.
+type MappingSummary struct {
+	// +kubebuilder:validation:Enum=Ready;Pending;PartialSuccess;Failed;Degraded
+	State         string `json:"state"`
+	Confirmed     int64  `json:"confirmed"`
+	Attempted     int64  `json:"attempted"`
+	Waiting       int64  `json:"waiting"`
+	LastCheckedAt string `json:"lastCheckedAt,omitempty"`
+	Listed        int64  `json:"listed"`
+	Limit         int64  `json:"limit,omitempty"`
+	Unexpanded    int64  `json:"unexpanded"`
+	LowerBound    bool   `json:"lowerBound,omitempty"`
+}
 type NATMappingStatus struct {
+	Summary *MappingSummary `json:"summary,omitempty"`
+	// +listType=map
+	// +listMapKey=type
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
 	// +kubebuilder:validation:MaxItems=4096
 	CleanupReviews     []CleanupReview `json:"cleanupReviews,omitempty"`
 	Mappings           []MappingResult `json:"mappings,omitempty"`
@@ -87,7 +113,24 @@ type Isolation struct {
 	Operations  []string `json:"operations"`
 	ConfirmedBy string   `json:"confirmedBy,omitempty"`
 }
+type GatewayCapacity struct {
+	MaxMappings  int64  `json:"maxMappings"`
+	MaxEndpoints int64  `json:"maxEndpoints"`
+	Mappings     *int64 `json:"mappings,omitempty"`
+	Endpoints    *int64 `json:"endpoints,omitempty"`
+}
+
+type GatewayProfile struct {
+	Family                  string   `json:"family"`
+	Mode                    string   `json:"mode"`
+	Protocol                string   `json:"protocol"`
+	AddressType             string   `json:"addressType"`
+	MultipleExternalEntries []string `json:"multipleExternalEntries,omitempty"`
+}
+
 type NATGatewayStatus struct {
+	Capacity           *GatewayCapacity   `json:"capacity,omitempty"`
+	Profiles           []GatewayProfile   `json:"profiles,omitempty"`
 	RetirementScope    []string           `json:"retirementScope,omitempty"`
 	UnsafeEndpoints    []string           `json:"unsafeEndpoints,omitempty"`
 	ClaimDrainBlocked  bool               `json:"claimDrainBlocked,omitempty"`
@@ -165,6 +208,13 @@ type ActionEntry struct {
 }
 
 type Decision struct {
+	ClaimName       string `json:"claimName,omitempty"`
+	ClaimState      string `json:"claimState,omitempty"`
+	MappingID       string `json:"mappingID,omitempty"`
+	ExternalAddress string `json:"externalAddress,omitempty"`
+	TargetAddress   string `json:"targetAddress,omitempty"`
+	ExternalPort    int32  `json:"externalPort,omitempty"`
+	TargetPort      int32  `json:"targetPort,omitempty"`
 	Family          string `json:"family,omitempty"`
 	Protocol        string `json:"protocol,omitempty"`
 	ReservationMode string `json:"reservationMode,omitempty"`
@@ -176,28 +226,38 @@ type Decision struct {
 
 // +kubebuilder:validation:XValidation:rule="has(self.group) == (self.mode != 'Firewall')",message="DNAT requires a group and Firewall must omit it"
 type MappingResult struct {
-	Index          int32            `json:"index"`
-	Group          GroupName        `json:"group,omitempty"`
-	Family         string           `json:"family"`
-	Mode           string           `json:"mode"`
-	Protocol       string           `json:"protocol"`
-	ExternalPort   int32            `json:"externalPort"`
-	TargetAddress  string           `json:"targetAddress"`
-	TargetPort     int32            `json:"targetPort"`
-	MappingID      string           `json:"mappingID"`
-	MappingVersion string           `json:"mappingVersion,omitempty"`
-	Reason         string           `json:"reason"`
-	Eligible       string           `json:"eligible"`
-	ConfigSynced   string           `json:"configSynced"`
-	Endpoints      []EndpointResult `json:"endpoints,omitempty"`
+	ExternalAddress string           `json:"externalAddress,omitempty"`
+	Waiting         []WaitingEntry   `json:"waiting,omitempty"`
+	Index           int32            `json:"index"`
+	Group           GroupName        `json:"group,omitempty"`
+	Family          string           `json:"family"`
+	Mode            string           `json:"mode"`
+	Protocol        string           `json:"protocol"`
+	ExternalPort    int32            `json:"externalPort"`
+	TargetAddress   string           `json:"targetAddress"`
+	TargetPort      int32            `json:"targetPort"`
+	MappingID       string           `json:"mappingID"`
+	MappingVersion  string           `json:"mappingVersion,omitempty"`
+	Reason          string           `json:"reason"`
+	Eligible        string           `json:"eligible"`
+	ConfigSynced    string           `json:"configSynced"`
+	Endpoints       []EndpointResult `json:"endpoints,omitempty"`
 }
+type WaitingEntry struct {
+	Address string `json:"address"`
+	Reason  string `json:"reason"`
+}
+
 type EndpointResult struct {
-	Address         string `json:"address"`
-	EndpointVersion string `json:"endpointVersion"`
-	Eligible        string `json:"eligible"`
-	ConfigSynced    string `json:"configSynced"`
-	Applied         string `json:"applied"`
-	RuntimeVerified string `json:"runtimeVerified"`
-	LastAppliedAt   string `json:"lastAppliedAt,omitempty"`
-	LastCheckedAt   string `json:"lastCheckedAt,omitempty"`
+	// A prior confirmation still belongs to this exact version. It is
+	// informational only and never means the current runtime is verified.
+	PreviouslyConfirmed bool   `json:"previouslyConfirmed,omitempty"`
+	Address             string `json:"address"`
+	EndpointVersion     string `json:"endpointVersion"`
+	Eligible            string `json:"eligible"`
+	ConfigSynced        string `json:"configSynced"`
+	Applied             string `json:"applied"`
+	RuntimeVerified     string `json:"runtimeVerified"`
+	LastAppliedAt       string `json:"lastAppliedAt,omitempty"`
+	LastCheckedAt       string `json:"lastCheckedAt,omitempty"`
 }

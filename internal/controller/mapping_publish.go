@@ -35,6 +35,7 @@ func (c *cycle) publishPlans(ctx context.Context, onPlans func(string, []mapping
 		} else {
 			status = mapping.Public(r, plans)
 		}
+		summarize(&status, r)
 		if err := c.publishStatus(ctx, r.App, status); err != nil {
 			return err
 		}
@@ -75,7 +76,7 @@ func (c *cycle) prepareAdditions(ctx context.Context, r *mapping.Request, plans 
 		}
 		size := check.Size(*r)
 		if !c.capacity(ctx, r.App, size) {
-			r.Reason = "CapacityExceeded"
+			r.Reason, r.OverLimit = "CapacityExceeded", true
 			return nil
 		}
 		if err := c.start(ctx, r.App, c.batch.Gateway, c.db, size); err != nil {

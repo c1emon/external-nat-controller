@@ -14,6 +14,7 @@
 - [local-denial](local-denial.json)　合法但本地未授权的目标不占位
 - [lost-response](lost-response.json)　丢回执后重读，旧请求探针被拒，成功版本和提交时间不变
 - [static-tcp-udp](static-tcp-udp.json)　M4A.1 的 IPv4 静态单入口组合均已启用，两个额度均至少为 2。TCP、UDP 共用 56301，额外 UDP 竞争为设备探针。先撤 UDP，TCP 身份和提交不变，再撤 TCP。仅公布 TCP 的设备不发送 UDP 候选。
+- [static-dual-stack](static-dual-stack.json)　M4A.2 的 IPv4 私网和 IPv6 ULA 均已显式授权。两族同时查询时仅 IPv6 为 Unknown，单独复查恢复后创建四条静态 DNAT。先撤 IPv6，按原 ID 和新版本重新申请，再撤 IPv4，最后撤净。每族各协议只需单入口，两项额度均至少为 4。
 - [discovery](discovery.json)　授权接口枚举和按族过滤，不暴露排除项
 - [dynamic-follow](dynamic-follow.json)　零地址接纳、离线首次开放、多址、旧址退出与同址重现
 - [autonomous-retry](autonomous-retry.json)　普通失败核清后插件独立重试，同一逻辑版本

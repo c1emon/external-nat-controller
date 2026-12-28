@@ -720,7 +720,7 @@ func TestWireExamples(t *testing.T) {
 			}
 		})
 	}
-	if len(files) != 18 || total != 91 {
+	if len(files) != 19 || total != 106 {
 		t.Fatalf("v1-d2 baseline changed: %d scenarios, %d steps", len(files), total)
 	}
 	t.Logf("%d scenarios, %d steps including events", len(files), total)

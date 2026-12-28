@@ -46,8 +46,17 @@ type Evidence struct {
 	// limited to one present endpoint need not invalidate its neighbours.
 	CompleteSet bool
 	Entries     map[EndpointKey]Entry
+	// Through this version the last complete Dynamic inventory is
+	// exhaustive. A key absent from it cannot be a surviving attempt.
+	CompleteThrough string
+	CompactedExits  map[EndpointKey]bool
 	// History survives incomplete reads without presenting stale entries.
 	history map[EndpointKey]Entry
+}
+
+func (e Evidence) retired(k EndpointKey) bool {
+	_, retained := e.history[k]
+	return e.CompactedExits[k] || !retained && gateway.Compare(k.EndpointVersion, e.CompleteThrough) <= 0
 }
 
 func affected(o gateway.Observation, id string) bool {
@@ -148,6 +157,8 @@ func Inspect(in Intent, o gateway.Observation, previous *Evidence) Evidence {
 	out := Evidence{Uncertain: true}
 	if previous != nil {
 		out.history = previous.history
+		out.CompleteThrough = previous.CompleteThrough
+		out.CompactedExits = previous.CompactedExits
 	}
 	if !in.Mapping.Valid() || !gateway.ValidVersion(in.BaseRevision) || !trusted(o) || gateway.Compare(*o.Revision, in.BaseRevision) < 0 || !o.Coverage.Declarations {
 		return out
@@ -183,6 +194,10 @@ func Inspect(in Intent, o gateway.Observation, previous *Evidence) Evidence {
 				return out
 			}
 			key := EndpointKey{id, d.MappingVersion, addr, ep.EndpointVersion}
+			if out.retired(key) {
+				out.Uncertain = true
+				continue
+			}
 			if in.Mapping.AddressType == "Dynamic" && (ep.Category == "ULA" || in.Mapping.Family == "IPv6" && ep.Category != "GlobalUnicast") {
 				// Keep the attempt and its negative facts, but the category
 				// contradicts Dynamic eligibility for this endpoint.
@@ -321,6 +336,11 @@ func Contrary(i Intent, o gateway.Observation, prev Evidence) Evidence {
 				continue
 			}
 			k := EndpointKey{i.Mapping.MappingID, d.MappingVersion, netip.MustParseAddr(ep.Address), ep.EndpointVersion}
+			// Even a partial read must not reinsert a retired key. Doing
+			// so would make the next replay look like a surviving address.
+			if prev.retired(k) {
+				continue
+			}
 			if prev.history == nil {
 				prev.history = map[EndpointKey]Entry{}
 			}

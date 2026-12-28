@@ -10,6 +10,76 @@ import (
 	"external-nat.clemon.icu/controller/internal/mapping"
 )
 
+func TestDynamicRetiredAttempt(t *testing.T) {
+	_, _, r := firewallCycle(t)
+	v, o := dynamicObservation(t)
+	r.Format = 3
+	r.Entries[v.Mapping.MappingID] = v
+	d := &o.Mappings[0]
+	a := dynamicAttempt("2001:db8::1", "12", 12)
+	b := dynamicAttempt("2001:db8::2", "15", 15)
+	c := dynamicAttempt("2001:db8::3", "15", 15)
+	d.Reasons, d.Endpoints = nil, []gateway.Endpoint{b}
+	o.Coverage.Runtime = false
+	v.inspect(o, false)
+	if v.EndpointVersion != "15" || v.CompleteThrough != "" {
+		t.Fatal("partial observation closed the inventory")
+	}
+	o.Coverage.Runtime = true
+	d.Endpoints = []gateway.Endpoint{a, b, c}
+	if ev := v.inspect(o, true); ev.Uncertain || len(ev.Entries) != 3 {
+		t.Fatal("partial observation hid an older address or a shared transaction version")
+	}
+	d.Endpoints = nil
+	d.Reasons = []string{"WaitingForAddress"}
+	v.inspect(o, true)
+	if v.CompleteThrough != "15" || len(v.History) != 0 || v.Withdrawn {
+		t.Fatal("complete empty declaration lost its retained version or ownership")
+	}
+	v.CompleteThrough = "16"
+	if r.valid() {
+		t.Fatal("journal allowed a complete inventory beyond the cleanup fence")
+	}
+	v.CompleteThrough = "15"
+	var err error
+	r.secret.Data, err = encode(r.journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err = decode(r.secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v = r.Entries[v.Mapping.MappingID]
+	d.Reasons, d.Endpoints = nil, []gateway.Endpoint{a}
+	o.Coverage.Declarations = false
+	v.negative(o)
+	o.Coverage.Declarations = true
+	for range 2 {
+		v.inspect(o, true)
+		x := v.mappingResult(mapping.Facts{Observation: o, Revision: *o.Revision}, api.Decision{Eligible: "True", Reason: "Existing"})
+		if x.Reason != "PendingVerification" || len(x.Endpoints) != 0 || len(v.History) != 0 {
+			t.Fatal("replayed attempt was readmitted after restart")
+		}
+	}
+	d.Endpoints = []gateway.Endpoint{dynamicAttempt(a.Address, "16", 12)}
+	if ev := v.inspect(o, true); ev.Uncertain || len(v.History) != 1 || v.History[0].Runtime != mapping.Yes {
+		t.Fatal("same-second replacement rejected")
+	}
+	v.Cleaning = true
+	v.register(&operation{Kind: "Delete", Expected: "16", Pending: true})
+	v.withdraw(o, true)
+	if v.Withdrawn {
+		t.Fatal("active declaration permitted handoff")
+	}
+	o.Mappings = nil
+	v.inspect(o, false)
+	v.withdraw(o, true)
+	if !v.clearForHandoff(o) || len(v.History) != 0 {
+		t.Fatal("complete cleanup blocked by retired attempts")
+	}
+}
+
 func TestDynamicProvisionalScope(t *testing.T) {
 	v, o := dynamicObservation(t)
 	d := &o.Mappings[0]

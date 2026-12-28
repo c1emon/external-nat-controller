@@ -34,7 +34,7 @@
 
 1. 应用只通过 [NATMapping](api.md#应用如何申请公网入口) 引用一个 Service 和一个网关。按实际 VIP、Service 端口和协议逐项申请，支持双栈、显式选址、端口范围及部分成功。修改时只处理差异。
 2. 管理员通过 [NATGateway](api.md#网关接入方案) 声明接入条件和授权，一个实际网关只注册一次。按入口模式、DNAT 地址组、协议及内外端口等逐项授权，默认拒绝。跨命名空间引用单独授权。[接入许可](operations.md#确认网关能力)不随普通授权调整重复确认。策略 ConfigMap 以最后成功提交的快照为准。
-3. DNAT 按族选择[地址组](external-addresses.md)。Static 每个指定地址一条逻辑映射，Dynamic 每个业务组合一条，可在零地址时预建。IPv6 按目标 VIP 网段选择 DNAT 或 Firewall，后者直接放行，不使用地址组。所有入口都须先授权后精确匹配。
+3. DNAT 按族选择[地址组](external-addresses.md)。Static 每个指定地址一条逻辑映射，不跟随换址。Dynamic 每个业务组合一条，可在零地址时预建。插件按[实际地址和绑定](external-addresses.md#动态地址发现)判断稳定和恢复，续租或重拨本身不触发重建。IPv6 按目标 VIP 网段选择 DNAT 或 Firewall，后者直接放行，不使用地址组。所有入口都须先授权后精确匹配。
 4. 每份申请仅一份[映射 Secret](lifecycle.md#设备状态持久化)，先登记身份、保护和未决风险，重启或切主先核清。默认每 30 秒轻查插件变化，每 5 分钟完整核对，声明及依赖变化即时排队。所有调用均受[兼容性和权限](gateway-api.md#兼容性与操作范围)及[退避范围](gateway-api.md#错误与退避)限制。控制器限制每份申请的逻辑条数，插件分别限制网关逻辑和实际数量。
 5. 按入口报告 `Eligible`、`ConfigSynced`、`Applied`、`RuntimeVerified` 及最近成功核对和确认提交时间。状态不按时间自动失效，遵守[披露限制](api.md#授权规则)。详见[分层状态](gateway-adapter-design.md#逐入口分层状态)。
 6. 运维人员通过 [kubectl ext-nat](operations.md#管理员操作入口) 查询或提交管理操作。控制器核对范围、执行并记录结果。集群内部署和 VM 部署遵循同一契约。支持按网关、地址组或 Firewall [冻结新增业务映射](operations.md#冻结和解除冻结)，已有合法映射可跟随动态公网地址变化。

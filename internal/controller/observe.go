@@ -127,6 +127,12 @@ func (v *responsibility) inspect(o gateway.Observation, eligible bool) mapping.E
 		}
 		v.mergeHistory(result, eligible && !v.Cleaning && v.EvidenceGap == nil)
 	}
+	if dynamic && result.CompleteSet && v.Version != "" {
+		// Partial reads may raise the cleanup fence without showing
+		// every surviving key. Only a complete set can retire keys.
+		v.CompleteThrough = v.EndpointVersion
+		v.CompactedExits = nil
+	}
 	v.negative(o)
 	return result
 }

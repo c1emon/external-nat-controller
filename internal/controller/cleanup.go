@@ -108,7 +108,7 @@ func (c *cycle) confirmEntries(ctx context.Context, x *api.NATGatewayAction) err
 			if v != nil {
 				if v.Review.ConfirmedBy == "" && v.reviewable() && v.entryID() == v.Review.EntryID && c.canConfirm(ctx, v) {
 					v.Review.ConfirmedBy = string(x.UID)
-					v.Withdrawn = true
+					v.markWithdrawn()
 					if err := c.persist(ctx, r); err != nil {
 						return err
 					}

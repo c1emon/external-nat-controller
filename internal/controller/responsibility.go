@@ -17,13 +17,19 @@ func (v *responsibility) deleteDelayed() bool {
 	return v.Op != nil && v.Op.Kind == "Delete" && v.Op.RetryAfter.After(time.Now())
 }
 
+func (v *responsibility) markWithdrawn() {
+	v.Withdrawn = true
+	v.EvidenceGap = nil
+	v.CompactedExits = nil
+}
+
 func (v *responsibility) withdraw(o gateway.Observation, exclusive bool) {
 	if v.Withdrawn {
 		return
 	}
 	if v.Op == nil && v.Base == "" && v.Version == "" {
 		if v.Cleaning && !v.risky() && !v.Creating {
-			v.Withdrawn = true
+			v.markWithdrawn()
 		}
 		return
 	}
@@ -38,8 +44,7 @@ func (v *responsibility) withdraw(o gateway.Observation, exclusive bool) {
 		v.CreateOp.Provisional = nil
 	}
 	v.Cleaning = true
-	v.Withdrawn = true
-	v.EvidenceGap = nil
+	v.markWithdrawn()
 	v.Deviations = nil
 }
 

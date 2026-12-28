@@ -38,6 +38,8 @@ type responsibility struct {
 	// If the full dynamic observation would crowd out cleanup, retain a
 	// conservative invalidation time until all attempts can be rechecked.
 	EvidenceGap            *time.Time
+	CompleteThrough        string
+	CompactedExits         []compactedExit
 	ModeChanged            bool
 	Unscoped               bool
 	Review                 *cleanupReview
@@ -91,7 +93,7 @@ func (v *responsibility) intent() mapping.Intent {
 
 func (v *responsibility) prior() mapping.Prior {
 	i := v.intent()
-	e, _ := mapping.RestoreHistory(i, v.History)
+	e, _ := v.restoreEvidence()
 	return mapping.Prior{Pending: v.Op != nil && v.Op.Pending, ReservationUID: v.ReservationUID, Candidate: v.Candidate, Intent: i, Evidence: e, Cleaning: v.Cleaning}
 }
 
@@ -146,6 +148,11 @@ func (j journal) valid() bool {
 		if v.EvidenceGap != nil && (v.Mapping.AddressType != "Dynamic" || v.Version == "" || v.Withdrawn) {
 			return false
 		}
+		if v.CompleteThrough != "" && (v.Mapping.AddressType != "Dynamic" || v.Version == "" ||
+			!gateway.ValidVersion(v.CompleteThrough) || gateway.Compare(v.CompleteThrough, v.Version) < 0 ||
+			gateway.Compare(v.CompleteThrough, v.EndpointVersion) > 0) {
+			return false
+		}
 		if v.Mapping.AddressType == "Dynamic" {
 			if !v.validEndpointVersion() {
 				return false
@@ -163,7 +170,7 @@ func (j journal) valid() bool {
 			!v.requestBound() && v.ReservationGeneration != v.RequestGeneration+1) {
 			return false
 		}
-		if _, ok := mapping.RestoreHistory(v.intent(), v.History); !ok {
+		if _, ok := v.restoreEvidence(); !ok {
 			return false
 		}
 		for _, op := range []*operation{v.Op, v.CreateOp} {

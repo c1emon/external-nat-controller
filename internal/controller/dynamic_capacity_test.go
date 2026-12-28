@@ -56,6 +56,96 @@ func TestDynamicOverflowWithoutNegativeTime(t *testing.T) {
 	}
 }
 
+func TestDynamicCompactedExitReplay(t *testing.T) {
+	for _, baseline := range []string{"partial", "legacy"} {
+		t.Run(baseline, func(t *testing.T) {
+			_, _, r := firewallCycle(t)
+			v, o := dynamicObservation(t)
+			r.Format = 3
+			id := v.Mapping.MappingID
+			r.Entries[id] = v
+			restart := func() {
+				t.Helper()
+				var err error
+				r.secret.Data, err = encode(r.journal)
+				if err != nil {
+					t.Fatal(err)
+				}
+				r, err = decode(r.secret)
+				if err != nil {
+					t.Fatal(err)
+				}
+				v = r.Entries[id]
+			}
+			d := &o.Mappings[0]
+			a := dynamicAttempt("2001:db8::1", "12", 12)
+			b := dynamicAttempt("2001:db8::2", "15", 15)
+			c := dynamicAttempt("2001:db8::3", "15", 15)
+			d.Reasons, d.Endpoints = nil, []gateway.Endpoint{a}
+			v.inspect(o, true)
+			restart()
+			d.Endpoints = []gateway.Endpoint{a, b}
+			o.Coverage.Runtime = baseline == "legacy"
+			v.inspect(o, true)
+			if baseline == "legacy" {
+				v.CompleteThrough = ""
+			}
+			restart()
+			o.Coverage.Runtime = true
+			// B exits. Another address from the same transaction and A
+			// are still present in the inventory that no longer fits.
+			d.Endpoints = []gateway.Endpoint{a, c}
+			for i := 1; i <= 5000; i++ {
+				d.Endpoints = append(d.Endpoints, dynamicAttempt(fmt.Sprintf("2001:db8:1::%x", i), "16", 16))
+			}
+			full := d.Endpoints
+			for range 2 {
+				v.inspect(o, true)
+				if err := r.reserveCleanup(); err != nil || v.EvidenceGap == nil {
+					t.Fatal("expected compaction", err)
+				}
+				restart()
+				if len(v.CompactedExits) != 1 || v.CompactedExits[0].Address.String() != b.Address {
+					t.Fatal("repeated overflow lost or duplicated the exit")
+				}
+				// A partial read between compactions cannot re-add B.
+				d.Endpoints = []gateway.Endpoint{b}
+				o.Coverage.Declarations = false
+				v.negative(o)
+				restart()
+				d.Endpoints, o.Coverage.Declarations = full, true
+			}
+			checkCompactedCleanup(t, *v, o)
+			d.Endpoints = []gateway.Endpoint{a, b, c}
+			for range 2 {
+				ev := v.inspect(o, true)
+				if !ev.Uncertain || len(v.History) != 2 || v.History[0].Address.String() != a.Address ||
+					v.History[1].Address.String() != c.Address || v.History[1].Runtime != mapping.Yes ||
+					len(v.CompactedExits) != 0 || v.EvidenceGap != nil || v.CompleteThrough != "16" {
+					t.Fatal("accepted retired key or blocked its same-version neighbour")
+				}
+				restart()
+			}
+		})
+	}
+}
+
+func checkCompactedCleanup(t *testing.T, v responsibility, o gateway.Observation) {
+	t.Helper()
+	restored := v
+	restored.restored("16", "17")
+	if len(restored.CompactedExits) != 0 || restored.EvidenceGap != nil || restored.CompleteThrough != "" {
+		t.Fatal("Restore inherited the old logical version's exits")
+	}
+	v.Cleaning = true
+	v.Op = &operation{Kind: "Delete", Expected: "16", Pending: true}
+	o.Mappings = nil
+	v.withdraw(o, true)
+	if !v.clearForHandoff(o) || v.EvidenceGap != nil || len(v.CompactedExits) != 0 {
+		t.Fatal("compaction blocked verified withdrawal")
+	}
+}
+
 func TestDynamicCompactedStop(t *testing.T) {
 	v, o := dynamicObservation(t)
 	v.inspect(o, true)

@@ -142,6 +142,15 @@ func TestDynamicEndpointLifecycle(t *testing.T) {
 	if m := check(1, 1, 0, "Ready"); m.Endpoints[0].EndpointVersion != "12" || v.EndpointVersion != "15" || len(v.History) != 1 {
 		t.Fatal("latest withdrawal hid older address")
 	}
+	// A new attempt can have the same whole-second timestamp. Only
+	// the version changes. Replaying retired B must never promote it.
+	d.Endpoints = []gateway.Endpoint{a, b}
+	for range 2 {
+		if m := check(1, 1, 0, "Degraded"); m.Reason != "PendingVerification" || m.Endpoints[0].Address != a.Address {
+			t.Fatal("retired attempt was adopted or surviving address hidden")
+		}
+	}
+	b = dynamicAttempt(b.Address, "16", 15)
 	d.Endpoints = []gateway.Endpoint{b}
 	check(1, 1, 0, "Ready")
 	d.Endpoints = []gateway.Endpoint{dynamicAttempt(a.Address, "19", 19), b}
@@ -252,14 +261,16 @@ func TestDynamicEvidenceCapacity(t *testing.T) {
 	v, o := dynamicObservation(t)
 	r.Format = 3
 	r.Entries[v.Mapping.MappingID] = v
+	d := &o.Mappings[0]
+	old := dynamicAttempt("2001:db8::1", "12", 12)
+	d.Reasons, d.Endpoints = nil, []gateway.Endpoint{old}
 	v.inspect(o, true)
 	var err error
 	r.secret.Data, err = encode(r.journal)
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &o.Mappings[0]
-	d.Reasons = nil
+	d.Endpoints = nil
 	for i := 1; i <= 5000; i++ {
 		d.Endpoints = append(d.Endpoints, dynamicAttempt(fmt.Sprintf("2001:db8::%x", i), "15", 15))
 	}
@@ -281,18 +292,24 @@ func TestDynamicEvidenceCapacity(t *testing.T) {
 		t.Fatal("compacted evidence must block expansion but permit a strict reduction")
 	}
 	v = r.Entries[v.Mapping.MappingID]
-	d.Endpoints = d.Endpoints[:1]
+	if len(v.History) != 0 || v.CompleteThrough != "12" {
+		t.Fatal("compaction restored the old attempt or retired the new one")
+	}
+	d.Endpoints = append(d.Endpoints[:1], old)
 	for sec := int64(13); sec <= 15; sec++ {
 		checked := time.Unix(sec, 0)
 		d.Endpoints[0].Runtime.CheckedAt = &checked
 		if sec > 13 {
 			d.Endpoints[0].Runtime.Result = "Match"
 		}
-		v.inspect(o, true)
+		if ev := v.inspect(o, true); !ev.Uncertain || len(v.History) != 1 || v.History[0].EndpointVersion != "15" {
+			t.Fatal("compaction admitted a replay or hid the new attempt")
+		}
 		if v.EvidenceGap == nil {
 			t.Fatal("old evidence promoted after overflow", sec)
 		}
 	}
+	d.Endpoints = d.Endpoints[:1]
 	late := time.Unix(16, 0)
 	d.Endpoints[0].Runtime.CheckedAt = &late
 	v.inspect(o, true)

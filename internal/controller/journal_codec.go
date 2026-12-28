@@ -15,10 +15,12 @@ import (
 // fields to a candidate must not silently change the recovery contract.
 type journalEntry struct {
 	// A non-nil zero time records overflow without a prior negative timestamp.
-	EvidenceGap                       *time.Time     `json:",omitempty"` // format 3 only
-	ModeChanged                       bool           `json:",omitempty"`
-	Unscoped                          bool           `json:",omitempty"`
-	Review                            *cleanupReview `json:",omitempty"`
+	EvidenceGap                       *time.Time      `json:",omitempty"` // format 3 only
+	CompleteThrough                   string          `json:",omitempty"`
+	CompactedExits                    []compactedExit `json:",omitempty"`
+	ModeChanged                       bool            `json:",omitempty"`
+	Unscoped                          bool            `json:",omitempty"`
+	Review                            *cleanupReview  `json:",omitempty"`
 	RiskUnknown                       bool
 	ScopedRisk                        []string `json:",omitempty"`
 	RetryAfter                        time.Time
@@ -51,7 +53,7 @@ type journalEntry struct {
 
 func (v *responsibility) MarshalJSONTo(enc *jsontext.Encoder) error {
 	return json.MarshalEncode(enc, journalEntry{
-		EvidenceGap: v.EvidenceGap,
+		EvidenceGap: v.EvidenceGap, CompleteThrough: v.CompleteThrough, CompactedExits: v.CompactedExits,
 		ModeChanged: v.ModeChanged, Unscoped: v.Unscoped, Review: v.Review, RiskUnknown: v.RiskUnknown, ScopedRisk: v.ScopedRisk,
 		RetryAfter: v.RetryAfter, Rejection: v.Rejection, Phase: v.Phase, EndpointVersion: v.EndpointVersion,
 		Deviations: v.Deviations, CreateOp: v.CreateOp, Requester: v.Requester, Handoff: v.Handoff,
@@ -70,7 +72,7 @@ func readEntry(dec *jsontext.Decoder, v *responsibility, sources map[string]stri
 		return err
 	}
 	*v = responsibility{
-		EvidenceGap: e.EvidenceGap,
+		EvidenceGap: e.EvidenceGap, CompleteThrough: e.CompleteThrough, CompactedExits: e.CompactedExits,
 		ModeChanged: e.ModeChanged, Unscoped: e.Unscoped, Review: e.Review, RiskUnknown: e.RiskUnknown, ScopedRisk: e.ScopedRisk,
 		RetryAfter: e.RetryAfter, Rejection: e.Rejection, Phase: e.Phase, EndpointVersion: e.EndpointVersion,
 		Deviations: e.Deviations, CreateOp: e.CreateOp, Requester: e.Requester, Handoff: e.Handoff,

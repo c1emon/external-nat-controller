@@ -49,6 +49,8 @@ func (v *responsibility) restored(base, version string) {
 		v.EndpointVersion = ""
 	}
 	v.EvidenceGap = nil
+	v.CompleteThrough = ""
+	v.CompactedExits = nil
 	v.History = nil
 	v.accepted(version)
 	v.Deviations = nil

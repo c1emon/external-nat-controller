@@ -255,7 +255,7 @@ mappings:
 
 `NATMapping.status.observedGeneration` 标记已核对的声明代次。`status.mappings[]` 每项对应一个逻辑映射，记录获准展示的组、族、模式、协议、端口、目标、`mappingID`、已知的 `mappingVersion` 和原因。Kubernetes 字段 `mappingID` 对应网关协议的 `mappingId`。
 
-- `endpoints[]` 记录已尝试的实际入口，含地址、`endpointVersion`、[四项条件与时间](gateway-adapter-design.md#逐入口分层状态)。同一逻辑映射可以有零个或多个实际入口。
+- `endpoints[]` 记录已尝试的实际入口，含地址、`endpointVersion`、[四项条件与时间](gateway-adapter-design.md#逐入口分层状态)。同一逻辑映射可以有零个或多个实际入口。[同址重连](gateway-api.md#observe)时，仍匹配的原入口保留版本和成功时间。撤净后重新开放即使 IP 相同也须按新版本记录成功时间。
 - `waiting[]` 记录同次 observe 中已知但尚未尝试的地址及原因。动态零地址时保留逻辑结果和等待原因，`endpoints` 为空，不生成占位版本。
 - 尚无法解析成逻辑映射的请求按申请组和可见输入单列，说明缺少 Service、VIP 等原因，不虚构 ID。没有实际入口时，在逻辑项或未解析请求上记录已能判断的条件，如首次保留等待时的 `Eligible=Unknown`、已接纳且完整读回时的 `ConfigSynced=True`。不能据此报告实际开放或填入成功时间。
 - 历史清理项与当前结果分开。先执行[披露限制](#授权规则)，再生成明细和汇总。

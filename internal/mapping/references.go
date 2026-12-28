@@ -15,36 +15,95 @@ func (r Request) References(move bool, changed map[api.GroupName]bool) bool {
 	if svc != nil && (svc.DeletionTimestamp != nil || svc.Spec.Type != core.ServiceTypeLoadBalancer) {
 		svc = nil
 	}
-	spec := r.Gateway.Spec
+	ports := indexPorts(svc)
 	for _, g := range r.App.Spec.Mappings {
 		d := parseSelectors(g, r.Policy, svc)
 		if d.mismatchedPorts() {
 			continue
 		}
-		protocols := d.protocols
-		if len(protocols) == 0 {
-			protocols = []api.Protocol{""}
+		// Filter whole rules against the paired ports once, separately
+		// from the VIPs. Never cross two rules or flatten a large product.
+		spec := r.Gateway.Spec
+		spec.Policies = nil
+		for _, rule := range r.Gateway.Spec.Policies {
+			if matches(rule.AllowedNamespaces, r.App.Namespace) && d.compatible(rule, ports) {
+				spec.Policies = append(spec.Policies, rule)
+			}
 		}
-		// Repeated selectors do not create additional references. Stream
-		// alternatives without materializing a potentially oversized request.
-		seen := map[api.Protocol]bool{}
-		for _, proto := range protocols {
-			if seen[proto] {
+		if len(spec.Policies) == 0 {
+			continue
+		}
+		for f, vip := range d.targets() {
+			t := d.target(r.App.Namespace, spec, f, vip, "")
+			if !move && (t.group.Name == "" || !changed[t.group.Name]) {
 				continue
 			}
-			seen[proto] = true
-			for f, vip := range d.targets() {
-				t := d.target(r.App.Namespace, spec, f, vip, string(proto))
-				if !move && (t.group.Name == "" || !changed[t.group.Name]) {
+			if t.references(spec, svc, move) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Intersect allowed port intervals by their positions in each paired run.
+// An unspecified protocol with no Service fact remains possible, whereas
+// a known Service listener must match a protocol in the same rule.
+func (d selectors) compatible(rule api.Policy, ports servicePorts) bool {
+	if len(rule.AllowedProtocols) == 0 {
+		return false
+	}
+	accepted := func(protocols []api.Protocol) bool {
+		for _, p := range protocols {
+			if matches(rule.AllowedProtocols, string(p)) {
+				return true
+			}
+		}
+		return len(protocols) == 0
+	}
+	if !accepted(d.protocols) {
+		return false
+	}
+	for run := range d.runs() {
+		if run.service == 0 {
+			if run.external != 0 {
+				return allows(rule.AllowedServicePorts, 0) && allows(rule.AllowedExternalPorts, run.external)
+			}
+			// When both are omitted the same unknown number must fit both.
+			run = portRun{1, 1, 65535}
+		}
+		for _, s := range rule.AllowedServicePorts {
+			lo, hi := offsets(s.String(), run.service)
+			for _, e := range rule.AllowedExternalPorts {
+				start, end := offsets(e.String(), run.external)
+				start, end = max(0, start, lo), min(run.n, end, hi)
+				if start >= end {
 					continue
 				}
-				if t.references(spec, svc, move) {
+				if len(d.protocols) > 0 || d.service.count == 0 {
 					return true
+				}
+				for i := start; i < end; i++ {
+					if accepted(ports[run.service+uint16(i)]) {
+						return true
+					}
 				}
 			}
 		}
 	}
 	return false
+}
+
+func offsets(allowed string, base uint16) (int, int) {
+	if allowed == "*" {
+		return 0, 65535
+	}
+	n, first, ok := Ports(allowed)
+	if !ok {
+		return 0, 0
+	}
+	i := int(first) - int(base)
+	return i, i + n
 }
 
 func (t selectedTarget) references(spec api.NATGatewaySpec, svc *core.Service, move bool) bool {

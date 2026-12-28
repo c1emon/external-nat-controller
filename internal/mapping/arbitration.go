@@ -8,7 +8,23 @@ func (a *planner) collectCandidates() {
 			a.out = append(a.out, p)
 			continue
 		}
-		for _, choice := range r.Choices {
+		selected := make([]Choice, 0, len(r.Choices))
+		priorUnknown := len(a.unknown)
+		for choices := r.Choices; len(choices) > 0; {
+			n := 1
+			for n < len(choices) && choices[0].scope != nil && choices[n].scope == choices[0].scope {
+				n++
+			}
+			selected = append(selected, a.selectScope(r, choices[:n])...)
+			choices = choices[n:]
+		}
+		// Resolve the entire request before allowing even its first member
+		// to contend. A late DNAT selection can raise the logical count.
+		if len(selected) > r.Policy.MappingLimit() {
+			r.OverLimit = true
+			a.unknown = a.unknown[:priorUnknown]
+		}
+		for _, choice := range selected {
 			p := a.planChoice(r, choice)
 			if p.Reason == "" && p.Mapping.MappingID != "" {
 				a.contend = append(a.contend, len(a.out))
@@ -16,6 +32,110 @@ func (a *planner) collectCandidates() {
 			a.out = append(a.out, p)
 		}
 	}
+}
+
+// WithPlanCounts applies the VIP selection used for the plan to the
+// admission-time lower bound. Use this copy for storage and status checks.
+func (r Request) WithPlanCounts(plans []Plan) Request {
+	if !r.CountLowerBound || r.Reason != "" {
+		return r
+	}
+	var count int64
+	lower := false
+	for _, p := range plans {
+		if p.Index >= 0 && p.Owner.MappingUID == string(r.App.UID) {
+			count++
+			lower = lower || p.choice.variableWidth
+		}
+	}
+	if count >= r.LogicalCount {
+		r.LogicalCount, r.CountLowerBound = count, lower
+		r.OverLimit = r.OverLimit || count > int64(r.Policy.MappingLimit())
+	}
+	return r
+}
+
+// A family's VIP selection precedes expansion across static addresses.
+// The gateway may deny a different VIP on each member. Choosing locally per
+// address in that case would split one request across two different targets.
+func (a *planner) selectScope(r Request, choices []Choice) []Choice {
+	if len(choices) < 2 || !choices[0].variableWidth && (len(choices[0].Options) < 2 || choices[0].Reason != "") {
+		return choices
+	}
+	var all Choice
+	for _, ch := range choices {
+		all.Options = append(all.Options, ch.Options...)
+	}
+	unresolved := func(reason string) []Choice {
+		if choices[0].variableWidth {
+			// There is no selected mode yet. Reserve a single unresolved
+			// result and carry all alternatives for the common diagnosis.
+			c := choices[0]
+			c.ExternalAddress, c.TargetAddress, c.Options, c.Reason = "", "", all.Options, reason
+			return []Choice{c}
+		}
+		if reason == "" {
+			return choices
+		}
+		out := append([]Choice(nil), choices...)
+		for i := range out {
+			out[i].Reason = reason
+			out[i].TargetAddress = ""
+		}
+		return out
+	}
+	if choices[0].Reason != "" {
+		return unresolved(choices[0].Reason)
+	}
+	decisions, _ := a.decisions(all, &Plan{})
+	possible := map[string]bool{}
+	allowed := map[string]bool{}
+	held := map[string]bool{}
+	for _, c := range all.Options {
+		vip, id := c.Mapping.TargetAddress, c.Mapping.MappingID
+		if a.old[id] {
+			held[vip] = true
+		}
+		if decisions[id] != "Deny" {
+			possible[vip] = true
+		}
+		if decisions[id] == "Allow" {
+			allowed[vip] = true
+		}
+	}
+	if len(possible) > 1 || len(held) > 1 {
+		reason := "AmbiguousVIP"
+		if len(allowed) < 2 && len(held) < 2 {
+			reason = "Unknown"
+			for _, c := range all.Options {
+				if decisions[c.Mapping.MappingID] != "Deny" && a.in.gate(r, c) == "" {
+					a.unknown = append(a.unknown, c)
+				}
+			}
+		}
+		return unresolved(reason)
+	}
+	if len(held) != 0 {
+		// A denied or unsupported original retains its responsibility.
+		// Its other addresses cannot silently switch to another VIP.
+		possible = held
+	}
+	if len(possible) == 0 {
+		return unresolved("")
+	}
+	out := make([]Choice, 0, len(choices))
+	for _, ch := range choices {
+		for _, c := range ch.Options {
+			if possible[c.Mapping.TargetAddress] {
+				ch.variableWidth = false
+				ch.TargetAddress, ch.ExternalAddress = c.Mapping.TargetAddress, c.Mapping.ExternalAddress
+				ch.Options = []Candidate{c}
+				out = append(out, ch)
+				break
+			}
+		}
+	}
+	return out
 }
 
 func (a *planner) planChoice(r Request, choice Choice) Plan {

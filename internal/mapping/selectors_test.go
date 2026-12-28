@@ -11,6 +11,7 @@ import (
 
 func TestInferredProtocolsFillChoiceBudgetBeforePortError(t *testing.T) {
 	r := mixedRequest()
+	r.Policy.Limit = MaxChoices
 	g := &r.App.Spec.Mappings[0]
 	for i := 1; i <= MaxChoices/2; i++ {
 		g.IPs = append(g.IPs, api.Name(fmt.Sprintf("fd92::%x", i)))

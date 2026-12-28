@@ -18,13 +18,16 @@ type Candidate struct {
 type Choice struct {
 	Index int
 	// Only explicit selectors and locally authorized candidates are public.
-	Family   string
-	Protocol string
-	Options  []Candidate
-	Reason   string
-	Count    int
-	missing  *missingVIP
-	scope    *selectedTarget
+	Family                         string
+	Protocol                       string
+	ExternalPort, TargetPort       uint16
+	ExternalAddress, TargetAddress string
+	Options                        []Candidate
+	Reason                         string
+	Count                          int
+	missing                        *missingVIP
+	scope                          *selectedTarget
+	variableWidth                  bool // Direct and multi-address DNAT are both possible
 }
 
 // A missing VIP is never an option for checks or writes. Keep just the
@@ -36,43 +39,56 @@ type missingVIP struct {
 
 func (c Choice) MissingTarget(g *api.NATGateway, old Candidate) bool {
 	x := c.missing
-	if x == nil || g == nil || string(g.Spec.Interface) != old.Mapping.Interface {
+	return x != nil && c.scope.authorizedMember(g, x.owner, x.groupID, old)
+}
+
+func (t selectedTarget) authorizedMember(g *api.NATGateway, owner Owner, groupID string, old Candidate) bool {
+	if g == nil || string(g.Spec.Interface) != old.Mapping.Interface {
 		return false
 	}
-	a, m := c.scope.dnat, old.Mapping
+	a, m := t.dnat, old.Mapping
 	vip, err := netip.ParseAddr(m.TargetAddress)
-	if err != nil || a.VIP.IsValid() && a.VIP != vip || string(c.scope.family) != m.Family || a.Protocol != m.Protocol || a.External != m.ExternalPort || a.Service != m.TargetPort {
+	if err != nil || a.VIP.IsValid() && a.VIP != vip || string(t.family) != m.Family || a.Protocol != m.Protocol || a.External != m.ExternalPort || a.Service != m.TargetPort {
 		return false
 	}
-	owner := x.owner
 	if m.Mode == "Firewall" {
-		if c.scope.directBlock(vip) != "" || !sameAddress(m.TargetAddress, m.ExternalAddress) {
+		if t.directBlock(vip) != "" || !sameAddress(m.TargetAddress, m.ExternalAddress) {
 			return false
 		}
 		a.Mode, a.Group = "Firewall", ""
 	} else {
-		group := c.scope.group
-		if group.Mode == "Dynamic" || len(group.Addresses) != 1 || !hasAddress(group.Addresses, m.ExternalAddress) {
+		group := t.group
+		if groupID == "" || group.Mode == "Dynamic" || !hasAddress(group.Addresses, m.ExternalAddress) {
 			return false
 		}
-		owner.GroupID = x.groupID
+		owner.GroupID = groupID
 	}
 	a.VIP = vip
 	return owner == old.Owner && EntryMode(g.Spec, vip) == m.Mode && a.Match(g.Spec.Policies) == Allowed
 }
 
 type Request struct {
-	App       *api.NATMapping
-	Gateway   *api.NATGateway
-	Service   *core.Service
-	Policy    *Policy
-	Reason    string
-	Choices   []Choice
-	OverLimit bool
+	App             *api.NATMapping
+	Gateway         *api.NATGateway
+	Service         *core.Service
+	Policy          *Policy
+	Reason          string
+	Choices         []Choice
+	OverLimit       bool
+	LogicalCount    int64
+	CountLowerBound bool
 }
 
-// The admission envelope reserves 256 bytes per result within 1 MiB.
+// Independent of the policy limit, bound both temporary VIP candidates
+// and public result slots. No prefix of a truncated request can compete.
 const MaxChoices = 4096
+
+func (p *Policy) MappingLimit() int {
+	if p == nil || p.Limit <= 0 {
+		return 256
+	}
+	return p.Limit
+}
 
 type portErrorKey struct {
 	ip       netip.Addr
@@ -86,19 +102,33 @@ func hasServicePort(svc *core.Service, port uint16, protocol string) bool {
 	})
 }
 
-func (r *Request) exceedCapacity() {
+func (r *Request) exceedCapacity(incomplete bool) {
 	r.Choices = nil
-	r.OverLimit = true
+	r.OverLimit, r.CountLowerBound = true, incomplete
 	r.Reason = "CapacityExceeded"
 }
 
+// The visible request is a lower bound even when we stop resolving early.
+// Replace each placeholder with the inferred protocols and then with the
+// authorized members. Neither competing VIPs nor denied groups add members.
 func (r *Request) Resolve() {
 	r.Choices = nil
-	if Count(r.App.Spec, r.Policy) > MaxChoices {
-		r.exceedCapacity()
+	r.LogicalCount = Count(r.App.Spec, r.Policy)
+	r.OverLimit, r.CountLowerBound = false, false
+	defer func() {
+		r.OverLimit = r.OverLimit || r.LogicalCount > int64(r.Policy.MappingLimit())
+	}()
+	if !r.Policy.Reference(r.App.Namespace, string(r.App.Spec.ServiceRef.Namespace)) {
+		r.Reason = "ReferenceDenied"
+		if r.Policy == nil {
+			r.Reason = "PolicyUnknown"
+		}
 		return
 	}
-	if r.Reason != "" {
+	switch r.Reason {
+	case "", "CapacityExceeded", "WaitingService", "WaitingGateway", "NotLoadBalancer":
+		r.Reason = ""
+	default:
 		return
 	}
 	if r.Service == nil || r.Service.DeletionTimestamp != nil {
@@ -113,9 +143,13 @@ func (r *Request) Resolve() {
 		r.Reason = "WaitingGateway"
 		return
 	}
-	// Bound the intermediate alternatives independently of the final
-	// logical count. Multiple VIPs can compete for one result slot.
+	if r.LogicalCount > MaxChoices {
+		r.exceedCapacity(true)
+		return
+	}
+
 	budget := MaxChoices
+	ports := indexPorts(r.Service)
 	errors := map[portErrorKey]bool{}
 	for _, entry := range r.Service.Status.LoadBalancer.Ingress {
 		ip := gateway.ParseAddress(entry.IP)
@@ -129,84 +163,114 @@ func (r *Request) Resolve() {
 		}
 	}
 	for i, g := range r.App.Spec.Mappings {
-		// Even an error before protocol inference occupies one result.
-		if len(r.Choices) >= MaxChoices {
-			r.exceedCapacity()
-			return
-		}
-		var explicit string
-		add := func(reason string) {
-			r.Choices = append(r.Choices, Choice{Index: i, Protocol: explicit, Reason: reason, Count: 1})
-		}
-		d := parseSelectors(g, r.Policy, r.Service)
-		if reason := d.portReason(); reason != "" {
-			add(reason)
+		group := parseSelectors(g, r.Policy, r.Service)
+		if group.mismatchedPorts() {
+			r.Choices = append(r.Choices, Choice{Index: i, Count: 1, Reason: "PortCountMismatch"})
 			continue
 		}
-		if len(d.protocols) > (MaxChoices-len(r.Choices))/max(1, d.width()) {
-			r.exceedCapacity()
-			return
-		}
-		for _, proto := range d.protocols {
-			if len(g.Protocols) > 0 {
-				explicit = string(proto)
-			}
-			if proto != "TCP" && proto != "UDP" {
-				add("UnsupportedFeature")
-				continue
-			}
-			if !hasServicePort(r.Service, d.service.port, string(proto)) {
-				add("MissingPort")
-				continue
-			}
-			if d.width() == 0 {
-				add("PolicyUnknown")
-				continue
-			}
-			for f, ip := range d.targets() {
-				if budget < 0 {
-					break
+		for d := range group.pairs(ports) {
+			if len(g.Protocols) == 0 && len(d.protocols) > 1 {
+				r.LogicalCount += int64(len(d.protocols)-1) * int64(max(1, d.width()))
+				if r.LogicalCount > MaxChoices {
+					r.exceedCapacity(true)
+					return
 				}
-				t := d.target(r.App.Namespace, r.Gateway.Spec, f, ip, string(proto))
-				c := r.resolveTarget(t, errors, &budget)
-				c.Index = i
-				c.Protocol = explicit
-				if len(g.Families)+len(g.IPs) > 0 || len(c.Options) > 0 {
-					c.Family = string(f)
+			}
+			protocols := d.protocols
+			if len(protocols) == 0 {
+				protocols = []api.Protocol{""}
+			}
+			for _, proto := range protocols {
+				reason := ""
+				switch {
+				case d.service.port == 0:
+					reason = "AmbiguousPort"
+				case proto != "" && proto != "TCP" && proto != "UDP":
+					reason = "UnsupportedFeature"
+				case proto == "" || !slices.Contains(ports[d.service.port], proto):
+					reason = "MissingPort"
+				case d.width() == 0:
+					reason = "PolicyUnknown"
 				}
-				if len(c.Options) > 0 {
-					c.Protocol = string(proto)
+				if d.width() == 0 {
+					r.Choices = append(r.Choices, d.visible(i, "", netip.Addr{}, string(proto), reason))
+					continue
 				}
-				r.Choices = append(r.Choices, c)
+				for f, ip := range d.targets() {
+					c := d.visible(i, f, ip, string(proto), reason)
+					if reason != "" {
+						r.Choices = append(r.Choices, c)
+						continue
+					}
+					t := d.target(r.App.Namespace, r.Gateway.Spec, f, ip, string(proto))
+					if !r.resolveTarget(t, c, errors, &budget) {
+						r.exceedCapacity(true)
+						return
+					}
+				}
 			}
 		}
-		if budget < 0 {
-			r.exceedCapacity()
-			return
-		}
+	}
+	if budget < 0 {
+		r.exceedCapacity(r.CountLowerBound)
 	}
 }
-func (r Request) resolveTarget(t selectedTarget, portErrors map[portErrorKey]bool, budget *int) Choice {
-	c := Choice{Count: 1, Reason: "WaitingVIP", scope: &t}
-	gw, svc := r.Gateway, r.Service
-	group, a := t.group, t.dnat
-	owner := Owner{MappingUID: string(r.App.UID), GatewayUID: string(gw.UID), ServiceUID: string(svc.UID)}
-	if svc.Spec.LoadBalancerClass != nil {
-		owner.Class = *svc.Spec.LoadBalancerClass
+
+func (d selectors) visible(i int, f api.Family, ip netip.Addr, protocol, reason string) Choice {
+	c := Choice{Index: i, Count: 1, Reason: reason}
+	if len(d.raw.Protocols) > 0 {
+		c.Protocol = protocol
 	}
-	groupID := ""
-	for _, id := range gw.Status.ExternalIPGroups {
-		if id.Name == group.Name {
-			groupID = id.GroupID
+	if len(d.raw.Families)+len(d.raw.IPs) > 0 {
+		c.Family = string(f)
+	}
+	if ip.IsValid() {
+		c.TargetAddress = ip.String()
+	}
+	if d.raw.ServicePorts != nil {
+		c.TargetPort = d.service.port
+	}
+	if d.raw.ExternalPorts != nil || d.raw.ServicePorts != nil {
+		c.ExternalPort = d.external.port
+	}
+	return c
+}
+
+func (r Request) owner() Owner {
+	o := Owner{MappingUID: string(r.App.UID), GatewayUID: string(r.Gateway.UID), ServiceUID: string(r.Service.UID)}
+	if r.Service.Spec.LoadBalancerClass != nil {
+		o.Class = *r.Service.Spec.LoadBalancerClass
+	}
+	return o
+}
+
+func (r Request) groupID(group api.GroupName) string {
+	for _, id := range r.Gateway.Status.ExternalIPGroups {
+		if id.Name == group {
+			return id.GroupID
 		}
 	}
+	return ""
+}
+
+// All static members of one target share a scope. The planner must select
+// one VIP for the whole scope even when members have different check results.
+func (r *Request) resolveTarget(t selectedTarget, base Choice, portErrors map[portErrorKey]bool, budget *int) bool {
+	gw, svc := r.Gateway, r.Service
+	group, a := t.group, t.dnat
+	owner := r.owner()
+	groupID := r.groupID(group.Name)
 	reservation := r.Policy.ReservationMode(owner.Class)
+	base.scope = &t
+	choices := []Choice{base}
+	static, direct := false, false
 	// Several rejected VIPs can share a result. Keep the same diagnostic
 	// regardless of the order in which the Service published them.
 	failures := []string{"WaitingVIP", "Denied", "NoMatchingMode", "FirewallAddressIneligible", "FirewallGroupForbidden", "FirewallPortMismatch", "WaitingGroup", "UnsupportedFeature", "IdentityUnknown"}
+	failure := "WaitingVIP"
 	reject := func(reason string) {
-		if slices.Index(failures, reason) > slices.Index(failures, c.Reason) {
-			c.Reason = reason
+		if slices.Index(failures, reason) > slices.Index(failures, failure) {
+			failure = reason
 		}
 	}
 	for ip := range t.vips(svc) {
@@ -215,6 +279,7 @@ func (r Request) resolveTarget(t selectedTarget, portErrors map[portErrorKey]boo
 		m := gateway.Mapping{Interface: string(gw.Spec.Interface), Family: string(t.family), Mode: access.mode, Protocol: a.Protocol,
 			ExternalPort: a.External, TargetAddress: ip.String(), TargetPort: a.Service}
 		// A denied candidate must not disclose VIP-derived mode details.
+		members := 1
 		switch {
 		case access.mode == "Firewall" && access.firewall == Allowed:
 			if reason := t.directBlock(ip); reason != "" {
@@ -222,17 +287,24 @@ func (r Request) resolveTarget(t selectedTarget, portErrors map[portErrorKey]boo
 				continue
 			}
 			m.AddressType, m.ExternalAddress = "Direct", m.TargetAddress
+			direct = true
 		case access.mode == "DNAT" && access.dnat != Excluded && group.Name == "":
 			reject("WaitingGroup")
 			continue
 		case access.mode == "DNAT" && access.dnat == Allowed:
-			if group.Mode == "Dynamic" || len(group.Addresses) != 1 {
+			if group.Mode == "Dynamic" || len(group.Addresses) == 0 {
 				reject("UnsupportedFeature")
-				c.Count = max(1, len(group.Addresses))
 				continue
 			}
 			cand.Owner.GroupID, cand.Group = groupID, group.Name
-			m.AddressType, m.ExternalAddress = "Static", string(group.Addresses[0])
+			m.AddressType = "Static"
+			members = len(group.Addresses)
+			if !static {
+				static = true
+				for members <= *budget && len(choices) < members {
+					choices = append(choices, base)
+				}
+			}
 		case access.mode == "" && (access.dnat == Allowed || access.firewall == Allowed):
 			reject("NoMatchingMode")
 			continue
@@ -240,25 +312,71 @@ func (r Request) resolveTarget(t selectedTarget, portErrors map[portErrorKey]boo
 			reject("Denied")
 			continue
 		}
-		*budget--
-		if *budget < 0 {
-			return Choice{Reason: "CapacityExceeded"}
-		}
-		item, err := Identify(cand.Owner, m)
-		if err != nil {
-			reject("IdentityUnknown")
+		if members > *budget {
+			// Exhausting the candidate budget stops materialization but
+			// not logical counting. A Direct alternative can affect width.
+			*budget = -1
+			if t.family == "IPv4" || a.VIP.IsValid() || static && direct {
+				break
+			}
 			continue
 		}
-		cand.Mapping = item
+		*budget -= members
 		cand.PortError = portErrors[portErrorKey{ip, int32(a.Service), a.Protocol}]
-		c.Options = append(c.Options, cand)
+		for j := range members {
+			if m.AddressType == "Static" {
+				m.ExternalAddress = string(group.Addresses[j])
+			}
+			item, err := Identify(cand.Owner, m)
+			if err != nil {
+				reject("IdentityUnknown")
+				continue
+			}
+			cand.Mapping = item
+			choices[j].Options = append(choices[j].Options, cand)
+		}
 	}
-	if len(c.Options) > 0 && c.Reason != "IdentityUnknown" {
-		c.Reason, c.Count = "", 1
-	} else if c.Reason == "WaitingVIP" {
-		c.missing = &missingVIP{owner: owner, groupID: groupID}
+	if static && len(group.Addresses) > 1 {
+		if direct {
+			// A successful Direct selection occupies just one slot. Admit
+			// the proven minimum and settle the width after device checks.
+			r.CountLowerBound = true
+			choices[0].variableWidth = true
+		} else {
+			r.LogicalCount += int64(len(group.Addresses) - 1)
+			if r.LogicalCount > MaxChoices {
+				return false
+			}
+		}
 	}
-	return c
+	if *budget < 0 || len(r.Choices)+len(choices) > MaxChoices {
+		*budget = -1
+		return true
+	}
+	for i := range choices {
+		c := &choices[i]
+		switch {
+		case failure == "IdentityUnknown":
+			c.Reason = failure
+		case len(c.Options) > 0:
+			c.Family, c.Protocol = string(t.family), a.Protocol
+			c.ExternalPort, c.TargetPort = a.External, a.Service
+			m := c.Options[0].Mapping
+			if len(c.Options) == 1 {
+				c.TargetAddress = m.TargetAddress
+			}
+			if len(c.Options) == 1 || !slices.ContainsFunc(c.Options, func(o Candidate) bool { return o.Mapping.ExternalAddress != m.ExternalAddress }) {
+				c.ExternalAddress = m.ExternalAddress
+			}
+		case failure == "WaitingVIP":
+			c.Reason = failure
+			c.missing = &missingVIP{owner: owner, groupID: groupID}
+		default:
+			c.Reason = failure
+		}
+	}
+	r.Choices = append(r.Choices, choices...)
+	return true
 }
 
 // Select only after all same-revision check results and known conflicts are available.
@@ -297,9 +415,17 @@ func Count(s api.NATMappingSpec, p *Policy) int64 {
 	var total int64
 	for _, g := range s.Mappings {
 		d := parseSelectors(g, p, nil)
-		ports := max(1, d.service.count, d.external.count)
-		total += int64(max(1, d.width())) * int64(max(1, len(d.protocols))) * int64(ports)
-		if total > 1<<30 {
+		n := int64(1)
+		if !d.mismatchedPorts() {
+			for _, dim := range []int{d.width(), len(d.protocols), d.service.count} {
+				if int64(dim) > (1<<30-total)/n {
+					return 1 << 30
+				}
+				n *= int64(max(1, dim))
+			}
+		}
+		total += n
+		if total >= 1<<30 {
 			return 1 << 30
 		}
 	}

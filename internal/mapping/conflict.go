@@ -104,23 +104,25 @@ func (in Input) uncertainConflict(v Candidate) bool {
 			if !d.includesProtocol(m.Protocol) || d.mismatchedPorts() {
 				continue
 			}
-			for f, vip := range d.targets() {
-				if string(f) != m.Family {
-					continue
-				}
-				t := d.target(r.App.Namespace, in.Gateway.Spec, f, vip, m.Protocol)
-				if t.couldDirect(in.Gateway.Spec, m.ExternalAddress, m.ExternalPort) || t.couldDirect(in.Gateway.Spec, m.TargetAddress, m.TargetPort) {
-					return true
-				}
-				access := t.permissions(in.Gateway.Spec, vip)
-				if t.group.Name == "" || vip.IsValid() && access.mode != "DNAT" || access.dnat == Excluded {
-					continue
-				}
-				a := t.dnat
-				external := (a.External == 0 || a.External == m.ExternalPort) && hasAddress(t.group.Addresses, m.ExternalAddress)
-				target := gateway.ParseAddress(m.TargetAddress)
-				if external || (a.Service == 0 || a.Service == m.TargetPort) && (!vip.IsValid() || vip == target) && EntryMode(in.Gateway.Spec, target) == "DNAT" && t.permissions(in.Gateway.Spec, target).dnat != Excluded {
-					return true
+			for pair := range d.touching(m.TargetPort, m.ExternalPort) {
+				for f, vip := range pair.targets() {
+					if string(f) != m.Family {
+						continue
+					}
+					t := pair.target(r.App.Namespace, in.Gateway.Spec, f, vip, m.Protocol)
+					if t.couldDirect(in.Gateway.Spec, m.ExternalAddress, m.ExternalPort) || t.couldDirect(in.Gateway.Spec, m.TargetAddress, m.TargetPort) {
+						return true
+					}
+					access := t.permissions(in.Gateway.Spec, vip)
+					if t.group.Name == "" || vip.IsValid() && access.mode != "DNAT" || access.dnat == Excluded {
+						continue
+					}
+					a := t.dnat
+					external := (a.External == 0 || a.External == m.ExternalPort) && hasAddress(t.group.Addresses, m.ExternalAddress)
+					target := gateway.ParseAddress(m.TargetAddress)
+					if external || (a.Service == 0 || a.Service == m.TargetPort) && (!vip.IsValid() || vip == target) && EntryMode(in.Gateway.Spec, target) == "DNAT" && t.permissions(in.Gateway.Spec, target).dnat != Excluded {
+						return true
+					}
 				}
 			}
 		}

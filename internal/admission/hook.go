@@ -123,10 +123,7 @@ func (h Hook) allow(ctx context.Context, r a.Request) bool {
 			return false
 		}
 		p := h.Policy(ctx)
-		limit := 256
-		if p != nil {
-			limit = p.Limit
-		}
+		limit := p.MappingLimit()
 		count := m.Count(n.Spec, p)
 		prior := m.Count(o.Spec, p)
 		ns := string(n.Spec.ServiceRef.Namespace)
@@ -134,7 +131,7 @@ func (h Hook) allow(ctx context.Context, r a.Request) bool {
 			ns = n.Namespace
 		}
 		if g.UID != "" && p.Reference(n.Namespace, ns) {
-			if valid && count <= m.MaxChoices {
+			if valid && (count <= m.MaxChoices || prior > 0 && prior <= m.MaxChoices) {
 				var svc core.Service
 				if err := h.Reader.Get(ctx, client.ObjectKey{Namespace: ns, Name: string(n.Spec.ServiceRef.Name)}, &svc); err == nil {
 					count = Expanded(&n, &g, &svc, p)
@@ -176,13 +173,8 @@ func Expanded(x *api.NATMapping, g *api.NATGateway, s *core.Service, p *m.Policy
 	return Size(r)
 }
 func Size(r m.Request) int64 {
-	counts := make([]int64, len(r.App.Spec.Mappings))
-	for _, c := range r.Choices {
-		counts[c.Index] += int64(c.Count)
+	if r.LogicalCount != 0 {
+		return r.LogicalCount
 	}
-	var n int64
-	for i, v := range r.App.Spec.Mappings {
-		n += max(counts[i], m.Count(api.NATMappingSpec{Mappings: []api.MappingGroup{v}}, r.Policy))
-	}
-	return n
+	return m.Count(r.App.Spec, r.Policy)
 }

@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	core "k8s.io/api/core/v1"
 )
 
 // Invalidate only on independent local evidence. A denied check, empty
@@ -82,29 +83,12 @@ func (in Input) invalid(r Request, old Prior) string {
 			return "PortRemoved"
 		}
 	}
-	if r.Reason != "" || len(r.Choices) == 0 {
+	if r.Reason != "" && r.Reason != "CapacityExceeded" {
 		return ""
 	}
-	for _, c := range r.Choices {
-		for _, v := range c.Options {
-			if v.Mapping.MappingID == m.MappingID {
-				return ""
-			}
-		}
-		switch c.Reason {
-		case "", "PortCountMismatch", "Denied", "FirewallGroupForbidden", "FirewallPortMismatch", "FirewallAddressIneligible":
-			continue
-		}
-		// Use private selectors, not the redacted dimensions published
-		// to the caller. An unresolved sibling must not retain this slot.
-		if c.scope != nil {
-			if c.scope.covers(old) {
-				return ""
-			}
-			continue
-		}
-		d := parseSelectors(r.App.Spec.Mappings[c.Index], r.Policy, r.Service)
-		if (c.Protocol == "" || c.Protocol == m.Protocol) && d.couldCover(r, old) {
+	for _, g := range r.App.Spec.Mappings {
+		d := parseSelectors(g, r.Policy, r.Service)
+		if d.couldCover(r, old) {
 			return ""
 		}
 	}
@@ -112,20 +96,73 @@ func (in Input) invalid(r Request, old Prior) string {
 }
 
 func (d selectors) couldCover(r Request, old Prior) bool {
+	_, ok := d.priorTarget(r, old)
+	return ok
+}
+
+// Check an exact old pair using the written ranges, then the target axis.
+// Neither capacity exhaustion nor a missing Service requires rebuilding
+// the full set of logical choices to decide which declarations disappeared.
+func (d selectors) priorTarget(r Request, old Prior) (selectedTarget, bool) {
 	m := old.Mapping
 	if d.mismatchedPorts() || !d.includesProtocol(m.Protocol) || d.raw.ExternalPorts == nil && m.ExternalPort != m.TargetPort {
-		return false
+		return selectedTarget{}, false
 	}
-	var spec api.NATGatewaySpec
-	if r.Gateway != nil {
-		spec = r.Gateway.Spec
+	for p := range d.touching(m.TargetPort, m.ExternalPort) {
+		if p.service.port != 0 && p.service.port != m.TargetPort || p.external.port != 0 && p.external.port != m.ExternalPort {
+			continue
+		}
+		var spec api.NATGatewaySpec
+		if r.Gateway != nil {
+			spec = r.Gateway.Spec
+		}
+		for f, vip := range p.targets() {
+			t := p.target(r.App.Namespace, spec, f, vip, m.Protocol)
+			if t.covers(old) {
+				return t, true
+			}
+		}
+		break // Repeated instances of this pair have the same target scope.
 	}
-	for f, vip := range d.targets() {
-		if d.target(r.App.Namespace, spec, f, vip, m.Protocol).covers(old) {
-			return true
+	return selectedTarget{}, false
+}
+
+// AuthorizedChoice is for projecting a retained record when the request
+// exceeds the expansion budget. It grants no new eligibility or selection.
+func (r Request) AuthorizedChoice(old Candidate) (Choice, bool) {
+	if r.App == nil || r.App.DeletionTimestamp != nil || r.Service == nil || r.Service.DeletionTimestamp != nil ||
+		r.Gateway == nil || r.Service.Spec.Type != core.ServiceTypeLoadBalancer ||
+		r.Reason != "" && r.Reason != "CapacityExceeded" ||
+		!r.Policy.Reference(r.App.Namespace, string(r.App.Spec.ServiceRef.Namespace)) {
+		return Choice{}, false
+	}
+	m := old.Mapping
+	item, err := Identify(old.Owner, m)
+	if err != nil || item.MappingID != m.MappingID || !hasServicePort(r.Service, m.TargetPort, m.Protocol) {
+		return Choice{}, false
+	}
+	published := false
+	for _, ingress := range r.Service.Status.LoadBalancer.Ingress {
+		if sameAddress(ingress.IP, m.TargetAddress) {
+			published = true
+			break
 		}
 	}
-	return false
+	if !published {
+		return Choice{}, false
+	}
+	for i, g := range r.App.Spec.Mappings {
+		d := parseSelectors(g, r.Policy, r.Service)
+		if d.width() == 0 || d.service.count == 0 {
+			continue
+		}
+		t, ok := d.priorTarget(r, Prior{Candidate: old})
+		if ok && t.authorizedMember(r.Gateway, r.owner(), r.groupID(t.group.Name), old) {
+			return Choice{Index: i, Count: 1, Family: m.Family, Protocol: m.Protocol, ExternalPort: m.ExternalPort, TargetPort: m.TargetPort,
+				ExternalAddress: m.ExternalAddress, TargetAddress: m.TargetAddress, Options: []Candidate{old}, scope: &t}, true
+		}
+	}
+	return Choice{}, false
 }
 
 func (t selectedTarget) covers(old Prior) bool {

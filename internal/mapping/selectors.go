@@ -4,6 +4,7 @@ import (
 	"iter"
 	"net/netip"
 	"slices"
+	"strings"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/gateway"
@@ -22,8 +23,8 @@ type selectors struct {
 
 type portSelection struct {
 	count int
-	// Zero is unknown, including ranges unsupported by this phase.
-	port uint16
+	port  uint16 // zero for an unknown or unexpanded port
+	expr  string
 }
 
 func selectPort(v *intstr.IntOrString) portSelection {
@@ -31,7 +32,7 @@ func selectPort(v *intstr.IntOrString) portSelection {
 	if !ok || n != 1 {
 		first = 0
 	}
-	return portSelection{n, first}
+	return portSelection{n, first, v.String()}
 }
 
 func parseSelectors(g api.MappingGroup, p *Policy, svc *core.Service) selectors {
@@ -42,39 +43,114 @@ func parseSelectors(g api.MappingGroup, p *Policy, svc *core.Service) selectors 
 	if g.ServicePorts != nil {
 		d.service = selectPort(g.ServicePorts)
 	} else if svc != nil && len(svc.Spec.Ports) == 1 {
-		d.service = portSelection{1, uint16(svc.Spec.Ports[0].Port)}
+		d.service = portSelection{count: 1, port: uint16(svc.Spec.Ports[0].Port)}
 	}
 	d.external = d.service
 	if g.ExternalPorts != nil {
 		d.external = selectPort(g.ExternalPorts)
 	}
-	if len(d.protocols) == 0 && svc != nil && d.service.port != 0 {
-		d.protocols = nil
-		for _, v := range svc.Spec.Ports {
-			if v.Port == int32(d.service.port) {
-				d.protocols = append(d.protocols, api.Protocol(v.Protocol))
-			}
-		}
-	}
 	return d
 }
 
 func (d selectors) mismatchedPorts() bool {
-	return d.service.count != 0 && d.service.count != d.external.count
+	// An omitted Service selector can only ever resolve to one port.
+	return max(1, d.service.count) != max(1, d.external.count)
 }
 
-func (d selectors) portReason() string {
-	switch {
-	case d.service.count == 0:
-		return "AmbiguousPort"
-	case d.mismatchedPorts():
-		return "PortCountMismatch"
-	case d.service.count != 1:
-		return "UnsupportedFeature"
-	case len(d.protocols) == 0:
-		return "MissingPort"
+// Walk matching runs of two already validated lists. Large ranges need
+// neither a pair slice nor a scan of every port to locate an old mapping.
+type portRun struct {
+	service, external uint16
+	n                 int
+}
+
+func (p *portSelection) nextRun() {
+	item, rest, _ := strings.Cut(p.expr, ",")
+	p.expr = rest
+	p.count, p.port, _ = Ports(item)
+}
+
+func (d selectors) runs() iter.Seq[portRun] {
+	return func(yield func(portRun) bool) {
+		if d.mismatchedPorts() {
+			return
+		}
+		if d.service.count <= 1 {
+			yield(portRun{d.service.port, d.external.port, 1})
+			return
+		}
+		s, e := d.service, d.external
+		s.count, e.count = 0, 0
+		for s.count != 0 || s.expr != "" {
+			if s.count == 0 {
+				s.nextRun()
+			}
+			if e.count == 0 {
+				e.nextRun()
+			}
+			n := min(s.count, e.count)
+			if n == 0 || !yield(portRun{s.port, e.port, n}) {
+				return
+			}
+			s.count, e.count = s.count-n, e.count-n
+			s.port, e.port = s.port+uint16(n), e.port+uint16(n)
+		}
 	}
-	return ""
+}
+
+type servicePorts map[uint16][]api.Protocol
+
+func indexPorts(svc *core.Service) servicePorts {
+	ports := servicePorts{}
+	if svc != nil {
+		for _, v := range svc.Spec.Ports {
+			p := uint16(v.Port)
+			ports[p] = append(ports[p], api.Protocol(v.Protocol))
+		}
+	}
+	return ports
+}
+
+func (d selectors) pairs(ports servicePorts) iter.Seq[selectors] {
+	return func(yield func(selectors) bool) {
+		for run := range d.runs() {
+			for i := range run.n {
+				p := d
+				p.service.port, p.external.port = run.service+uint16(i), run.external+uint16(i)
+				if len(p.protocols) == 0 {
+					p.protocols = ports[p.service.port]
+				}
+				if !yield(p) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// Restrict a possibly huge request to pairs intersecting one old tuple.
+func (d selectors) touching(service, external uint16) iter.Seq[selectors] {
+	return func(yield func(selectors) bool) {
+		for run := range d.runs() {
+			if run.service == 0 {
+				yield(d)
+				return
+			}
+			i, j := int(service)-int(run.service), int(external)-int(run.external)
+			for _, offset := range []int{i, j} {
+				if offset >= 0 && offset < run.n {
+					p := d
+					p.service.port, p.external.port = run.service+uint16(offset), run.external+uint16(offset)
+					if !yield(p) {
+						return
+					}
+				}
+				if i == j {
+					break
+				}
+			}
+		}
+	}
 }
 
 func (d selectors) width() int { return max(len(d.raw.IPs), len(d.families)) }

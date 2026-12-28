@@ -19,6 +19,7 @@ func (c *cycle) publishPlans(ctx context.Context, onPlans func(string, []mapping
 	// of subsequent requests. Only display reads share this snapshot.
 	reads := statusReads{snap: c.snap}
 	for _, r := range c.input.Requests {
+		r = r.WithPlanCounts(plans)
 		done, err := c.prepareRequest(ctx, &r, plans, reads.forget)
 		if err != nil {
 			return err

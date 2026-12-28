@@ -135,12 +135,12 @@ func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) er
 		if p.Reason == "Existing" && (!v.restorable(f) || v.Op.RetryAfter.After(time.Now())) {
 			continue
 		}
-		q := c.request(r.AppUID)
+		q := c.request(r.AppUID).WithPlanCounts(plans)
 		candidate := *v
 		if v.sameRestore(f) {
 			candidate.Op = nil
 		}
-		if q.App == nil || !eligible(q, &candidate, f, plans, c.snap.Current) {
+		if q.App == nil || q.OverLimit || !eligible(q, &candidate, f, plans, c.snap.Current) {
 			continue
 		}
 		if err := c.send(ctx, cl, g, q.App, v, f, check); err != nil || c.submitted {
@@ -262,7 +262,7 @@ func (c *cycle) send(ctx context.Context, cl *gateway.Client, g *api.NATGateway,
 }
 
 func eligible(r mapping.Request, v *responsibility, f mapping.Facts, plans []mapping.Plan, current bool) bool {
-	if !current || r.OverLimit || v.Op != nil && v.Op.Pending {
+	if !current || v.Version == "" && r.WithPlanCounts(plans).OverLimit || v.Op != nil && v.Op.Pending {
 		return false
 	}
 	if r.App == nil || r.App.DeletionTimestamp != nil || r.Reason != "" || v.Cleaning || f.Reason != "" || r.Gateway == nil || r.Gateway.Status.Paused || r.Gateway.Status.ConfirmedBy == "" {

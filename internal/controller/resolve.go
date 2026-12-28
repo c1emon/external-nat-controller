@@ -41,8 +41,5 @@ func (e *Engine) resolve(ctx context.Context, x *api.NATMapping, g *api.NATGatew
 		return r
 	}
 	r.Resolve()
-	if p != nil {
-		r.OverLimit = r.OverLimit || check.Size(r) > int64(p.Limit)
-	}
 	return r
 }

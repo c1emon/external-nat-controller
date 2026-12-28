@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/mapping"
 	core "k8s.io/api/core/v1"
 	errors "k8s.io/apimachinery/pkg/api/errors"
@@ -70,6 +71,7 @@ func TestPublicationReads(t *testing.T) {
 	id := other.Mapping.MappingID
 	c.db["a"].Entries[id] = &responsibility{Candidate: other, Base: "1", Version: "2"}
 	c.input.Facts.Decisions[id] = "Allow"
+	c.input.Facts.Capabilities.Profiles = []gateway.Profile{{Family: "IPv4", Mode: "DNAT", AddressType: "Static", Protocol: "TCP", MultipleExternalEntries: []string{"Ports"}}}
 	c.input.Requests[0], c.input.Old = r, c.db.Prior("edge")
 	plans := c.input.Plans()
 	status := func(reads *statusReads, request mapping.Request) api.NATMappingStatus {

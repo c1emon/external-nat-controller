@@ -97,6 +97,13 @@ func checkSwitchFence(t *testing.T, firstMode string) {
 	v := &responsibility{Candidate: dnat, Service: target(q.App), Policy: "p", Generation: 1}
 	r.Entries[v.Mapping.MappingID] = v
 	direct.Owner.MappingUID = "other"
+	direct.Owner.GatewayUID = "other-gateway"
+	if _, ok := c.db.share(direct); ok {
+		t.Fatal("unbound reservation was shared across gateways")
+	}
+	v.initializeReservation(policySA, nil)
+	v.ReservationUID, v.RequestGeneration, v.ReservationGeneration = "original", 1, 1
+	direct.Owner.GatewayUID = v.Owner.GatewayUID
 	if _, ok := c.db.share(direct); ok {
 		t.Fatal("different applicant shared the same target across modes")
 	}

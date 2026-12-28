@@ -182,7 +182,8 @@ func (c Capabilities) valid() bool {
 		return false
 	}
 	for _, p := range c.Profiles {
-		if !profile(p.Family, p.Mode, p.Protocol, p.AddressType) || !subset(p.MultipleExternalEntries, "Addresses", "Ports", "Combined") {
+		if !profile(p.Family, p.Mode, p.Protocol, p.AddressType) || !subset(p.MultipleExternalEntries, "Addresses", "Ports", "Combined") ||
+			p.Mode == "Firewall" && len(p.MultipleExternalEntries) != 0 {
 			return false
 		}
 	}

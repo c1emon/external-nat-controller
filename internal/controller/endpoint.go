@@ -48,6 +48,10 @@ func (db inventory) share(c mapping.Candidate) (*responsibility, bool) {
 			if endpointName(v.Candidate) != name {
 				continue
 			}
+			if v.Mapping.MappingID != c.Mapping.MappingID && v.Reservation == "Cooperative" &&
+				(v.Creating || v.ReservationUID == "" || v.RequestID == "" || v.Intent != "Reserve" || !v.requestBound() || v.RenewID != "") {
+				return nil, false
+			}
 			if v.Owner.GatewayUID == c.Owner.GatewayUID && v.Mapping.Mode != c.Mapping.Mode {
 				return nil, false
 			}
@@ -86,7 +90,7 @@ func (db inventory) handoff(v *responsibility) (shared, safe bool) {
 			}
 			// The other journal remains authoritative even if its gateway is
 			// offline or its operation is pending. Never issue Release here.
-			if other.Creating || !sameReservationIdentity(other, v) {
+			if other.Creating || other.Reservation == "Cooperative" && other.ReservationUID == "" || !sameReservationIdentity(other, v) {
 				return false, false
 			}
 			shared = true

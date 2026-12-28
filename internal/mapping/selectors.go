@@ -133,7 +133,22 @@ func (d selectors) touching(service, external uint16) iter.Seq[selectors] {
 	return func(yield func(selectors) bool) {
 		for run := range d.runs() {
 			if run.service == 0 {
-				yield(d)
+				if run.external != 0 {
+					// With a different external port only the exact old
+					// target can conflict. Otherwise any listener could.
+					if run.external != external {
+						d.service.port = service
+					}
+					yield(d)
+					return
+				}
+				// Both omitted: the unknown number must be equal on
+				// both sides of any possible competing pair.
+				d.service.port, d.external.port = service, service
+				if yield(d) && external != service {
+					d.service.port, d.external.port = external, external
+					yield(d)
+				}
 				return
 			}
 			i, j := int(service)-int(run.service), int(external)-int(run.external)

@@ -1,40 +1,124 @@
 package mapping
 
 import (
+	"net/netip"
 	"slices"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/gateway"
 )
 
+type socket struct {
+	address  netip.Addr
+	protocol string
+	port     uint16
+}
+
+func externalKey(m gateway.Mapping) socket {
+	return socket{gateway.ParseAddress(m.ExternalAddress), m.Protocol, m.ExternalPort}
+}
+
+func targetKey(m gateway.Mapping) socket {
+	return socket{gateway.ParseAddress(m.TargetAddress), m.Protocol, m.TargetPort}
+}
+
 func collision(a, b gateway.Mapping) bool {
-	return a.Protocol == b.Protocol && (a.ExternalPort == b.ExternalPort && sameAddress(a.ExternalAddress, b.ExternalAddress) || a.TargetPort == b.TargetPort && sameAddress(a.TargetAddress, b.TargetAddress))
+	return externalKey(a) == externalKey(b) || sameTarget(a, b)
 }
 
 func sameTarget(a, b gateway.Mapping) bool {
-	return a.TargetPort == b.TargetPort && a.Protocol == b.Protocol && sameAddress(a.TargetAddress, b.TargetAddress)
+	return targetKey(a) == targetKey(b)
 }
 
-func shareSupported(a, b Candidate, c gateway.Capabilities) bool {
+// Each set belongs to one gateway and one internal endpoint. Compare the
+// complete set with a single profile. Pairwise checks alone would admit
+// the corner of a mixed three-entry request under Addresses plus Ports.
+type sharing struct {
+	first                 Candidate
+	n                     int
+	addresses, ports      bool
+	incompatible, blocked bool
+	claimUID              string
+}
+
+func (s *sharing) include(c Candidate) {
+	s.n++
+	if s.n == 1 {
+		s.first = c
+		return
+	}
+	a, b := s.first, c
 	x, y := a.Mapping, b.Mapping
-	if !sameTarget(x, y) || a.Owner.ServiceUID != b.Owner.ServiceUID {
+	if a.Owner.ServiceUID == "" || a.Owner.ServiceUID != b.Owner.ServiceUID || a.Owner.Class != b.Owner.Class ||
+		a.Owner.GatewayUID == "" || a.Owner.GatewayUID != b.Owner.GatewayUID ||
+		a.Reservation == "" || a.Reservation != b.Reservation ||
+		x.Mode != "DNAT" || y.Mode != "DNAT" || x.AddressType != "Static" || y.AddressType != "Static" ||
+		x.Interface != y.Interface || x.Family != y.Family || !sameTarget(x, y) {
+		s.incompatible = true
+	}
+	s.addresses = s.addresses || !sameAddress(x.ExternalAddress, y.ExternalAddress)
+	s.ports = s.ports || x.ExternalPort != y.ExternalPort
+}
+
+func (s sharing) allowed(cap gateway.Capabilities) bool {
+	if s.n < 2 {
+		return true
+	}
+	if s.incompatible || !s.addresses && !s.ports {
 		return false
 	}
 	kind := "Combined"
-	if sameAddress(x.ExternalAddress, y.ExternalAddress) {
-		if x.ExternalPort == y.ExternalPort {
-			return false
-		}
+	if !s.addresses {
 		kind = "Ports"
-	} else if x.ExternalPort == y.ExternalPort {
+	} else if !s.ports {
 		kind = "Addresses"
 	}
-	for _, p := range c.Profiles {
-		if p.Matches(x) && p.Matches(y) && slices.Contains(p.MultipleExternalEntries, kind) {
+	for _, p := range cap.Profiles {
+		if p.Matches(s.first.Mapping) && (slices.Contains(p.MultipleExternalEntries, kind) || slices.Contains(p.MultipleExternalEntries, "Combined")) {
 			return true
 		}
 	}
 	return false
+}
+
+func shareSupported(a, b Candidate, cap gateway.Capabilities) bool {
+	var s sharing
+	s.include(a)
+	s.include(b)
+	return s.allowed(cap)
+}
+
+func (a *planner) recordHolder(c Candidate, uid string, blocked bool) {
+	key := targetKey(c.Mapping)
+	s := a.shared[key]
+	s.include(c)
+	s.blocked = s.blocked || blocked
+	if c.Reservation == "Cooperative" {
+		if uid == "" || s.claimUID != "" && uid != s.claimUID {
+			s.incompatible = true
+		}
+		s.claimUID = uid
+	}
+	a.shared[key] = s
+}
+
+// Public sockets are always exclusive. A pending operation, cleanup or
+// unknown owner also prevents expansion of the same internal endpoint.
+func (a *planner) conflictsWithHeld(c, h Candidate) bool {
+	if externalKey(c.Mapping) == externalKey(h.Mapping) {
+		return true
+	}
+	if !sameTarget(c.Mapping, h.Mapping) {
+		return false
+	}
+	s := a.shared[targetKey(c.Mapping)]
+	if !a.old[c.Mapping.MappingID] {
+		if s.blocked {
+			return true
+		}
+		s.include(c)
+	}
+	return !s.allowed(a.in.Facts.Capabilities)
 }
 
 // Missing fields are wildcards when bounding an unverified deviation.

@@ -252,7 +252,9 @@ func (a *planner) decisions(choice Choice, p *Plan) (map[string]string, int) {
 	for _, o := range choice.Options {
 		id := o.Mapping.MappingID
 		block := a.in.Facts.CheckBlock(o.Mapping)
-		if block == "UnsupportedProfile" {
+		// Capability loss suspends restoration of the whole affected
+		// endpoint without revoking any declaration or claim.
+		if block == "UnsupportedProfile" || a.old[id] && !a.shared[targetKey(o.Mapping)].allowed(a.in.Facts.Capabilities) {
 			decisions[id] = "Deny"
 			unsupported++
 			continue
@@ -269,7 +271,7 @@ func (a *planner) decisions(choice Choice, p *Plan) (map[string]string, int) {
 				decisions[id] = "Unknown"
 				continue
 			}
-			if h.Owner.MappingUID != o.Owner.MappingUID && collision(h.Mapping, o.Mapping) {
+			if h.Owner.MappingUID != o.Owner.MappingUID && a.conflictsWithHeld(o, h) {
 				decisions[id] = "Deny"
 				p.Depends = append(p.Depends, h.Mapping.MappingID)
 			}
@@ -298,7 +300,7 @@ func (a *planner) heldConflict(p *Plan) string {
 		return "CleanupPending"
 	}
 	for _, h := range a.held {
-		if h.Mapping.MappingID == c.Mapping.MappingID || collision(h.Mapping, c.Mapping) {
+		if h.Mapping.MappingID == c.Mapping.MappingID || a.conflictsWithHeld(c, h) {
 			p.Depends = append(p.Depends, h.Mapping.MappingID)
 		}
 	}
@@ -309,34 +311,72 @@ func (a *planner) heldConflict(p *Plan) string {
 }
 
 func (a *planner) arbitrate() {
-	// Compare against the full set. No winner is assigned by iteration order.
+	// Remove duplicates before testing external keys. An invalid newcomer
+	// must not prevent an unrelated legal entry from sharing its target.
+	external := map[socket]int{}
+	uncertain := map[socket]bool{}
 	for _, i := range a.contend {
 		p := &a.out[i]
 		if a.counts[p.Mapping.MappingID] > 1 {
 			p.Reason = "Duplicate"
 			continue
 		}
-		for _, v := range a.unknown {
-			if collision(p.Mapping, v.Mapping) {
-				p.Reason = "Unknown"
-				break
-			}
+		external[externalKey(p.Mapping)]++
+	}
+	for _, c := range a.unknown {
+		uncertain[externalKey(c.Mapping)] = true
+	}
+
+	groups := map[socket]sharing{}
+	for _, i := range a.contend {
+		p := &a.out[i]
+		if p.Reason != "" {
+			continue
 		}
-		for _, j := range a.contend {
-			q := a.out[j]
-			if i == j || a.counts[q.Mapping.MappingID] > 1 || !collision(p.Mapping, q.Mapping) {
-				continue
-			}
+		key := externalKey(p.Mapping)
+		switch {
+		case external[key] > 1:
 			p.Reason = "Conflict"
-			if shareSupported(p.Candidate, q.Candidate, a.in.Facts.Capabilities) {
-				p.Reason = "UnsupportedFeature"
-				continue
+		case uncertain[key]:
+			p.Reason = "Unknown"
+		}
+		// A first-time contender participates on both keys. Repeated
+		// public sockets do not add a new address or port to the shape.
+		target := targetKey(p.Mapping)
+		s, ok := groups[target]
+		if !ok {
+			s = a.shared[target]
+		}
+		s.include(p.Candidate)
+		groups[target] = s
+	}
+	// Evaluate all viable newcomers together, not in encounter order.
+	// Unknowns only block peers when their presence could change eligibility.
+	blocked := map[socket]string{}
+	for key, s := range groups {
+		if !s.allowed(a.in.Facts.Capabilities) {
+			blocked[key] = "Conflict"
+		}
+	}
+	for _, c := range a.unknown {
+		key := targetKey(c.Mapping)
+		if s, ok := groups[key]; ok && blocked[key] == "" {
+			s.include(c)
+			if !s.allowed(a.in.Facts.Capabilities) {
+				blocked[key] = "Unknown"
 			}
-			break
+			groups[key] = s
 		}
-		if p.Reason == "" {
-			p.Action = Add
-			p.Reason = "PendingProtection"
+	}
+	for _, i := range a.contend {
+		p := &a.out[i]
+		if p.Reason != "" {
+			continue
 		}
+		if why := blocked[targetKey(p.Mapping)]; why != "" {
+			p.Reason = why
+			continue
+		}
+		p.Action, p.Reason = Add, "PendingProtection"
 	}
 }

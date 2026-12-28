@@ -78,7 +78,7 @@ func (v *responsibility) intent() mapping.Intent {
 func (v *responsibility) prior() mapping.Prior {
 	i := v.intent()
 	e, _ := mapping.RestoreHistory(i, v.History)
-	return mapping.Prior{Pending: v.Op != nil && v.Op.Pending, Candidate: v.Candidate, Intent: i, Evidence: e, Cleaning: v.Cleaning}
+	return mapping.Prior{Pending: v.Op != nil && v.Op.Pending, ReservationUID: v.ReservationUID, Candidate: v.Candidate, Intent: i, Evidence: e, Cleaning: v.Cleaning}
 }
 
 func (db inventory) Prior(name string) (p []mapping.Prior) {

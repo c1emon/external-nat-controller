@@ -2,6 +2,20 @@ package gateway
 
 import "testing"
 
+func TestDirectDoesNotAdvertiseEntrySharing(t *testing.T) {
+	c := Capabilities{Compatibility: "Full", PlatformVersion: "test", PluginVersion: "test", Limits: Limits{MaxBatch: 1, MaxRequestBytes: 1024},
+		Profiles: []Profile{{Mode: "Firewall", AddressType: "Direct", Family: "IPv6", Protocol: "TCP"}}}
+	if !c.valid() {
+		t.Fatal("valid Direct profile rejected")
+	}
+	for _, kind := range []string{"Addresses", "Ports", "Combined"} {
+		c.Profiles[0].MultipleExternalEntries = []string{kind}
+		if c.valid() {
+			t.Fatal("accepted sharing on a Direct profile", kind)
+		}
+	}
+}
+
 func directMapping() Mapping {
 	return Mapping{MappingID: "direct", Interface: "wan", Family: "IPv6", Mode: "Firewall", Protocol: "TCP",
 		AddressType: "Direct", ExternalAddress: "2600:0:0:0:0:0:0:1", TargetAddress: "2600::1", ExternalPort: 443, TargetPort: 443}

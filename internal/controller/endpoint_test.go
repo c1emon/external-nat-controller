@@ -87,3 +87,45 @@ func TestClaimEndpointAndRequestGeneration(t *testing.T) {
 		t.Fatal("current A rejected")
 	}
 }
+
+func TestSameGatewayRequiresOneBoundClaim(t *testing.T) {
+	c, _, v := existingMapping()
+	v.Reservation = "Cooperative"
+	v.initializeReservation(policySA, nil)
+	second := *v
+	second.Mapping.MappingID = "second"
+	second.Mapping.ExternalPort++
+	if _, ok := c.db.share(v.Candidate); !ok {
+		t.Fatal("original applicant cannot complete its own unbound preparation")
+	}
+	if _, ok := c.db.share(second.Candidate); ok {
+		t.Fatal("unbound Claim shared")
+	}
+	r := c.db[v.Owner.MappingUID]
+	r.Entries[second.Mapping.MappingID] = &second
+	if _, safe := c.db.handoff(v); safe {
+		t.Fatal("unbound journals cannot delegate ownership to one another")
+	}
+	for _, entry := range []*responsibility{v, &second} {
+		entry.ReservationUID, entry.RequestGeneration, entry.ReservationGeneration = "uid", 1, 1
+	}
+	if _, ok := c.db.share(second.Candidate); !ok {
+		t.Fatal("matching claims should be usable")
+	}
+	for name, alter := range map[string]func(*responsibility){
+		"UID":        func(x *responsibility) { x.ReservationUID = "different" },
+		"request":    func(x *responsibility) { x.RequestID = "other" },
+		"generation": func(x *responsibility) { x.RequestGeneration++ },
+		"requester":  func(x *responsibility) { x.Requester = "other" },
+	} {
+		bad := second
+		alter(&bad)
+		r.Entries[second.Mapping.MappingID] = &bad
+		if _, ok := c.db.share(v.Candidate); ok {
+			t.Fatal("incompatible shared protection", name)
+		}
+		if _, safe := c.db.handoff(v); safe {
+			t.Fatal("incompatible handoff", name)
+		}
+	}
+}

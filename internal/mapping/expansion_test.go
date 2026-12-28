@@ -250,4 +250,8 @@ func TestReferenceAndUnknownConflictUsePairedRuns(t *testing.T) {
 	if r.References(true, nil) || in.uncertainConflict(old) || !in.Invalid(r, prior(old)) {
 		t.Fatal("stale pair retained after reordering")
 	}
+	g.ExternalPorts, g.ServicePorts = nil, nil
+	if r.References(true, nil) || in.uncertainConflict(old) || !in.Invalid(r, prior(old)) {
+		t.Fatal("omitted ports cannot combine different allowed numbers")
+	}
 }

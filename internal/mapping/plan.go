@@ -8,7 +8,8 @@ import (
 )
 
 type Prior struct {
-	Pending bool
+	Pending        bool
+	ReservationUID string
 	Candidate
 	Intent   Intent
 	Evidence Evidence
@@ -121,6 +122,7 @@ type planner struct {
 	out []Plan
 	// Include unowned device declarations in held, never in old.
 	held          []Candidate
+	shared        map[socket]sharing
 	old, cleaning map[string]bool
 	counts        map[string]int
 	contend       []int
@@ -128,6 +130,7 @@ type planner struct {
 }
 
 func (a *planner) collectPrior() {
+	a.shared = map[socket]sharing{}
 	apps := map[string]Request{}
 	for _, r := range a.in.Requests {
 		apps[string(r.App.UID)] = r
@@ -135,11 +138,15 @@ func (a *planner) collectPrior() {
 
 	for _, v := range a.in.Old {
 		a.held = append(a.held, v.Candidate)
-		a.out = append(a.out, a.planPrior(apps[v.Owner.MappingUID], v))
+		p := a.planPrior(apps[v.Owner.MappingUID], v)
+		a.out = append(a.out, p)
+		a.recordHolder(v.Candidate, v.ReservationUID, p.Action != Keep)
 	}
 	for _, d := range a.in.Facts.Observation.Mappings {
 		if !a.old[d.Mapping.MappingID] {
-			a.held = append(a.held, Candidate{Mapping: d.Mapping})
+			c := Candidate{Mapping: d.Mapping}
+			a.held = append(a.held, c)
+			a.recordHolder(c, "", true)
 		}
 	}
 }

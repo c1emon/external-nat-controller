@@ -187,7 +187,10 @@ func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping
 				continue
 			}
 			decision.Reason = "LocalDenied"
-		case "Conflict", "Withdrawn", "Duplicate", "UnsupportedProfile", "UnsupportedFeature", "NoMatchingMode":
+		case "UnsupportedProfile":
+			// A lost capability blocks writes but does not establish absence.
+			decision.Eligible = "False"
+		case "Conflict", "Withdrawn", "Duplicate", "UnsupportedFeature", "NoMatchingMode":
 			decision.Eligible = "False"
 			continue
 		}

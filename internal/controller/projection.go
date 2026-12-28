@@ -8,7 +8,7 @@ import (
 // Never forward arbitrary strings or IDs from a device or another application.
 func (v *responsibility) projectReason(d *api.Decision, f mapping.Facts) {
 	switch {
-	case d.Reason == "LocalDenied":
+	case d.Reason == "LocalDenied" || d.Reason == "UnsupportedProfile":
 		return
 	case v.Op != nil && v.Op.Pending:
 		d.Reason = "OperationUnknown"

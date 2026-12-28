@@ -21,7 +21,7 @@ func gatewayProtectionActive(p g.Protection) bool {
 	return p.Complete && p.EmergencyDisabled != nil && !*p.EmergencyDisabled && p.Retiring != nil && !*p.Retiring && len(p.Incidents) == 0
 }
 func probe(ctx context.Context, r reads, requests []mapping.Request) mapping.Facts {
-	f := mapping.Facts{Reason: "GatewayUnknown", Decisions: map[string]string{}, Available: map[string]bool{}}
+	f := mapping.Facts{Reason: "GatewayUnknown", Decisions: map[string]string{}}
 	failed := func(err error) bool {
 		if err == nil {
 			return false
@@ -101,15 +101,12 @@ func probe(ctx context.Context, r reads, requests []mapping.Request) mapping.Fac
 	}
 	// Each filtered request is valid even for a gateway with maxBatch=1.
 	// A complete Unknown snapshot affects only its own interface and family.
-	query := func(m g.Mapping) g.Query { return g.Query{Family: m.Family, Interface: m.Interface} }
-	available := map[g.Query]map[string]bool{}
-	known := false
+	snapshots := map[g.Query]g.Snapshot{}
 	for _, candidate := range candidates {
-		q := query(candidate)
-		if _, ok := available[q]; ok {
+		q, needed := mapping.InterfaceQuery(candidate)
+		if _, ok := snapshots[q]; !needed || ok {
 			continue
 		}
-		available[q] = map[string]bool{}
 		res, err := r.Interfaces(ctx, g.InterfaceRequest{Queries: []g.Query{q}})
 		if failed(err) || len(res.Interfaces) != 1 || res.Interfaces[0].Query != q {
 			return f
@@ -118,22 +115,13 @@ func probe(ctx context.Context, r reads, requests []mapping.Request) mapping.Fac
 			f.InvalidatedRead = true
 			return f
 		}
-		if res.Interfaces[0].State == "Unknown" {
-			continue
-		}
-		known = true
-		for _, v := range res.Interfaces[0].Addresses {
-			if v.State == "Available" {
-				ip := g.ParseAddress(v.Address).String()
-				available[q][ip] = true
-				f.Available[ip] = true
-			}
-		}
+		snapshots[q] = res.Interfaces[0]
 	}
-	if len(candidates) > 0 && !known {
+	f.Interfaces = snapshots
+	candidates, known := f.CheckCandidates(candidates)
+	if !known {
 		return f
 	}
-	candidates = slices.DeleteFunc(candidates, func(m g.Mapping) bool { return !available[query(m)][m.ExternalAddress] })
 	slices.SortFunc(candidates, func(a, b g.Mapping) int { return strings.Compare(a.MappingID, b.MappingID) })
 	partial := false
 	for len(candidates) > 0 {

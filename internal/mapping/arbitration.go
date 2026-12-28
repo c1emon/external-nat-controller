@@ -51,6 +51,14 @@ func (a *planner) planChoice(r Request, choice Choice) Plan {
 			}
 		}
 	}
+	// Refine only the diagnostic, after unknown alternatives have retained
+	// their conflict scope and the prior identity has been projected. All
+	// options of a static choice share the same interface and entry address.
+	if why == "Unknown" && len(choice.Options) > 0 {
+		if block := a.in.Facts.CheckBlock(choice.Options[0].Mapping); block != "" {
+			why = block
+		}
+	}
 	p.Reason = why
 	return p
 }

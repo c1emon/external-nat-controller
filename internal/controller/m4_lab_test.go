@@ -148,7 +148,7 @@ func (l *pairLab) preflight() {
 	}
 	for _, c := range req.Choices {
 		m := c.Options[0].Mapping
-		if !f.Available[m.ExternalAddress] || f.Decisions[m.MappingID] != "Allow" {
+		if f.CheckBlock(m) != "" || f.Decisions[m.MappingID] != "Allow" {
 			l.Fatal("missing isolated address or authorization", m.Family, m.Protocol)
 		}
 	}

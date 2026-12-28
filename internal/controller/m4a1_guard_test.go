@@ -3,7 +3,9 @@
 package controller
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -181,4 +183,46 @@ func TestPairReleaseEvidence(t *testing.T) {
 			t.Fatal("unsafe release", tc)
 		}
 	}
+}
+func TestPairUnsubmittedReleaseEvidence(t *testing.T) {
+	ctx := t.Context()
+	e, _, a, db, p, _ := fixture(t, "Cooperative")
+	x, err := e.lookupClaim(ctx, p.Candidate)
+	must(t, err)
+	x.Status = VIPReservationClaimStatus{Result: "Invalidated", RequestID: x.Spec.RequestID, ObservedGeneration: x.Generation}
+	must(t, fixtureAdmin(e).Status().Update(ctx, x))
+	r := db[string(a.UID)]
+	v := r.Entries[p.Mapping.MappingID]
+	v.invalidateReservation()
+	v.withdraw(gateway.Observation{}, false)
+	must(t, e.persist(ctx, r))
+	old := pairEndpoint{id: p.Mapping.MappingID, claim: *x, secret: client.ObjectKeyFromObject(r.secret), journalUID: r.UID, unsubmittedRevision: "4"}
+	next := x.DeepCopy()
+	next.Spec.Intent, next.Spec.RequestID = "Release", "release-2"
+	next.Annotations[releaseKey] = string(x.UID) + "/" + x.Spec.RequestID + "/" + next.Spec.RequestID
+	rev, no := "4", false
+	o := gateway.Observation{Header: gateway.Header{Revision: &rev}, Coverage: gateway.Coverage{Declarations: true, Runtime: true, Risks: true}, Protection: gateway.Protection{Complete: true, EmergencyDisabled: &no, Retiring: &no}}
+	check := func(label string, want bool) {
+		t.Helper()
+		w := releaseWitness{reader: e.Reader, failed: make(chan struct{}), observe: func(context.Context) (gateway.Observation, error) { return o, nil }}
+		w.expect(old)
+		body, err := json.Marshal(next)
+		must(t, err)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPut, "/", bytes.NewReader(body))
+		must(t, err)
+		if w.verify(req) != want || (w.proof(next) == rev) != want {
+			t.Fatal(label)
+		}
+	}
+	check("still wanted", false)
+	must(t, e.Client.Delete(ctx, a))
+	o.Coverage.Runtime = false
+	check("incomplete coverage", false)
+	o.Coverage.Runtime = true
+	rev = "5"
+	check("revision advanced despite empty device", false)
+	rev = "4"
+	check("cancelled", true)
+	next.Annotations[releaseKey] = string(x.UID) + "/wrong/" + next.Spec.RequestID
+	check("wrong Reserve request", false)
 }

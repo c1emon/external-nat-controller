@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/mapping"
 	core "k8s.io/api/core/v1"
@@ -24,6 +25,7 @@ type pairEndpoint struct {
 	claim                                VIPReservationClaim
 	secret                               client.ObjectKey
 	journalUID                           string
+	unsubmittedRevision                  string
 }
 
 func (old pairEndpoint) recreated(next pairEndpoint) bool {
@@ -141,8 +143,29 @@ func (w *releaseWitness) verify(req *http.Request) (ok bool) {
 	}
 	v := record.Entries[old.id]
 	if v == nil || v.Version != old.version || v.Base != old.base || !v.matchesClaim(&old.claim) ||
-		!v.Cleaning || !v.Withdrawn || v.risky() || v.Creating || v.Op == nil || v.Op.Kind != "Delete" || v.Op.Pending ||
+		!v.Cleaning || !v.Withdrawn || v.risky() || v.Creating ||
 		v.CreateOp != nil && v.CreateOp.Pending {
+		return false
+	}
+	if old.version == "" {
+		// Offline cancellation has no device delete to witness. Require the
+		// exact invalidated binding, cancellation and no dispatch history.
+		var app api.NATMapping
+		if !v.Invalidated || !claimConfirmed(&old.claim, "Invalidated") ||
+			w.reader.Get(ctx, record.App, &app) != nil || string(app.UID) != record.AppUID || app.DeletionTimestamp == nil ||
+			v.Base != "" || v.Op != nil || v.CreateOp != nil || v.Review != nil || v.RenewID != "" ||
+			x.Annotations[releaseKey] != string(x.UID)+"/"+v.RequestID+"/"+x.Spec.RequestID {
+			return false
+		}
+		o, err := w.observe(ctx)
+		if err != nil || o.Revision == nil || !gateway.ValidVersion(old.unsubmittedRevision) || *o.Revision != old.unsubmittedRevision ||
+			!clearView(o) || !gatewayProtectionActive(o.Protection) || len(o.Mappings) != 0 {
+			return false
+		}
+		p.requestID, p.revision = x.Spec.RequestID, *o.Revision
+		return true
+	}
+	if v.Op == nil || v.Op.Kind != "Delete" || v.Op.Pending {
 		return false
 	}
 	o, err := w.observe(ctx)

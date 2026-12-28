@@ -16,8 +16,16 @@ import (
 //
 //	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -mod=readonly -tags=integration,m2,m4a2,m4a3 -c -o bin/m4a3.test ./internal/controller
 func TestM4A3(t *testing.T) {
+	runFirewallLab(t, "ENAT_M4A3", "0.9.0")
+}
+
+func TestM4A6Firewall(t *testing.T) {
+	runFirewallLab(t, "ENAT_M4A6_FIREWALL", "0.10.0")
+}
+
+func runFirewallLab(t *testing.T, env, plugin string) {
 	l, cfg := openPair(t, labCase{
-		env: "ENAT_M4A3", dir: "/run/m4a2/", plugin: "0.9.0", checkpointTimeout: 10 * time.Minute,
+		env: env, dir: "/run/m4a2/", plugin: plugin, checkpointTimeout: 10 * time.Minute,
 		serviceReady: firewallServiceReady, wan6: "fd40::2", vip6: firewallVIP6, firewall: true,
 	})
 	g, start := l.prepare(cfg)

@@ -254,6 +254,11 @@ func (l *pairLab) prepare(cfg *rest.Config) (*api.NATGateway, func() func()) {
 }
 
 func (l *pairLab) applyPair(g *api.NATGateway, name string) {
+	l.confirmPair(g)
+	l.createPair(name, api.MappingGroup{})
+}
+
+func (l *pairLab) confirmPair(g *api.NATGateway) {
 	families, cidrs := "IPv4", pairVIP+"/32"
 	if l.vip6 != "" {
 		families += ", IPv6"
@@ -265,8 +270,12 @@ func (l *pairLab) applyPair(g *api.NATGateway, name string) {
 	if l.dynamic {
 		l.checkpoint("before")
 	}
+}
+
+func (l *pairLab) createPair(name string, group api.MappingGroup) {
 	port := intstr.FromInt(pairPort)
-	l.app = &api.NATMapping{ObjectMeta: meta.ObjectMeta{Namespace: pairNS, Name: name}, Spec: api.NATMappingSpec{Gateway: "edge", ServiceRef: api.ServiceReference{Name: pairService}, Mappings: []api.MappingGroup{{ServicePorts: &port}}}}
+	group.ServicePorts = &port
+	l.app = &api.NATMapping{ObjectMeta: meta.ObjectMeta{Namespace: pairNS, Name: name}, Spec: api.NATMappingSpec{Gateway: "edge", ServiceRef: api.ServiceReference{Name: pairService}, Mappings: []api.MappingGroup{group}}}
 	l.create(l.app)
 }
 
@@ -301,14 +310,23 @@ func (l *pairLab) offlineChange(g *api.NATGateway, restart func(), first map[dua
 	l.wait("new writer", func() bool { current := l.writerID(); return current != "" && current != before })
 	l.offline()
 	l.checkOffline(first, pending...)
-	l.checkpoint("offline")
+	stage := "offline"
+	if len(pending) == len(first) {
+		stage = "deleting"
+	}
+	l.checkpoint(stage)
 	l.checkOffline(first, pending...)
 	return func() { l.create(&core.ConfigMap{ObjectMeta: labObject(ca.Name), Data: ca.Data}) }
 }
 
-func (l *pairLab) removePair(last ...pairEndpoint) {
+func (l *pairLab) removePair(last ...pairEndpoint) string {
 	t, c := l.T, l.k
 	l.released(func() { must(t, c.Delete(l.ctx, l.app, client.Preconditions{UID: &l.app.UID})) }, last...)
+	return l.checkRemoved()
+}
+
+func (l *pairLab) checkRemoved() string {
+	t, c := l.T, l.k
 	l.gone(l.app)
 	l.gone(&core.Secret{ObjectMeta: labObject(prefix + string(l.app.UID))})
 	var claims VIPReservationClaimList
@@ -316,7 +334,7 @@ func (l *pairLab) removePair(last ...pairEndpoint) {
 	if len(claims.Items) != 0 {
 		t.Fatal("residual claim")
 	}
-	l.empty()
+	return l.empty()
 }
 
 func (l *pairLab) writerID() string {

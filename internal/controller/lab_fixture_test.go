@@ -94,7 +94,7 @@ func (l *labFixture) gone(o client.Object) {
 	})
 }
 
-func (l *labFixture) empty() {
+func (l *labFixture) empty() string {
 	l.Helper()
 	s, err := readLab(l.ctx, l, l.device.Status)
 	must(l.T, err)
@@ -104,6 +104,7 @@ func (l *labFixture) empty() {
 		l.Fatal("expected healthy empty device")
 	}
 	l.Log("empty device at revision", *s.Revision)
+	return *s.Revision
 }
 
 func (l *labFixture) confirm(g *api.NATGateway) {

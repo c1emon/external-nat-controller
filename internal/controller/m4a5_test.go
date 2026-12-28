@@ -29,8 +29,12 @@ func (l *pairLab) disconnectDynamic(g *api.NATGateway) func() {
 // -tags=integration,m2,m4a2,m4a4,m4a5 -c -o bin/m4a5.test ./internal/controller.
 // Only the operator advances checkpoints after independent WAN and LB checks.
 func TestM4A5(t *testing.T) {
+	runDynamicLab(t, "ENAT_M4A5", nil)
+}
+
+func runDynamicLab(t *testing.T, env string, cancel *claimBarrier) {
 	l, cfg := openPair(t, labCase{
-		env: "ENAT_M4A5", dir: "/run/m4a2/", plugin: "0.10.0", checkpointTimeout: time.Hour,
+		env: env, dir: "/run/m4a2/", plugin: "0.10.0", checkpointTimeout: time.Hour,
 		serviceReady: dualServiceReady, wan6: "3ffe:6e61:7404::3", vip6: dualVIP6, dynamic: true,
 	})
 	var claims VIPReservationClaimList
@@ -51,10 +55,17 @@ func TestM4A5(t *testing.T) {
 	seedSnapshot(t, l.k, true)
 	w := &renewalWitness{l: l}
 	manager.Wrap(func(rt http.RoundTripper) http.RoundTripper { return renewalTransport{rt, w} })
+	if cancel != nil {
+		manager.Wrap(cancel.wrap)
+	}
 	start := l.startPair(cfg, manager)
 	stop := start()
 	defer func() { stop() }()
-	l.applyPair(g, "m4a5")
+	l.confirmPair(g)
+	if cancel != nil {
+		l.cancelUnsubmitted(g, cancel)
+	}
+	l.createPair("m4a5", api.MappingGroup{})
 	t4, u4, t6, u6 := dualKey{"IPv4", "TCP"}, dualKey{"IPv4", "UDP"}, dualKey{"IPv6", "TCP"}, dualKey{"IPv6", "UDP"}
 	keys := []dualKey{t4, u4, t6, u6}
 	waiting := l.protectedPair(false, true, keys...)
@@ -149,6 +160,14 @@ func TestM4A5(t *testing.T) {
 	l.unchanged(renewed[t4], tcp[t4])
 	l.unchanged(renewed[t6], tcp[t6])
 	l.checkpoint("tcp")
-	l.removePair(tcp[t4], tcp[t6])
+	if cancel == nil {
+		l.removePair(tcp[t4], tcp[t6])
+	} else {
+		restore = l.offlineChange(g, func() { stop(); stop = start() }, tcp, func() {
+			must(t, l.k.Delete(l.ctx, l.app, client.Preconditions{UID: &l.app.UID}))
+		}, t4, t6)
+		l.released(restore, tcp[t4], tcp[t6])
+		l.checkRemoved()
+	}
 	l.checkpoint("empty")
 }

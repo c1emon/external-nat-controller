@@ -19,7 +19,8 @@ func violationKeys(f mapping.Facts) []string {
 		for _, d := range o.Mappings {
 			reason := ""
 			for _, x := range d.Deviations {
-				if x.ExternalPort != nil && *x.ExternalPort != d.Mapping.ExternalPort {
+				if x.ExternalPort != nil && *x.ExternalPort != d.Mapping.ExternalPort ||
+					d.Mapping.Mode == "Firewall" && x.TargetPort != nil && *x.TargetPort != d.Mapping.TargetPort {
 					reason = "PortViolation"
 				}
 			}

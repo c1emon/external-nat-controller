@@ -32,9 +32,10 @@ type step struct {
 		Status int            `json:"status"`
 		Body   jsontext.Value `json:"body"`
 	} `json:"response"`
-	Headers map[string]string `json:"responseHeaders"`
-	Discard bool              `json:"discardResponse"`
-	Event   string            `json:"event"`
+	Headers           map[string]string `json:"responseHeaders"`
+	Discard           bool              `json:"discardResponse"`
+	Event             string            `json:"event"`
+	InvalidCandidates []jsontext.Value  `json:"invalidCandidates"`
 }
 
 func load(t *testing.T, name string) []step {
@@ -720,7 +721,7 @@ func TestWireExamples(t *testing.T) {
 			}
 		})
 	}
-	if len(files) != 19 || total != 106 {
+	if len(files) != 21 || total != 133 {
 		t.Fatalf("v1-d2 baseline changed: %d scenarios, %d steps", len(files), total)
 	}
 	t.Logf("%d scenarios, %d steps including events", len(files), total)

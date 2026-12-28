@@ -17,6 +17,35 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 )
 
+func TestExplicitFrozenDNATSwitch(t *testing.T) {
+	_, c := localAPI(t)
+	ctx := t.Context()
+	e := &Engine{Store: &Store{Reader: c, Namespace: "default"}}
+	g := dualSlots().Gateway
+	g.Name = "edge"
+	g.Spec.IPv6.Rules[0] = api.IPv6Rule{CIDRs: []api.Name{"2600::/48"}, Mode: "Firewall"}
+	g.Spec.ExternalIPGroups[1].Default = true
+	group := api.GroupName("other")
+	g.Spec.ExternalIPGroups = append(g.Spec.ExternalIPGroups, api.ExternalIPGroup{Name: group, Family: "IPv6", Addresses: []api.Name{"2600:1::1"}})
+	g.Status.Frozen = []string{string(group)}
+	next := g.Spec.DeepCopy()
+	next.IPv6.Rules[0] = api.IPv6Rule{CIDRs: []api.Name{"2600::/64"}, Mode: "DNAT"}
+	app := &api.NATMapping{ObjectMeta: meta.ObjectMeta{Name: "app", Namespace: "default"}, Spec: api.NATMappingSpec{
+		Gateway: "edge", ServiceRef: api.ServiceReference{Name: "web"}, Mappings: []api.MappingGroup{{
+			IPs: []api.Name{"2600:0:0:1::1"}, ExternalIPGroupRefs: &api.GroupRefs{IPv6: &group},
+		}},
+	}}
+	must(t, c.Create(ctx, app))
+	if frozenChange(*g, *next) || e.frozenReferences(ctx, *g, *next) {
+		t.Fatal("unrelated frozen group blocked a switch")
+	}
+	app.Spec.Mappings[0].IPs[0] = "2600::40"
+	must(t, c.Update(ctx, app))
+	if !e.frozenReferences(ctx, *g, *next) {
+		t.Fatal("explicit DNAT target bypassed freeze")
+	}
+}
+
 func TestAccess(t *testing.T) {
 	cfg, c := localAPI(t)
 	ctx := t.Context()

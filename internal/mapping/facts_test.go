@@ -13,7 +13,7 @@ func TestCheckAddressRequirements(t *testing.T) {
 	dynamic.AddressType, dynamic.ExternalAddress = "Dynamic", ""
 	direct := static
 	direct.Mode, direct.AddressType = "Firewall", "Direct"
-	direct.ExternalAddress, direct.TargetAddress = "2001:db8::1", "2001:db8::1"
+	direct.ExternalAddress, direct.TargetAddress = "2600::1", "2600::1"
 	q, _ := InterfaceQuery(static)
 	if _, needed := InterfaceQuery(direct); needed {
 		t.Fatal("Direct depends on WAN ownership of a Service VIP")

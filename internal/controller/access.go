@@ -74,7 +74,7 @@ func (e *Engine) protectAdmission(ctx context.Context, r admission.Request) bool
 		return false
 	}
 	s := old.Status
-	if !del && (move && s.Retired || frozenChange(old, n.Spec)) {
+	if !del && (move && s.Retired || frozenChange(old, n.Spec) || e.frozenReferences(ctx, old, n.Spec)) {
 		return false
 	}
 	if move && (locked(s) || !del && (s.Connection != connection(old.Spec) || s.GatewayUID != string(old.UID))) {
@@ -101,10 +101,8 @@ func (e *Engine) protectAdmission(ctx context.Context, r admission.Request) bool
 		if err != nil {
 			return false
 		}
-		for _, r := range db {
-			if r.Gateway == old.Name && len(r.Entries) > 0 {
-				return false
-			}
+		if db.protects(old.Name, move, changed) {
+			return false
 		}
 	}
 	if e.Risk != nil && e.Risk(old.Name) {
@@ -120,6 +118,20 @@ func (e *Engine) protectAdmission(ctx context.Context, r admission.Request) bool
 		}
 	}
 	return e.noReferences(ctx, old, move, changed)
+}
+
+func (db inventory) protects(name string, move bool, changed map[api.GroupName]bool) bool {
+	for _, r := range db {
+		if r.Gateway != name {
+			continue
+		}
+		for _, v := range r.Entries {
+			if move || v.Unscoped || v.RiskUnknown || changed[v.Group] {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (e *Engine) noReferences(ctx context.Context, old api.NATGateway, move bool, changed map[api.GroupName]bool) bool {
@@ -166,12 +178,7 @@ func frozenChange(old api.NATGateway, next api.NATGatewaySpec) bool {
 		return false
 	}
 	all := slices.Contains(frozen, "*")
-	blocked := func(group api.GroupName) bool {
-		if all || slices.Contains(frozen, string(group)) {
-			return true
-		}
-		return false
-	}
+	blocked := func(group api.GroupName) bool { return all || slices.Contains(frozen, string(group)) }
 	for _, family := range []api.Family{"IPv4", "IPv6"} {
 		a := mapping.Group(old.Spec, api.MappingGroup{}, family)
 		b := mapping.Group(next, api.MappingGroup{}, family)
@@ -179,15 +186,41 @@ func frozenChange(old api.NATGateway, next api.NATGatewaySpec) bool {
 			return true
 		}
 	}
-	if next.IPv6 == nil || old.Spec.IPv6 == nil {
+	return blocked("Firewall") && len(changedMode(old.Spec, next, "Firewall")) > 0 ||
+		blocked(mapping.Group(next, api.MappingGroup{}, "IPv6").Name) && len(changedMode(old.Spec, next, "DNAT")) > 0
+}
+
+// A non-default DNAT group can be selected by an explicit application.
+// Restrict the reference check to prefixes actually changing to DNAT.
+func (e *Engine) frozenReferences(ctx context.Context, old api.NATGateway, next api.NATGatewaySpec) bool {
+	frozen := map[api.GroupName]bool{}
+	for _, g := range next.ExternalIPGroups {
+		if g.Family == "IPv6" && slices.Contains(old.Status.Frozen, string(g.Name)) {
+			frozen[g.Name] = true
+		}
+	}
+	if len(frozen) == 0 {
 		return false
 	}
+	cidrs := changedMode(old.Spec, next, "DNAT")
+	if len(cidrs) == 0 {
+		return false
+	}
+	old.Spec = next
+	old.Spec.IPv6 = &api.IPv6Config{Rules: []api.IPv6Rule{{CIDRs: cidrs, Mode: "DNAT"}}}
+	return !e.noReferences(ctx, old, false, frozen)
+}
+
+func changedMode(old, next api.NATGatewaySpec, mode string) []api.Name {
+	if next.IPv6 == nil || old.IPv6 == nil {
+		return nil
+	}
+	var cidrs []api.Name
 	for _, rule := range next.IPv6.Rules {
-		denied := all || rule.Mode == "Firewall" && slices.Contains(frozen, "Firewall") || rule.Mode == "DNAT" && blocked(mapping.Group(next, api.MappingGroup{}, "IPv6").Name)
-		if !denied {
+		if rule.Mode != mode {
 			continue
 		}
-		for _, prior := range old.Spec.IPv6.Rules {
+		for _, prior := range old.IPv6.Rules {
 			if prior.Mode == rule.Mode {
 				continue
 			}
@@ -196,11 +229,15 @@ func frozenChange(old api.NATGateway, next api.NATGatewaySpec) bool {
 				for _, to := range rule.CIDRs {
 					b, _ := netip.ParsePrefix(string(to))
 					if a.Overlaps(b) {
-						return true
+						if a.Bits() > b.Bits() {
+							cidrs = append(cidrs, from)
+						} else {
+							cidrs = append(cidrs, to)
+						}
 					}
 				}
 			}
 		}
 	}
-	return false
+	return cidrs
 }

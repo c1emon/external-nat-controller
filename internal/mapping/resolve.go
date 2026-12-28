@@ -30,22 +30,35 @@ type Choice struct {
 // A missing VIP is never an option for checks or writes. Keep just the
 // resolved scope needed to recognize authorized cleanup of the same slot.
 type missingVIP struct {
-	owner           Owner
-	externalAddress string
+	owner   Owner
+	groupID string
 }
 
 func (c Choice) MissingTarget(g *api.NATGateway, old Candidate) bool {
 	x := c.missing
-	if x == nil || g == nil || x.owner != old.Owner || !sameAddress(x.externalAddress, old.Mapping.ExternalAddress) || string(g.Spec.Interface) != old.Mapping.Interface {
+	if x == nil || g == nil || string(g.Spec.Interface) != old.Mapping.Interface {
 		return false
 	}
 	a, m := c.scope.dnat, old.Mapping
 	vip, err := netip.ParseAddr(m.TargetAddress)
-	if err != nil || a.VIP.IsValid() && a.VIP != vip || a.Protocol != m.Protocol || a.Mode != m.Mode || a.External != m.ExternalPort || a.Service != m.TargetPort {
+	if err != nil || a.VIP.IsValid() && a.VIP != vip || string(c.scope.family) != m.Family || a.Protocol != m.Protocol || a.External != m.ExternalPort || a.Service != m.TargetPort {
 		return false
 	}
+	owner := x.owner
+	if m.Mode == "Firewall" {
+		if c.scope.directBlock(vip) != "" || !sameAddress(m.TargetAddress, m.ExternalAddress) {
+			return false
+		}
+		a.Mode, a.Group = "Firewall", ""
+	} else {
+		group := c.scope.group
+		if group.Mode == "Dynamic" || len(group.Addresses) != 1 || !hasAddress(group.Addresses, m.ExternalAddress) {
+			return false
+		}
+		owner.GroupID = x.groupID
+	}
 	a.VIP = vip
-	return EntryMode(g.Spec, vip) == m.Mode && a.Match(g.Spec.Policies) == Allowed
+	return owner == old.Owner && EntryMode(g.Spec, vip) == m.Mode && a.Match(g.Spec.Policies) == Allowed
 }
 
 type Request struct {
@@ -181,57 +194,69 @@ func (r Request) resolveTarget(t selectedTarget, portErrors map[portErrorKey]boo
 	if svc.Spec.LoadBalancerClass != nil {
 		owner.Class = *svc.Spec.LoadBalancerClass
 	}
+	groupID := ""
 	for _, id := range gw.Status.ExternalIPGroups {
 		if id.Name == group.Name {
-			owner.GroupID = id.GroupID
+			groupID = id.GroupID
 		}
 	}
 	reservation := r.Policy.ReservationMode(owner.Class)
+	// Several rejected VIPs can share a result. Keep the same diagnostic
+	// regardless of the order in which the Service published them.
+	failures := []string{"WaitingVIP", "Denied", "NoMatchingMode", "FirewallAddressIneligible", "FirewallGroupForbidden", "FirewallPortMismatch", "WaitingGroup", "UnsupportedFeature", "IdentityUnknown"}
+	reject := func(reason string) {
+		if slices.Index(failures, reason) > slices.Index(failures, c.Reason) {
+			c.Reason = reason
+		}
+	}
 	for ip := range t.vips(svc) {
 		access := t.permissions(gw.Spec, ip)
+		cand := Candidate{Owner: owner, Reservation: reservation}
+		m := gateway.Mapping{Interface: string(gw.Spec.Interface), Family: string(t.family), Mode: access.mode, Protocol: a.Protocol,
+			ExternalPort: a.External, TargetAddress: ip.String(), TargetPort: a.Service}
 		// A denied candidate must not disclose VIP-derived mode details.
-		if access.mode != "DNAT" {
-			switch {
-			case access.mode == "Firewall" && access.firewall == Allowed:
-				c.Reason = "UnsupportedFeature"
-			case access.mode == "" && (access.dnat == Allowed || access.firewall == Allowed):
-				c.Reason = "NoMatchingMode"
-			case c.Reason == "WaitingVIP":
-				c.Reason = "Denied"
+		switch {
+		case access.mode == "Firewall" && access.firewall == Allowed:
+			if reason := t.directBlock(ip); reason != "" {
+				reject(reason)
+				continue
 			}
+			m.AddressType, m.ExternalAddress = "Direct", m.TargetAddress
+		case access.mode == "DNAT" && access.dnat != Excluded && group.Name == "":
+			reject("WaitingGroup")
 			continue
-		}
-		if access.dnat != Allowed || group.Name == "" {
-			if access.dnat != Excluded && group.Name == "" {
-				c.Reason = "WaitingGroup"
+		case access.mode == "DNAT" && access.dnat == Allowed:
+			if group.Mode == "Dynamic" || len(group.Addresses) != 1 {
+				reject("UnsupportedFeature")
+				c.Count = max(1, len(group.Addresses))
+				continue
 			}
-			if c.Reason == "WaitingVIP" {
-				c.Reason = "Denied"
-			}
+			cand.Owner.GroupID, cand.Group = groupID, group.Name
+			m.AddressType, m.ExternalAddress = "Static", string(group.Addresses[0])
+		case access.mode == "" && (access.dnat == Allowed || access.firewall == Allowed):
+			reject("NoMatchingMode")
 			continue
-		}
-		if group.Mode == "Dynamic" || len(group.Addresses) != 1 {
-			c.Reason = "UnsupportedFeature"
-			c.Count = max(1, len(group.Addresses))
-			return c
+		default:
+			reject("Denied")
+			continue
 		}
 		*budget--
 		if *budget < 0 {
 			return Choice{Reason: "CapacityExceeded"}
 		}
-		item, err := Identify(owner, gateway.Mapping{Interface: string(gw.Spec.Interface), Family: string(t.family), Mode: "DNAT", Protocol: a.Protocol, AddressType: "Static", ExternalAddress: string(group.Addresses[0]), ExternalPort: a.External, TargetAddress: ip.String(), TargetPort: a.Service})
+		item, err := Identify(cand.Owner, m)
 		if err != nil {
-			c.Reason = "IdentityUnknown"
-			return c
+			reject("IdentityUnknown")
+			continue
 		}
-		cand := Candidate{Owner: owner, Mapping: item, Reservation: reservation, Group: group.Name}
+		cand.Mapping = item
 		cand.PortError = portErrors[portErrorKey{ip, int32(a.Service), a.Protocol}]
 		c.Options = append(c.Options, cand)
 	}
-	if len(c.Options) > 0 {
-		c.Reason = ""
-	} else if c.Reason == "WaitingVIP" && group.Mode != "Dynamic" && len(group.Addresses) == 1 {
-		c.missing = &missingVIP{owner: owner, externalAddress: string(group.Addresses[0])}
+	if len(c.Options) > 0 && c.Reason != "IdentityUnknown" {
+		c.Reason, c.Count = "", 1
+	} else if c.Reason == "WaitingVIP" {
+		c.missing = &missingVIP{owner: owner, groupID: groupID}
 	}
 	return c
 }

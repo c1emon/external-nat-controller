@@ -38,8 +38,18 @@ func (db inventory) share(c mapping.Candidate) (*responsibility, bool) {
 			if v.Owner.MappingUID == c.Owner.MappingUID && v.Owner.ServiceUID != c.Owner.ServiceUID || affectsEndpoint(v, name) {
 				return nil, false
 			}
+			// Prepared and withdrawn records are absent from planner priority.
+			// They still own both keys until their journal handoff is complete.
+			if v.Owner.GatewayUID == c.Owner.GatewayUID && v.Mapping.MappingID != c.Mapping.MappingID &&
+				v.Mapping.Protocol == c.Mapping.Protocol && v.Mapping.ExternalPort == c.Mapping.ExternalPort &&
+				v.Mapping.ExternalAddress == c.Mapping.ExternalAddress {
+				return nil, false
+			}
 			if endpointName(v.Candidate) != name {
 				continue
+			}
+			if v.Owner.GatewayUID == c.Owner.GatewayUID && v.Mapping.Mode != c.Mapping.Mode {
+				return nil, false
 			}
 			if v.Owner.ServiceUID != c.Owner.ServiceUID || v.Owner.Class != c.Owner.Class || v.Reservation != c.Reservation || v.Cleaning || v.Invalidated || v.risky() || v.Mapping.MappingID != c.Mapping.MappingID && v.Op != nil && v.Op.Pending {
 				return nil, false

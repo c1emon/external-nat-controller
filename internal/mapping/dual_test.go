@@ -103,7 +103,7 @@ func TestIPv6ModeAndDisclosure(t *testing.T) {
 	}
 	r.Gateway.Spec.Policies[0].AllowedModes = []string{"*"}
 	r.Resolve()
-	if r.Choices[1].Reason != "UnsupportedFeature" || len(r.Choices[1].Options) != 0 {
+	if r.Choices[1].Reason != "FirewallAddressIneligible" || len(r.Choices[1].Options) != 0 {
 		t.Fatal("Firewall must not fall back to DNAT")
 	}
 	rule.Mode = "DNAT"

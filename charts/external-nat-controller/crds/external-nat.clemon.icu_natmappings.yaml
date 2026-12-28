@@ -267,7 +267,6 @@ spec:
                   - eligible
                   - externalPort
                   - family
-                  - group
                   - index
                   - mappingID
                   - mode
@@ -276,6 +275,9 @@ spec:
                   - targetAddress
                   - targetPort
                   type: object
+                  x-kubernetes-validations:
+                  - message: DNAT requires a group and Firewall must omit it
+                    rule: has(self.group) == (self.mode != 'Firewall')
                 type: array
               observedGeneration:
                 format: int64

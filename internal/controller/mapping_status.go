@@ -160,7 +160,8 @@ func stamp(t time.Time) string {
 
 func decisionOnly(reason string) bool {
 	switch reason {
-	case "Conflict", "Withdrawn", "Duplicate", "UnsupportedFeature", "NoMatchingMode":
+	case "Conflict", "Withdrawn", "Duplicate", "UnsupportedFeature", "NoMatchingMode",
+		"FirewallGroupForbidden", "FirewallPortMismatch", "FirewallAddressIneligible":
 		return true
 	}
 	return false

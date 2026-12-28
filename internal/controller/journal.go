@@ -28,6 +28,7 @@ type operation struct {
 }
 
 type responsibility struct {
+	ModeChanged            bool           `json:",omitempty"`
 	Unscoped               bool           `json:",omitempty"`
 	Review                 *cleanupReview `json:",omitempty"`
 	RiskUnknown            bool
@@ -93,12 +94,14 @@ func (db inventory) Prior(name string) (p []mapping.Prior) {
 	return
 }
 
-// Format 1 tracks a single static DNAT entry in a named group. Keep this
-// scope stable even if the gateway contract or advertised profiles change.
-func validFormat1Candidate(id string, c mapping.Candidate) bool {
+// Format 1 remains group-bound static DNAT. Format 2 also permits a
+// single IPv6 Direct entry with neither a group name nor a group identity.
+func validJournalCandidate(format int, id string, c mapping.Candidate) bool {
 	m := c.Mapping
-	if m.Mode != "DNAT" || m.AddressType != "Static" || c.Group == "" ||
-		m.Family != "IPv4" && m.Family != "IPv6" || m.Protocol != "TCP" && m.Protocol != "UDP" {
+	static := m.Mode == "DNAT" && m.AddressType == "Static" && c.Group != "" &&
+		(m.Family == "IPv4" || m.Family == "IPv6")
+	direct := format == 2 && m.Mode == "Firewall" && m.AddressType == "Direct" && c.Group == "" && m.Family == "IPv6"
+	if !static && !direct || m.Protocol != "TCP" && m.Protocol != "UDP" {
 		return false
 	}
 	// Identify checks the owner's group identity and wire invariants before
@@ -109,7 +112,7 @@ func validFormat1Candidate(id string, c mapping.Candidate) bool {
 }
 
 func (j journal) valid() bool {
-	if j.Format != 1 || j.AppUID == "" || j.App.Name == "" || j.App.Namespace == "" ||
+	if j.Format != 1 && j.Format != 2 || j.AppUID == "" || j.App.Name == "" || j.App.Namespace == "" ||
 		j.Gateway == "" || j.GatewayUID == "" || j.Connection == "" || j.Entries == nil ||
 		j.UID == "" && len(j.Entries) > 0 {
 		return false
@@ -117,11 +120,11 @@ func (j journal) valid() bool {
 	for id, v := range j.Entries {
 		if v == nil || v.Owner.MappingUID != j.AppUID || v.Owner.GatewayUID != j.GatewayUID ||
 			v.Generation < 1 || v.Policy == "" || v.Service.Name == "" || v.Service.Namespace == "" ||
-			v.Reservation != "Independent" && v.Reservation != "Cooperative" || !validFormat1Candidate(id, v.Candidate) {
+			v.Reservation != "Independent" && v.Reservation != "Cooperative" || !validJournalCandidate(j.Format, id, v.Candidate) {
 			return false
 		}
 		if v.Version != "" && (!gateway.ValidVersion(v.Base) || !gateway.ValidVersion(v.Version) || gateway.Compare(v.Version, v.Base) <= 0) ||
-			v.Withdrawn && !v.Cleaning {
+			v.ModeChanged && j.Format != 2 || (v.Withdrawn || v.ModeChanged) && !v.Cleaning {
 			return false
 		}
 		if _, ok := mapping.RestoreHistory(v.intent(), v.History); !ok {

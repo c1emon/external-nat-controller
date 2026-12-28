@@ -174,9 +174,10 @@ type Decision struct {
 	Reason          string `json:"reason"`
 }
 
+// +kubebuilder:validation:XValidation:rule="has(self.group) == (self.mode != 'Firewall')",message="DNAT requires a group and Firewall must omit it"
 type MappingResult struct {
 	Index          int32            `json:"index"`
-	Group          GroupName        `json:"group"`
+	Group          GroupName        `json:"group,omitempty"`
 	Family         string           `json:"family"`
 	Mode           string           `json:"mode"`
 	Protocol       string           `json:"protocol"`

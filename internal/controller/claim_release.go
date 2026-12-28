@@ -68,7 +68,7 @@ func (e *Engine) handoffReservation(ctx context.Context, db inventory, r *record
 			return nil
 		}
 		if x.Spec.Intent == "Reserve" {
-			if v.Invalidated && !releasing(x) && x.DeletionTimestamp == nil && (renew != nil && renew()) {
+			if v.Invalidated && !v.ModeChanged && !releasing(x) && x.DeletionTimestamp == nil && (renew != nil && renew()) {
 				return e.renewClaim(ctx, r, v, renew)
 			}
 

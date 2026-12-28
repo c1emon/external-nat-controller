@@ -34,26 +34,30 @@ func (in Input) invalid(r Request, old Prior) string {
 			return "ModeChanged"
 		}
 		group := ""
-		for _, id := range g.Status.ExternalIPGroups {
-			if id.GroupID == old.Owner.GroupID {
-				group = string(id.Name)
-			}
-		}
-		if group == "" {
-			for _, declared := range g.Spec.ExternalIPGroups {
-				if declared.Name == old.Group || old.Group == "" {
-					return ""
+		if m.Mode == "DNAT" {
+			for _, id := range g.Status.ExternalIPGroups {
+				if id.GroupID == old.Owner.GroupID {
+					group = string(id.Name)
 				}
 			}
-			return "GroupRemoved"
+			if group == "" {
+				for _, declared := range g.Spec.ExternalIPGroups {
+					if declared.Name == old.Group || old.Group == "" {
+						return ""
+					}
+				}
+				return "GroupRemoved"
+			}
 		}
 		a := Access{r.App.Namespace, m.Protocol, m.Mode, group, vip, m.ExternalPort, m.TargetPort}
 		if a.Match(g.Spec.Policies) != Allowed {
 			return "Revoked"
 		}
-		for _, v := range g.Spec.ExternalIPGroups {
-			if string(v.Name) == group && v.Mode != "Dynamic" && !hasAddress(v.Addresses, m.ExternalAddress) {
-				return "MemberRemoved"
+		if m.Mode == "DNAT" {
+			for _, v := range g.Spec.ExternalIPGroups {
+				if string(v.Name) == group && v.Mode != "Dynamic" && !hasAddress(v.Addresses, m.ExternalAddress) {
+					return "MemberRemoved"
+				}
 			}
 		}
 	}
@@ -88,7 +92,7 @@ func (in Input) invalid(r Request, old Prior) string {
 			}
 		}
 		switch c.Reason {
-		case "", "PortCountMismatch", "Denied":
+		case "", "PortCountMismatch", "Denied", "FirewallGroupForbidden", "FirewallPortMismatch", "FirewallAddressIneligible":
 			continue
 		}
 		// Use private selectors, not the redacted dimensions published
@@ -127,6 +131,9 @@ func (d selectors) couldCover(r Request, old Prior) bool {
 func (t selectedTarget) covers(old Prior) bool {
 	m, a := old.Mapping, t.dnat
 	target, _ := netip.ParseAddr(m.TargetAddress)
+	if m.Mode == "Firewall" && t.explicitGroup {
+		return false
+	}
 	return string(t.family) == m.Family && (!a.VIP.IsValid() || a.VIP == target) &&
 		a.Protocol == m.Protocol && (a.Service == 0 || a.Service == m.TargetPort) &&
 		(a.External == 0 || a.External == m.ExternalPort) &&

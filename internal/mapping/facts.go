@@ -25,6 +25,9 @@ func (f Facts) CheckBlock(m gateway.Mapping) string {
 	if f.InvalidatedRead || f.Revision == "" {
 		return "Unknown"
 	}
+	if f.Capabilities.Compatibility == "Full" && !f.Capabilities.Supports(m) {
+		return "UnsupportedProfile"
+	}
 	switch {
 	case m.Mode == "Firewall" && m.AddressType == "Direct":
 		return ""

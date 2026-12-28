@@ -39,6 +39,7 @@ type Evidence struct {
 	Accepted              Fact
 	MappingVersion, Phase string
 	Uncertain             bool
+	EndpointMismatch      bool
 	Entries               map[EndpointKey]Entry
 	// History survives incomplete reads without presenting stale entries.
 	history map[EndpointKey]Entry
@@ -113,8 +114,12 @@ func Inspect(in Intent, o gateway.Observation, previous *Evidence) Evidence {
 		out.Entries = map[EndpointKey]Entry{}
 		for _, ep := range d.Endpoints {
 			addr := netip.MustParseAddr(ep.Address)
-			if in.Mapping.AddressType != "Dynamic" && addr != netip.MustParseAddr(in.Mapping.ExternalAddress) {
-				return Evidence{Uncertain: true, history: out.history}
+			if endpointMismatch(in.Mapping, ep) {
+				// The logical declaration is still ours to remove. Never adopt
+				// an unexpected endpoint or advance any success timestamp.
+				out.Uncertain, out.EndpointMismatch = true, true
+				out.Entries = nil
+				return out
 			}
 			key := EndpointKey{id, d.MappingVersion, addr, ep.EndpointVersion}
 			entry, uncertain := inspectEntry(ep, out.history[key], d.Phase, o.Coverage.Runtime, limited, blocked)
@@ -130,6 +135,11 @@ func Inspect(in Intent, o gateway.Observation, previous *Evidence) Evidence {
 		out.history = nil
 	}
 	return out
+}
+
+func endpointMismatch(m gateway.Mapping, ep gateway.Endpoint) bool {
+	return m.AddressType != "Dynamic" && !sameAddress(ep.Address, m.ExternalAddress) ||
+		m.AddressType == "Direct" && ep.Category != "GlobalUnicast"
 }
 
 func inspectEntry(ep gateway.Endpoint, prior Entry, phase string, complete, limited, blocked bool) (Entry, bool) {
@@ -227,6 +237,10 @@ func Contrary(i Intent, o gateway.Observation, prev Evidence) Evidence {
 			continue
 		}
 		for _, ep := range d.Endpoints {
+			if endpointMismatch(i.Mapping, ep) {
+				prev.Uncertain, prev.EndpointMismatch = true, true
+				continue
+			}
 			if !sameAddress(ep.Address, i.Mapping.ExternalAddress) || ep.Runtime.Result != "Missing" && ep.Runtime.Result != "Mismatch" {
 				continue
 			}

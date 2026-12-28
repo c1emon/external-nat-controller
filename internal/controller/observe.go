@@ -131,7 +131,14 @@ func (v *responsibility) inspect(o gateway.Observation, eligible bool) mapping.E
 
 func (v *responsibility) negative(o gateway.Observation) {
 	p := v.prior()
-	v.History = mapping.Contrary(p.Intent, o, p.Evidence).History()
+	evidence := mapping.Contrary(p.Intent, o, p.Evidence)
+	if evidence.EndpointMismatch && v.Mapping.AddressType == "Direct" {
+		// An unexpected Direct endpoint supplies no verified forwarding
+		// target. Keep protection until a fresh complete observation.
+		v.Cleaning, v.RiskUnknown, v.Unscoped = true, true, true
+		v.expireReview()
+	}
+	v.History = evidence.History()
 	for _, h := range v.History {
 		if !h.InvalidatedAt.IsZero() && (v.EndpointVersion == "" || gateway.Compare(h.EndpointVersion, v.EndpointVersion) > 0) {
 			v.EndpointVersion = h.EndpointVersion

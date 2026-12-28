@@ -41,6 +41,12 @@ func (v *responsibility) invalidateReservation() {
 // Recheck this even on recovery: device risk may have appeared since the
 // renewal was submitted. Never reset an entry that still carries evidence.
 func (v *responsibility) readyForRenewal() bool {
+	return !v.ModeChanged && v.renewalCorrelatable()
+}
+
+// A previously dispatched renewal might arrive after a mode switch. Bind
+// that receipt for Release only, without authorizing another Reserve.
+func (v *responsibility) renewalCorrelatable() bool {
 	return v.Reservation == "Cooperative" && v.Intent == "Reserve" && v.requestBound() &&
 		v.RequestID != "" && v.RenewID != v.RequestID &&
 		v.ReservationUID != "" && !v.Creating && v.Invalidated && v.Cleaning && v.Withdrawn &&
@@ -81,7 +87,7 @@ func (v *responsibility) observeClaimIdentity(x *VIPReservationClaim, gateway st
 
 // Both immediate read-back and a later leader use this exact correlation.
 func (v *responsibility) acceptRenewal(x *VIPReservationClaim) bool {
-	if !v.readyForRenewal() || v.RenewID == "" ||
+	if !v.renewalCorrelatable() || v.RenewID == "" ||
 		!x.hasOnlyNATFinalizer() || x.Name != endpointName(v.Candidate) || releasing(x) ||
 		string(x.UID) != v.ReservationUID || !v.nextGeneration(x) {
 		return false
@@ -93,6 +99,7 @@ func (v *responsibility) acceptRenewal(x *VIPReservationClaim) bool {
 	}
 	*v = responsibility{
 		Candidate: v.Candidate, Generation: v.Generation, Policy: v.Policy, Service: v.Service,
+		ModeChanged: v.ModeChanged, Cleaning: v.ModeChanged,
 		Requester: v.Requester, Intent: "Reserve", RequestID: v.RenewID, RequestGeneration: v.ReservationGeneration + 1,
 		ReservationUID: v.ReservationUID, ReservationGeneration: x.Generation,
 	}

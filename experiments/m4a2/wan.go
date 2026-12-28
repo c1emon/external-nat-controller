@@ -1,6 +1,6 @@
 //go:build linux
 
-// Command wan verifies fresh connections from the isolated M4A.2 WAN.
+// Command wan verifies fresh connections from the isolated M4A.2 and M4A.3 WAN.
 // The independent observer also checks PF and the receiver's own receipts.
 package main
 
@@ -122,14 +122,34 @@ func main() {
 	mask, known := map[string]string{"all": "1111", "no6udp": "1110", "v4": "1100", "v6": "0011", "empty": "0000"}[os.Args[2]]
 	first, err := strconv.Atoi(os.Args[3])
 	direct := len(os.Args) == 5
-	if !ok || !known || err != nil || first < 40000 || first > 59980 || direct && os.Args[4] != "direct" {
+	firewall := direct && os.Args[4] == "m4a3"
+	vipMask := "0000"
+	if firewall {
+		// The two halves describe separate paths, WAN and routed VIP.
+		both, present := map[string]string{
+			"empty": "00000000", "all": "11110000", "v4": "11000000",
+			"wall": "11000011", "tcp": "11000010", "udp": "11000001", "direct6": "00000011",
+		}[os.Args[2]]
+		if !present {
+			log.Fatal("invalid M4A.3 stage")
+		}
+		mask, vipMask, known = both[:4], both[4:], true
+	}
+	if !ok || !known || err != nil || first < 40000 || first > 59980 || direct && !firewall && os.Args[4] != "direct" {
 		log.Fatal("invalid stage")
 	}
 	targets := []string{"10.92.0.40", "fd92::40"}
 	if os.Args[1] == "lb" {
 		targets[1] = "fd88:92::40"
 	}
-	count := 8
+	if firewall {
+		targets[1] = "3ffe:6e61:7403::40"
+	}
+	wanCount := 8
+	if firewall {
+		wanCount = 4
+	}
+	count := wanCount
 	if direct {
 		count += 4
 	}
@@ -138,14 +158,14 @@ func main() {
 		f := idx / 2
 		dest := []string{"10.40.0.2", "fd40::2"}[f]
 		kind := "wan"
-		if i >= 8 {
+		if i >= wanCount {
 			dest = targets[f]
 			kind = "direct"
 		}
 		src := []string{"10.40.0.1", "fd40::1"}[f]
 		network := []string{"tcp4", "udp4", "tcp6", "udp6"}[idx]
 		marker := rand.Text()[:15]
-		open := i < 8 && mask[idx] == '1'
+		open := i < wanCount && mask[idx] == '1' || i >= wanCount && vipMask[idx] == '1'
 		if err := echo(network, src, dest, prefix, marker+"\n", first+i, open); err != nil {
 			log.Fatal(kind, " ", network, " ", first+i, " ", err)
 		}

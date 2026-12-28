@@ -95,7 +95,11 @@ func (in Input) gate(r Request, c Candidate) string {
 	if in.Facts.Revision == "" {
 		return "Unknown"
 	}
-	if slices.Contains(s.Frozen, "*") || slices.Contains(s.Frozen, string(c.Group)) {
+	scope := string(c.Group)
+	if c.Mapping.Mode == "Firewall" {
+		scope = "Firewall"
+	}
+	if slices.Contains(s.Frozen, "*") || slices.Contains(s.Frozen, scope) {
 		return "Frozen"
 	}
 	return ""

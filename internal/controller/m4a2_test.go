@@ -15,7 +15,7 @@ import (
 //	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -mod=readonly -tags=integration,m2,m4a2 -c -o bin/m4a2.test ./internal/controller
 func TestM4A2(t *testing.T) {
 	l, cfg := openPair(t, labCase{
-		env: "ENAT_M4A2", dir: "/run/m4a2/", plugin: "0.8.0", checkpointTimeout: 10 * time.Minute,
+		env: "ENAT_M4A2", dir: "/run/m4a2/", plugin: "0.8.1", checkpointTimeout: 10 * time.Minute,
 		serviceReady: dualServiceReady, wan6: "fd40::2", vip6: dualVIP6,
 	})
 	g, start := l.prepare(cfg)

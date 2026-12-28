@@ -39,6 +39,8 @@ ENAT_M4A6=isolated /srv/m4a2-nat/m4a6.test -test.run '^TestM4A6$' -test.v -test.
 
 **注入失效**时按 [4i](../../docs/m4a4-lab.md#失效与换号) 暂停 WAN 发流，仅改临时 IPv4 TCP 监听，指向已核实无后端的临时 NodePort。等待正式 LB 自行恢复本轮原端口，确认 Invalidated 和原 VIP 直达后才恢复发流。不得手写回执。换号见证器拒绝过的 PUT 会令测试失败，后续成功不抵消。
 
+三轮均可用 [5h 观察器](../m4a5/README.md) 的 batch 模式和 pf-console，设置 `ENAT_M4A5=isolated ENAT_M4A5_TAKEOVER=1`，逐批核对 dual-a 和 dual-b 的收据。本轮[实测](../../docs/m4a6-lab.md)按检查点选择代表性正反例。以下 4i 和 3g 的固定批次仅作场景参考。
+
 ### combined
 
 按 [4i 观察器](../../docs/m4a4-lab.md) 的 lb 模式核查四个入口及负例。before 验空。partial 有两项开放、一项等待、一项拒绝。promoted 核实等待项原版本转为开放，按实际读回确定两条应通路径。invalidate 注入失效。held 时原两条仍受保护。renewed 验证先撤净再换号，两条恢复。single 仅余一条，empty 全阻断。
@@ -52,8 +54,8 @@ ENAT_M4A6=isolated /srv/m4a2-nat/m4a6.test -test.run '^TestM4A6$' -test.v -test.
 沿用 [5h 观察器](../m4a5/README.md) 的环境变量和双 Pod 收据检查。A 为 10.40.0.2 和 3ffe:6e61:7404::2，B 为 .3 和 ::3。
 
 1. before 保持范围外 .4 且无全局 IPv6。E07 暂停第一次真实 Claim 创建的成功响应，撤下 Manager 的 CA 后才放行。请求取消即失败。cancel-invalidate 时单 TCP4 已绑定、尚未提交，注入失效。程序观察 Invalidated 后删除申请，离线核实 Released 及清理。创建前、绑定后、Release 前与清理后设备均应为空且 revision 相同。cancel-empty 复核阻断。
-2. waiting 时 Manager 已停止。完成 [H02～H06](../../docs/m4a5-h.md) 的空态、A 获址、同址重拨、换至 B 和 IPv6 多址验证。保留旧址路由验证阻断，最后仅留 B。reconnected 核实原申请和端点版本。
+2. waiting 时 Manager 已停止。完成 [H02～H06](../../docs/m4a5-h.md) 的空态、A 获址、同址重拨、换至 B 和 IPv6 多址验证。保留旧址路由验证阻断，最后仅留 B。reconnected 核实原申请与当前 B 端点和设备一致。
 3. invalidate 再次注入失效。held 核实四项仍通，renewed 确认仅 TCP4 换号。offline 时 UDP 撤权待处理，四项仍通。tcp 时仅双族 TCP 可通。
-4. E09 的 deleting 已发起删除并重启 Manager，管理尚未恢复，核实两条 TCP 仍通且保护保留。empty 时确认撤净、Released 和 WAN 阻断。正常删除原 Service，确认 OVN 监听消失，再由新 Service 和 dual-b 接管原 VIP。直测双族双协议均到新 Pod，保留两代 Pod，开启观察器接管模式验证旧 WAN 地址和直达 VIP 均无误投。完成后才放行 empty。
+4. E09 的 deleting 已发起删除并重启 Manager，管理尚未恢复，核实两条 TCP 仍通且保护保留。仍停在 deleting 时正常删除旧 Service，核实双族 OVN 空对象、两份 Reserved 和零监听。新 Service dual-b 申请同址，核实 VIPConflict 和新流阻断。预先监听 Claim 回执与 Service 发布事件，再放行 deleting。到 empty 核实设备撤净和 Released 先于新 Service 获址。直测双族双协议均到新 Pod，保留两代 Pod，开启观察器接管模式验证旧 WAN 地址和直达 VIP 均无误投。完成后才放行 empty。
 
 每轮最后核实声明、风险、PF、映射日志和 Claim 撤净，再在来宾执行同场景的 `ENAT_DISPOSABLE_LAB=1 php tests/m4a6/lb.php clear 场景名`。核实账户与授权清理，销毁一次性盘和临时材料。程序通过只覆盖程序断言，需独立留存新流和接管结果，不能推断存量连接行为。

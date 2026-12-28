@@ -175,36 +175,18 @@ func references(x api.NATMapping, s api.NATGatewaySpec, p *mapping.Policy, move 
 		} else if n, v, _ := mapping.Ports(g.ExternalPorts.String()); n == 1 {
 			a.External = v
 		}
-		families := g.Families
-		if len(families) == 0 && len(g.IPs) == 0 && p != nil {
-			families = p.Families
-		}
-		if len(g.IPs) > 0 {
-			for _, v := range g.IPs {
-				a.VIP, _ = netip.ParseAddr(string(v))
-				if a.VIP.Is4() {
-					families = append(families, "IPv4")
-				} else {
-					families = append(families, "IPv6")
-				}
-			}
-			if len(g.IPs) > 1 {
-				a.VIP = netip.Addr{}
-			}
-		}
-		if len(families) == 0 {
-			families = []api.Family{"IPv4", "IPv6"}
-		}
-		for _, f := range families {
+		for f, vip := range mapping.PossibleTargets(g, p) {
+			a.VIP = vip
 			if f == "IPv6" {
-				if move {
+				mode := mapping.EntryMode(s, vip)
+				if move && mode != "DNAT" {
 					a.Mode = "Firewall"
 					if a.Match(s.Policies) != mapping.Excluded {
 						return true
 					}
 					a.Mode = "DNAT"
 				}
-				if !move && mapping.EntryMode(s, a.VIP) != "DNAT" {
+				if mode != "DNAT" && (!move || mode == "Firewall") {
 					continue
 				}
 			}

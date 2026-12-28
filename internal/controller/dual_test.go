@@ -192,3 +192,23 @@ func TestIPv6ReferenceScope(t *testing.T) {
 		t.Fatal("unknown target should protect gateway only")
 	}
 }
+
+func TestDualExplicitReferencesWithoutService(t *testing.T) {
+	r := dualSlots()
+	g := &r.App.Spec.Mappings[0]
+	g.IPs = []api.Name{"fd92::40", "10.92.0.40"}
+	has := func(group api.GroupName) bool {
+		return references(*r.App, r.Gateway.Spec, r.Policy, false, map[api.GroupName]bool{group: true})
+	}
+	if !has("six") || !has("public") {
+		t.Fatal("missing Service lost an explicit DNAT group reference")
+	}
+	r.Gateway.Spec.Policies[0].AllowedVIPCIDRs = []api.Name{"fd92::/64"}
+	if !has("six") || has("public") {
+		t.Fatal("each group requires authorization for its own VIP")
+	}
+	r.Gateway.Spec.IPv6.Rules[0].Mode = "Firewall"
+	if has("six") {
+		t.Fatal("Firewall target must not reserve a DNAT group")
+	}
+}

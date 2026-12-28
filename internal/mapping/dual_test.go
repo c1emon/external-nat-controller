@@ -154,6 +154,64 @@ func TestIndependentFamilyCleanup(t *testing.T) {
 	}
 }
 
+func TestServiceUnknownWithdrawal(t *testing.T) {
+	r := dualRequest()
+	in := Input{Gateway: r.Gateway, Current: true}
+	for _, ch := range r.Choices {
+		in.Old = append(in.Old, prior(ch.Options[0]))
+	}
+	r.Service, r.Choices, r.Reason = nil, nil, "ServiceUnknown"
+	in.Requests = []Request{r}
+	check := func(want ...string) {
+		t.Helper()
+		plans := in.Plans()
+		for i, action := range want {
+			if plans[i].Action != action {
+				t.Errorf("slot %d: got %v, want %v", i, plans[i].Action, action)
+			}
+		}
+	}
+	// TCP4, TCP6, UDP4, UDP6. An implicit protocol still depends on the Service.
+	check(Keep, Keep, Keep, Keep)
+	g := &r.App.Spec.Mappings[0]
+	g.Protocols = []api.Protocol{"TCP"}
+	check(Keep, Keep, Cleanup, Cleanup)
+	g.Protocols, g.Families = nil, []api.Family{"IPv4"}
+	check(Keep, Cleanup, Keep, Cleanup)
+	r.App.Spec.Mappings = append(r.App.Spec.Mappings, api.MappingGroup{
+		IPs: []api.Name{"FD92:0::40"}, Protocols: []api.Protocol{"UDP"}, ServicePorts: g.ServicePorts,
+	})
+	check(Keep, Cleanup, Keep, Keep)
+}
+
+func TestServiceUnknownExplicitConflict(t *testing.T) {
+	r := dualRequest()
+	udp := r.Choices[3].Options[0]
+	r.Gateway.Spec.Policies[0].AllowedVIPCIDRs = []api.Name{"fd92::/64", "10.92.0.0/24"}
+	r.Gateway.Spec.IPv6.Rules[0].CIDRs = []api.Name{"fd00::/8"}
+	r.Service, r.Choices, r.Reason = nil, nil, "ServiceUnknown"
+	in := Input{Gateway: r.Gateway, Requests: []Request{r}}
+	g := &r.App.Spec.Mappings[0]
+	g.Protocols = []api.Protocol{"UDP"}
+	g.IPs = []api.Name{"fd99::1", "10.92.0.40"}
+	if in.uncertainConflict(udp) {
+		t.Fatal("a denied IPv6 VIP and an authorized IPv4 VIP cannot block IPv6")
+	}
+	g.IPs = append(g.IPs, "fd92::41")
+	if !in.uncertainConflict(udp) {
+		t.Fatal("authorized alternative still competes on the external port")
+	}
+	port := intstr.FromInt(56302)
+	g.ExternalPorts = &port
+	if in.uncertainConflict(udp) {
+		t.Fatal("other VIP on another external port cannot block this target")
+	}
+	g.IPs = append(g.IPs, "FD92:0::40")
+	if !in.uncertainConflict(udp) {
+		t.Fatal("same target still competes despite different external ports")
+	}
+}
+
 func TestEquivalentIPv6Evidence(t *testing.T) {
 	in, o := view()
 	owner, m := identity()

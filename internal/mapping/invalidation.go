@@ -19,6 +19,13 @@ func (in Input) invalid(r Request, old Prior) string {
 	if r.Reason == "ReferenceDenied" || r.Reason == "WaitingService" || r.Reason == "NotLoadBalancer" {
 		return r.Reason
 	}
+	// ServiceUnknown follows successful validation of the current spec.
+	// Only withdraw if every group independently excludes this old slot.
+	if r.Reason == "ServiceUnknown" && !slices.ContainsFunc(r.App.Spec.Mappings, func(g api.MappingGroup) bool {
+		return couldCover(r, g, old)
+	}) {
+		return "Replaced"
+	}
 	m := old.Mapping
 	g := in.Gateway
 	if g != nil {
@@ -84,7 +91,9 @@ func (in Input) invalid(r Request, old Prior) string {
 		switch c.Reason {
 		case "", "PortCountMismatch", "Denied":
 		default:
-			uncertain = uncertain || couldCover(r, c, old)
+			if (c.Family == "" || c.Family == m.Family) && (c.Protocol == "" || c.Protocol == m.Protocol) {
+				uncertain = uncertain || couldCover(r, r.App.Spec.Mappings[c.Index], old)
+			}
 		}
 	}
 	if uncertain {
@@ -93,19 +102,9 @@ func (in Input) invalid(r Request, old Prior) string {
 	return "Replaced"
 }
 
-func couldCover(r Request, c Choice, old Prior) bool {
-	g := r.App.Spec.Mappings[c.Index]
+func couldCover(r Request, g api.MappingGroup, old Prior) bool {
 	m := old.Mapping
-	if c.Family != "" && c.Family != m.Family || c.Protocol != "" && c.Protocol != m.Protocol {
-		return false
-	}
 	if len(g.Protocols) > 0 && !slices.Contains(g.Protocols, api.Protocol(m.Protocol)) {
-		return false
-	}
-	if len(g.IPs) > 0 && !hasAddress(g.IPs, m.TargetAddress) {
-		return false
-	}
-	if !selectedFamily(g, r.Policy, api.Family(m.Family)) {
 		return false
 	}
 	if g.ServicePorts != nil {
@@ -129,7 +128,13 @@ func couldCover(r Request, c Choice, old Prior) bool {
 			return false
 		}
 	}
-	return true
+	target, _ := netip.ParseAddr(m.TargetAddress)
+	for family, vip := range PossibleTargets(g, r.Policy) {
+		if string(family) == m.Family && (!vip.IsValid() || vip == target) {
+			return true
+		}
+	}
+	return false
 }
 
 // Invalid also applies to protected candidates without device priority.

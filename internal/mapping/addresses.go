@@ -1,6 +1,7 @@
 package mapping
 
 import (
+	"iter"
 	"net/netip"
 	"slices"
 
@@ -48,13 +49,30 @@ func hasAddress(list []api.Name, address string) bool {
 	return slices.ContainsFunc(list, func(s api.Name) bool { return sameAddress(string(s), address) })
 }
 
-func selectedFamily(g api.MappingGroup, p *Policy, f api.Family) bool {
-	if len(g.IPs) > 0 {
-		return slices.ContainsFunc(g.IPs, func(s api.Name) bool { return family(gateway.ParseAddress(string(s))) == f })
+// PossibleTargets preserves explicit VIPs even before Service resolution.
+// An unknown VIP or default policy cannot prove that a target is excluded.
+func PossibleTargets(g api.MappingGroup, p *Policy) iter.Seq2[api.Family, netip.Addr] {
+	return func(yield func(api.Family, netip.Addr) bool) {
+		if len(g.IPs) > 0 {
+			for _, raw := range g.IPs {
+				ip := gateway.ParseAddress(string(raw))
+				if !yield(family(ip), ip) {
+					return
+				}
+			}
+			return
+		}
+		families := g.Families
+		if len(families) == 0 && p != nil {
+			families = p.Families
+		}
+		if len(families) == 0 {
+			families = []api.Family{"IPv4", "IPv6"}
+		}
+		for _, f := range families {
+			if !yield(f, netip.Addr{}) {
+				return
+			}
+		}
 	}
-	if len(g.Families) != 0 {
-		return slices.Contains(g.Families, f)
-	}
-	// An unknown policy is not evidence of exclusion.
-	return p == nil || slices.Contains(p.Families, f)
 }

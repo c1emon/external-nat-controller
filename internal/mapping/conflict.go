@@ -86,9 +86,6 @@ func (in Input) uncertainConflict(v Candidate) bool {
 			if len(g.Protocols) > 0 && !slices.Contains(g.Protocols, api.Protocol(m.Protocol)) {
 				continue
 			}
-			if !selectedFamily(g, r.Policy, api.Family(m.Family)) {
-				continue
-			}
 			group := Group(in.Gateway.Spec, g, api.Family(m.Family))
 			if group.Name == "" {
 				continue
@@ -104,14 +101,19 @@ func (in Input) uncertainConflict(v Candidate) bool {
 			} else if n, p, _ := Ports(g.ExternalPorts.String()); n == 1 {
 				a.External = p
 			}
-			if a.Match(in.Gateway.Spec.Policies) == Excluded {
-				continue
-			}
-			if (a.Service == 0 || a.Service == m.TargetPort) && (len(g.IPs) == 0 || hasAddress(g.IPs, m.TargetAddress)) {
-				return true
-			}
-			if (a.External == 0 || a.External == m.ExternalPort) && hasAddress(group.Addresses, m.ExternalAddress) {
-				return true
+			external := (a.External == 0 || a.External == m.ExternalPort) && hasAddress(group.Addresses, m.ExternalAddress)
+			target := gateway.ParseAddress(m.TargetAddress)
+			for family, vip := range PossibleTargets(g, r.Policy) {
+				if string(family) != m.Family || vip.IsValid() && EntryMode(in.Gateway.Spec, vip) != a.Mode {
+					continue
+				}
+				a.VIP = vip
+				if a.Match(in.Gateway.Spec.Policies) == Excluded {
+					continue
+				}
+				if external || (a.Service == 0 || a.Service == m.TargetPort) && (!vip.IsValid() || vip == target) {
+					return true
+				}
 			}
 		}
 	}

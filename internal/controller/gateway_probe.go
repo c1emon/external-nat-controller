@@ -3,10 +3,13 @@ package controller
 import (
 	"context"
 	"encoding/json/v2"
-	g "external-nat.clemon.icu/controller/internal/gateway"
-	"external-nat.clemon.icu/controller/internal/mapping"
+	"errors"
+	"net/http"
 	"slices"
 	"strings"
+
+	g "external-nat.clemon.icu/controller/internal/gateway"
+	"external-nat.clemon.icu/controller/internal/mapping"
 )
 
 type reads interface {
@@ -146,13 +149,19 @@ func (d *probeDiagnostic) probe(ctx context.Context, r reads, requests []mapping
 	d.stage = "interfaces"
 	res, err := r.Interfaces(ctx, g.InterfaceRequest{})
 	if failed(err) {
-		if http, ok := err.(*g.HTTPError); ok && http.Code == "RevisionConflict" {
+		// Even an error response can supersede the observation used for
+		// withdrawal. Keep it only for retaining contrary evidence.
+		var h *g.HTTPError
+		if errors.As(err, &h) && (h.Status == http.StatusConflict || h.Code == "RevisionConflict" ||
+			h.Revision != nil && *h.Revision != rev) {
 			f.InvalidatedRead = true
+			f.Revision = ""
 		}
 		return f
 	}
 	if !same(res.Header) {
 		f.InvalidatedRead = true
+		f.Revision = ""
 		return f
 	}
 	f.Interfaces = make(map[g.Query]g.Snapshot, len(res.Interfaces))

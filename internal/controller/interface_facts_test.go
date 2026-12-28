@@ -73,3 +73,37 @@ func TestStaticInterfaceDiagnostics(t *testing.T) {
 		})
 	}
 }
+
+type failedEnumeration struct {
+	*familyReader
+	err error
+}
+
+func (r failedEnumeration) Interfaces(context.Context, g.InterfaceRequest) (g.Interfaces, error) {
+	return g.Interfaces{}, r.err
+}
+
+func TestInterfaceErrorRevisionFence(t *testing.T) {
+	rev, advanced, no := "101", "102", false
+	reader := &familyReader{
+		Header:     g.Header{APIVersion: "v1", Revision: &rev},
+		Protection: g.Protection{Complete: true, EmergencyDisabled: &no, Retiring: &no},
+	}
+	for _, tc := range []struct {
+		name       string
+		err        *g.HTTPError
+		invalidate bool
+	}{
+		{"advanced", &g.HTTPError{Status: 503, Code: "Unavailable", Revision: &advanced}, true},
+		{"conflict", &g.HTTPError{Status: 409}, true},
+		{"same", &g.HTTPError{Status: 503, Code: "Unavailable", Revision: &rev}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := probe(t.Context(), failedEnumeration{reader, tc.err}, nil)
+			if !f.Failed || f.InvalidatedRead != tc.invalidate || (f.Revision == "") != tc.invalidate ||
+				f.Observation.Revision == nil || *f.Observation.Revision != rev {
+				t.Fatal("failed enumeration lost the observation or left an obsolete revision eligible for handoff")
+			}
+		})
+	}
+}

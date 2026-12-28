@@ -30,7 +30,7 @@ func invalidatedReference() (*cycle, mapping.Request, *responsibility) {
 func TestRenewalDemandAfterWithdrawal(t *testing.T) {
 	c, q, v := invalidatedReference()
 	r := c.db[v.Owner.MappingUID]
-	if v.canExitOffline(q.App) {
+	if v.canExitOffline(c.input, q) {
 		t.Fatal("lost the surviving reference without a management round")
 	}
 	if c.renewalDemand(t.Context(), r, v, mapping.Facts{}, nil) != holdReference {
@@ -64,8 +64,24 @@ func TestRenewalDemandAfterWithdrawal(t *testing.T) {
 	}
 	now := meta.Now()
 	q.App.DeletionTimestamp = &now
-	if !v.canExitOffline(q.App) || other.canExitOffline(q.App) {
+	if !v.canExitOffline(c.input, q) || other.canExitOffline(c.input, q) {
 		t.Fatal("offline cancellation requires withdrawal and no device history")
+	}
+}
+
+func TestOfflineInvalidationNeedsWithdrawal(t *testing.T) {
+	c, q, v := invalidatedReference()
+	q.Service, q.Reason = nil, "ServiceUnknown"
+	if v.canExitOffline(c.input, q) {
+		t.Fatal("an unreadable Service cannot prove withdrawal")
+	}
+	q.App.Spec.Mappings[0].ExternalPorts = nil
+	if !v.canExitOffline(c.input, q) {
+		t.Fatal("the old translated port is no longer requested")
+	}
+	v.RiskUnknown = true
+	if v.canExitOffline(c.input, q) {
+		t.Fatal("withdrawal bypassed unresolved device risk")
 	}
 }
 

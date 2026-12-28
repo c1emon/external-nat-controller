@@ -68,7 +68,7 @@ func (c *cycle) offlineExit(ctx context.Context) (bool, error) {
 		r := c.db[string(a.UID)]
 		if r != nil {
 			for _, v := range r.Entries {
-				if !v.canExitOffline(a) {
+				if !v.canExitOffline(c.input, q) {
 					continue
 				}
 				if err := c.handoffReservation(ctx, c.db, r, v, gateway.Observation{}, yieldReference, nil); err != nil {

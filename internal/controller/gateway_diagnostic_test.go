@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
@@ -66,6 +67,38 @@ func TestProbeDiagnostics(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Replay the plugin's failed observe envelope without assuming why the
+// device could not collect evidence. Only the next full probe can recover.
+func incompleteObservation(t *testing.T) mapping.Facts {
+	t.Helper()
+	device := gatewaytest.New()
+	var injected atomic.Bool
+	cfg, auth := gatewaytest.TLS(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == g.Root+"observe" && !injected.Swap(true) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"apiVersion":"v1","revision":null,"error":{"code":"EvidenceIncomplete"}}`))
+			return
+		}
+		device.ServeHTTP(w, r)
+	}))
+	client, err := g.New(cfg, auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	var d probeDiagnostic
+	f := d.probe(t.Context(), client, nil)
+	if !f.Failed || f.Reason != "GatewayUnknown" || f.Revision != "" || d.stage != "observe" ||
+		d.httpStatus != 503 || d.failure != "EvidenceIncomplete" {
+		t.Fatalf("unexpected observe failure: %s %+v", f.Reason, d)
+	}
+	if next := d.probe(t.Context(), client, nil); next.Reason != "" || next.Revision == "" || d.failure != "" || d.httpStatus != 0 {
+		t.Fatalf("failed to recover on complete probe: %s %+v", next.Reason, d)
+	}
+	return f
 }
 
 func TestProbeDiagnosticTransitions(t *testing.T) {

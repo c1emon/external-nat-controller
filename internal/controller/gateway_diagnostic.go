@@ -25,8 +25,9 @@ func (d *probeDiagnostic) recordError(err error) {
 		d.httpStatus, d.revision = h.Status, h.Revision
 		d.failure = "HTTP"
 		// Device codes are arbitrary text, not safe log fields.
-		if h.Code == "RevisionConflict" {
-			d.failure = "RevisionConflict"
+		switch h.Code {
+		case "RevisionConflict", "EvidenceIncomplete":
+			d.failure = h.Code
 		}
 	case errors.Is(err, context.DeadlineExceeded):
 		d.failure = "Timeout"

@@ -234,3 +234,34 @@ func TestClaimOfflineCancellation(t *testing.T) {
 		t.Fatal("unsubmitted cancellation waited for management or LB")
 	}
 }
+
+// The mapping stays live, but its Service is gone before the first write.
+// Neither an Invalidated receipt nor an offline gateway requires renewal.
+func TestClaimOfflineInvalidatedCancellation(t *testing.T) {
+	e, g, a, _, p, _ := fixture(t, "Cooperative")
+	ctx := t.Context()
+	x, err := e.lookupClaim(ctx, p.Candidate)
+	must(t, err)
+	x.Status = VIPReservationClaimStatus{Result: "Invalidated", RequestID: x.Spec.RequestID, ObservedGeneration: x.Generation}
+	must(t, fixtureAdmin(e).Status().Update(ctx, x))
+	// A management retry skips the online exit phase entirely.
+	for range 2 {
+		db, err := e.recover(ctx)
+		must(t, err)
+		c := &cycle{Engine: e, writeEnabled: true, db: db, snap: e.Read(ctx),
+			batch: Batch{Name: g.Name, Gateway: g, Mappings: []api.NATMapping{*a}}}
+		c.input.Gateway = g
+		must(t, c.resolveBatch(ctx))
+		_, err = c.offlineExit(ctx)
+		must(t, err)
+	}
+	got, err := e.lookupClaim(ctx, p.Candidate)
+	must(t, err)
+	db, err := e.recover(ctx)
+	must(t, err)
+	r := db[string(a.UID)]
+	if r == nil || len(r.Entries) != 0 || got == nil || got.UID != x.UID || got.Spec.Intent != "Release" ||
+		got.Annotations[releaseKey] != string(x.UID)+"/"+x.Spec.RequestID+"/"+got.Spec.RequestID || !hasNATFinalizer(got) {
+		t.Fatal("unsubmitted invalidated reservation waited for management after Service removal")
+	}
+}

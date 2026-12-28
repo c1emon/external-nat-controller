@@ -22,10 +22,12 @@ const (
 
 // Without management observations we can only cancel work that never reached
 // the device. A surviving invalidated entry needs an online election.
-func (v *responsibility) canExitOffline(a *api.NATMapping) bool {
+func (v *responsibility) canExitOffline(in mapping.Input, q mapping.Request) bool {
+	// Ignore Cleaning here. Invalidation alone sets that bit even when
+	// the original Service and declaration still need a renewal.
 	return v.Reservation == "Cooperative" && v.Withdrawn && v.Cleaning && v.Base == "" && v.Version == "" &&
 		v.Op == nil && v.CreateOp == nil && v.Review == nil && !v.risky() && !v.Creating &&
-		(!v.Invalidated || v.ModeChanged || a.DeletionTimestamp != nil)
+		(!v.Invalidated || v.ModeChanged || in.Invalid(q, mapping.Prior{Candidate: v.Candidate}))
 }
 
 // Recompute selection after withdrawal. Selected survives a freeze even

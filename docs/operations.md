@@ -117,6 +117,8 @@ kubectl ext-nat action describe resume-edge-abc12
 
 同一网关首次失败及失败类别变化时记录，单纯版本或数量变化不重复记录。正常读取后再次出错会重新记录。日志只包含网关资源名、受限的版本和状态字段及聚合计数。缺失字段不能当作零风险，运行计数不能证明真实新流已送达。
 
+`stage=observe`、`httpStatus=503`、`failure=EvidenceIncomplete` 表示插件未能提供观察证据。过滤器锁忙是可能原因之一。结合插件同期记录判断，不能仅凭该码认定锁忙。`confirmed` 包含仍可保留的历史确认，遇到 `Degraded` 即使数量等于 `attempted`，也要核对逐址 `previouslyConfirmed` 和 `runtimeVerified`，等待新一轮完整证据。
+
 ### 地址组与映射查询
 
 **M4A.5e 当前入口**　管理员读取 `NATGateway.status.interfaces`。与 Controller 同版安装更新后的 NATGateway CRD。接口诊断按逻辑接口和地址族列出状态、地址、类别、原因和观察时间。观测不完整时旧值标为 `stale`，不参与计算。完整枚举中消失的组合不再展示。诊断列表序列化超过 256 KiB 时整份省略，条件 `InterfaceStatusComplete=False`，原因 `StatusCapacityExceeded`。业务侧只使用本声明的 observe 结果。以下 CLI 为目标用法。

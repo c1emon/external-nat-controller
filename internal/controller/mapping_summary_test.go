@@ -163,11 +163,11 @@ func TestHistoricalSummaryIsNotReady(t *testing.T) {
 
 func TestSharedHistoryRequiresKnownCapabilityLoss(t *testing.T) {
 	c, r, v := existingMapping()
-	r.Gateway.Spec.ExternalIPGroups[0].Addresses = []api.Name{"203.0.113.10", "203.0.113.11", "203.0.113.12"}
+	r.Gateway.Spec.ExternalIPGroups[0].Addresses = []api.Name{"203.0.113.10", "203.0.113.11", "203.0.113.12", "203.0.113.13", "203.0.113.14"}
 	r.Resolve()
 	c.input.Requests[0] = r
-	// Two admitted addresses share a target. A third has no admission.
-	for _, ch := range r.Choices[:2] {
+	// Four admitted addresses share a target. A fifth has no admission.
+	for _, ch := range r.Choices[:4] {
 		entry := *v
 		entry.Candidate = ch.Options[0]
 		entry.EndpointVersion, entry.Phase = "2", "Active"
@@ -189,7 +189,7 @@ func TestSharedHistoryRequiresKnownCapabilityLoss(t *testing.T) {
 		}
 		s := c.results(t.Context(), r, plans, c.db, f, true)
 		got := assess(&s)
-		if len(s.Mappings) != 2 || got.State != state || got.Confirmed != confirmed || got.Attempted != 2 {
+		if len(s.Mappings) != 4 || got.State != state || got.Confirmed != confirmed || got.Attempted != 4 {
 			t.Fatalf("%s: wrong status for shared history: %+v", reason, got.MappingSummary)
 		}
 		for _, m := range s.Mappings {
@@ -199,9 +199,8 @@ func TestSharedHistoryRequiresKnownCapabilityLoss(t *testing.T) {
 			}
 		}
 	}
-	for _, why := range []string{"GatewayUnknown", "Backoff"} {
-		check(mapping.Facts{Reason: why}, why, "Degraded", 2)
-	}
+	check(incompleteObservation(t), "GatewayUnknown", "Degraded", 4)
+	check(mapping.Facts{Reason: "Backoff"}, "Backoff", "Degraded", 4)
 	check(mapping.Facts{Reason: "GatewayUnknown", InvalidatedRead: true}, "GatewayUnknown", "Degraded", 0)
 	check(mapping.Facts{Revision: "3", Capabilities: gateway.Capabilities{Compatibility: "Full"}},
 		"UnsupportedProfile", "Failed", 0)

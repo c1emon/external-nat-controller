@@ -16,8 +16,10 @@ type snapshotReader struct {
 
 func (r *snapshotReader) Interfaces(ctx context.Context, req g.InterfaceRequest) (g.Interfaces, error) {
 	out, err := r.familyReader.Interfaces(ctx, req)
-	if err == nil && req.Queries[0].Family == "IPv6" {
-		out.Interfaces[0] = r.v6
+	for i, snapshot := range out.Interfaces {
+		if snapshot.Family == "IPv6" {
+			out.Interfaces[i] = r.v6
+		}
 	}
 	return out, err
 }

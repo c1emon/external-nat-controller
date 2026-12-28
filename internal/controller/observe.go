@@ -52,7 +52,7 @@ func (v *responsibility) checkRisk(f mapping.Facts, current bool) {
 			return
 		}
 	}
-	if v.Version != "" && gateway.Compare(f.Revision, v.Version) < 0 {
+	if !v.currentVersion(f.Revision) {
 		return
 	}
 	v.Unscoped = false
@@ -61,11 +61,40 @@ func (v *responsibility) checkRisk(f mapping.Facts, current bool) {
 	v.Risks = nil
 }
 
+// EndpointVersion is a lower bound on a trustworthy device revision,
+// including after that particular endpoint has disappeared.
+func (v *responsibility) currentVersion(revision string) bool {
+	return gateway.Compare(revision, v.Version) >= 0 && gateway.Compare(revision, v.EndpointVersion) >= 0
+}
+
+func (v *responsibility) evidence(o gateway.Observation) mapping.Evidence {
+	if o.Revision != nil && !v.currentVersion(*o.Revision) {
+		return mapping.Evidence{Uncertain: true}
+	}
+	p := v.prior()
+	return mapping.Inspect(p.Intent, o, &p.Evidence)
+}
+
 func (v *responsibility) inspect(o gateway.Observation, eligible bool) mapping.Evidence {
 	v.resolveRestore(o)
-	p := v.prior()
-	result := mapping.Inspect(p.Intent, o, &p.Evidence)
-	if result.Accepted == mapping.No || result.Accepted == mapping.Yes && len(result.Entries) == 0 && !result.Uncertain && mapping.CompleteCoverage(o.Coverage) {
+	result := v.evidence(o)
+	dynamic := v.Mapping.AddressType == "Dynamic"
+	if v.EvidenceGap != nil && result.CompleteSet {
+		// A compacted negative could have belonged to any retained
+		// address. Require fresh proof before promoting a match.
+		gap := v.EvidenceGap
+		v.EvidenceGap = nil
+		for _, e := range result.Entries {
+			if !(e.Runtime == mapping.No && !e.InvalidatedAt.Before(*gap) ||
+				e.Runtime == mapping.Yes && e.CheckedAt.After(*gap)) {
+				v.EvidenceGap = gap
+				break
+			}
+		}
+	}
+	if dynamic && result.Accepted == mapping.No && result.CompleteSet {
+		v.History = nil
+	} else if !dynamic && (result.Accepted == mapping.No || result.Accepted == mapping.Yes && len(result.Entries) == 0 && !result.Uncertain && mapping.CompleteCoverage(o.Coverage)) {
 		for i := range v.History {
 			v.History[i].Commit = mapping.No
 			v.History[i].Runtime = mapping.Unknown
@@ -94,39 +123,39 @@ func (v *responsibility) inspect(o gateway.Observation, eligible bool) mapping.E
 				}
 			}
 		}
-		positive := eligible && !v.Cleaning && !result.Uncertain && mapping.CompleteCoverage(o.Coverage)
-		for _, next := range result.History() {
-			if v.EndpointVersion == "" || gateway.Compare(next.EndpointVersion, v.EndpointVersion) > 0 {
-				v.EndpointVersion = next.EndpointVersion
-			}
-			if !positive {
-				var old mapping.Entry
-				for _, h := range v.History {
-					if h.EndpointKey == next.EndpointKey {
-						old = h.Entry
-					}
-				}
-				if next.Commit == mapping.No {
-					old.Commit = mapping.No
-				}
-				old.Runtime = mapping.Unknown
-				next.Entry = old
-			}
-			found := false
-			for i, h := range v.History {
-				if next.EndpointKey == h.EndpointKey {
-					v.History[i] = next
-					found = true
-					break
-				}
-			}
-			if !found {
-				v.History = append(v.History, next)
-			}
-		}
+		v.mergeHistory(result, eligible && !v.Cleaning && v.EvidenceGap == nil)
 	}
 	v.negative(o)
 	return result
+}
+
+func (v *responsibility) mergeHistory(result mapping.Evidence, eligible bool) {
+	dynamic := v.Mapping.AddressType == "Dynamic"
+	positive := eligible && result.CompleteSet && (dynamic || !result.Uncertain)
+	previous := make(map[mapping.EndpointKey]mapping.Entry, len(v.History))
+	var retained []mapping.History
+	for _, h := range v.History {
+		previous[h.EndpointKey] = h.Entry
+		if _, seen := result.Entries[h.EndpointKey]; !seen && !(dynamic && result.CompleteSet) {
+			retained = append(retained, h)
+		}
+	}
+	for key, next := range result.Entries {
+		if gateway.Compare(key.EndpointVersion, v.EndpointVersion) > 0 {
+			v.EndpointVersion = key.EndpointVersion
+		}
+		if !positive {
+			old := previous[key]
+			if next.Commit == mapping.No {
+				old.Commit = mapping.No
+			}
+			old.Runtime = mapping.Unknown
+			next = old
+		}
+		retained = append(retained, mapping.History{EndpointKey: key, Entry: next})
+	}
+	// negative sorts all retained keys, also for an incomplete read.
+	v.History = retained
 }
 
 func (v *responsibility) negative(o gateway.Observation) {
@@ -140,7 +169,7 @@ func (v *responsibility) negative(o gateway.Observation) {
 	}
 	v.History = evidence.History()
 	for _, h := range v.History {
-		if !h.InvalidatedAt.IsZero() && (v.EndpointVersion == "" || gateway.Compare(h.EndpointVersion, v.EndpointVersion) > 0) {
+		if gateway.Compare(h.EndpointVersion, v.EndpointVersion) > 0 {
 			v.EndpointVersion = h.EndpointVersion
 		}
 	}

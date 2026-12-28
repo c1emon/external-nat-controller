@@ -360,6 +360,46 @@ spec:
                   - reason
                   type: object
                 type: array
+              interfaces:
+                items:
+                  description: Stale addresses and their observation time are retained
+                    only for diagnosis.
+                  properties:
+                    addresses:
+                      items:
+                        properties:
+                          address:
+                            type: string
+                          category:
+                            type: string
+                          state:
+                            type: string
+                        required:
+                        - address
+                        - category
+                        - state
+                        type: object
+                      type: array
+                    family:
+                      type: string
+                    interface:
+                      type: string
+                    observedAt:
+                      type: string
+                    reasons:
+                      items:
+                        type: string
+                      type: array
+                    stale:
+                      type: boolean
+                    state:
+                      type: string
+                  required:
+                  - family
+                  - interface
+                  - state
+                  type: object
+                type: array
               isolation:
                 properties:
                   confirmedBy:

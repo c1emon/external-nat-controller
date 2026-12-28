@@ -223,7 +223,7 @@ func TestEquivalentIPv6Evidence(t *testing.T) {
 	d.Mapping.TargetAddress = "FD00:0::1"
 	d.Endpoints[0].Address = d.Mapping.ExternalAddress
 	d.Endpoints[0].Runtime.Result = "Mismatch"
-	if !collision(in.Mapping, d.Mapping) || !deviationConflict(gateway.Deviation{Address: &d.Mapping.ExternalAddress, TargetAddress: &d.Mapping.TargetAddress}, in.Mapping) {
+	if !collision(Candidate{Mapping: in.Mapping}, Candidate{Mapping: d.Mapping}) || !deviationConflict(gateway.Deviation{Address: &d.Mapping.ExternalAddress, TargetAddress: &d.Mapping.TargetAddress}, in.Mapping) {
 		t.Fatal("equivalent address bypassed conflict")
 	}
 	if h := Contrary(in, o, Evidence{}).History(); len(h) != 1 || h[0].Runtime != No {

@@ -14,6 +14,7 @@ import (
 // Formats 1 and 2 use the same flat entry schema. In particular, adding
 // fields to a candidate must not silently change the recovery contract.
 type journalEntry struct {
+	EvidenceGap                       *time.Time     `json:",omitzero"` // format 3 only
 	ModeChanged                       bool           `json:",omitempty"`
 	Unscoped                          bool           `json:",omitempty"`
 	Review                            *cleanupReview `json:",omitempty"`
@@ -49,6 +50,7 @@ type journalEntry struct {
 
 func (v *responsibility) MarshalJSONTo(enc *jsontext.Encoder) error {
 	return json.MarshalEncode(enc, journalEntry{
+		EvidenceGap: v.EvidenceGap,
 		ModeChanged: v.ModeChanged, Unscoped: v.Unscoped, Review: v.Review, RiskUnknown: v.RiskUnknown, ScopedRisk: v.ScopedRisk,
 		RetryAfter: v.RetryAfter, Rejection: v.Rejection, Phase: v.Phase, EndpointVersion: v.EndpointVersion,
 		Deviations: v.Deviations, CreateOp: v.CreateOp, Requester: v.Requester, Handoff: v.Handoff,
@@ -67,6 +69,7 @@ func readEntry(dec *jsontext.Decoder, v *responsibility, sources map[string]stri
 		return err
 	}
 	*v = responsibility{
+		EvidenceGap: e.EvidenceGap,
 		ModeChanged: e.ModeChanged, Unscoped: e.Unscoped, Review: e.Review, RiskUnknown: e.RiskUnknown, ScopedRisk: e.ScopedRisk,
 		RetryAfter: e.RetryAfter, Rejection: e.Rejection, Phase: e.Phase, EndpointVersion: e.EndpointVersion,
 		Deviations: e.Deviations, CreateOp: e.CreateOp, Requester: e.Requester, Handoff: e.Handoff,

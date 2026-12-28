@@ -35,7 +35,7 @@ func (c *cycle) local(ctx context.Context) error {
 			if g := c.input.Gateway; g != nil && v.Reservation == "Cooperative" && v.Mapping.Family == "IPv6" {
 				mode := mapping.EntryMode(g.Spec, gateway.ParseAddress(v.Mapping.TargetAddress))
 				if mode != v.Mapping.Mode {
-					r.Format, v.ModeChanged = 2, true
+					r.Format, v.ModeChanged = max(r.Format, 2), true
 				}
 			}
 			if v.ModeChanged || v.unusedIndependent(c.snap) || c.input.Invalid(q, v.prior()) {
@@ -182,6 +182,9 @@ func (c *cycle) retainNegatives(ctx context.Context, f mapping.Facts) error {
 			}
 			v.negative(f.Observation)
 		}
+		if err := r.reserveCleanup(); err != nil {
+			return err
+		}
 		if err := c.changedRecord(ctx, r); err != nil {
 			return err
 		}
@@ -219,6 +222,9 @@ func (c *cycle) observeEntries(ctx context.Context, f mapping.Facts, requests ma
 			if !v.Withdrawn && (v.Cleaning || v.needsFence()) && !v.deleteDelayed() {
 				remove = append(remove, submission{entry: v})
 			}
+		}
+		if err := r.reserveCleanup(); err != nil {
+			return nil, err
 		}
 		if err := c.changedRecord(ctx, r); err != nil {
 			return nil, err

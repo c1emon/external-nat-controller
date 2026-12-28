@@ -60,8 +60,7 @@ func (db inventory) checkShare(c mapping.Candidate, replay func(*responsibility)
 			// Prepared and withdrawn records are absent from planner priority.
 			// They still own both keys until their journal handoff is complete.
 			if v.Owner.GatewayUID == c.Owner.GatewayUID && v.Mapping.MappingID != c.Mapping.MappingID &&
-				v.Mapping.Protocol == c.Mapping.Protocol && v.Mapping.ExternalPort == c.Mapping.ExternalPort &&
-				v.Mapping.ExternalAddress == c.Mapping.ExternalAddress {
+				mapping.SameListener(v.Candidate, c) {
 				return nil, false
 			}
 			if endpointName(v.Candidate) != name {

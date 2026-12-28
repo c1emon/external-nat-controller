@@ -19,7 +19,7 @@ type tally struct {
 
 func (t *tally) reason(reason string) {
 	switch reason {
-	case "WaitingVIP", "WaitingGateway", "WaitingService", "WaitingForAddress", "Stabilizing",
+	case "WaitingVIP", "WaitingGateway", "WaitingService", "WaitingForAddress", "Stabilizing", "AddressAmbiguous", "LinkDown",
 		"PendingProtection", "ClaimPending", "ClaimDeleting", "ReservationModeChangePending", "CleanupPending",
 		"Cleaning", "DeviceDeleting", "InterfaceNotReady", "StaticAddressUnavailable", "WaitingGroup", "Backoff", "Unconfirmed", "Frozen", "GatewayBlocked":
 		t.Waiting++
@@ -47,9 +47,12 @@ func (t *tally) result(m api.MappingResult) {
 		t.reason(m.Reason)
 		return
 	}
+	if m.Reason == "PendingVerification" || m.Reason == "OperationUnknown" {
+		t.unknown = true
+	}
 	for _, w := range m.Waiting {
 		t.Waiting++
-		if w.Reason == "Unknown" || m.Reason == "PendingVerification" || m.Reason == "OperationUnknown" {
+		if w.Reason == "Unknown" {
 			t.unknown = true
 		}
 	}

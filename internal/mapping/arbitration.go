@@ -362,7 +362,7 @@ func (a *planner) heldConflict(p *Plan) string {
 		if !a.cleaning[h.Mapping.MappingID] || h.Owner.MappingUID != c.Owner.MappingUID || h.Mapping.Protocol != c.Mapping.Protocol || h.Mapping.Family != c.Mapping.Family {
 			continue
 		}
-		if collision(h.Mapping, c.Mapping) || h.Mapping.ExternalPort == c.Mapping.ExternalPort && h.Mapping.TargetPort == c.Mapping.TargetPort {
+		if collision(h, c) || h.Mapping.ExternalPort == c.Mapping.ExternalPort && h.Mapping.TargetPort == c.Mapping.TargetPort {
 			p.Depends = append(p.Depends, h.Mapping.MappingID)
 		}
 	}
@@ -383,18 +383,18 @@ func (a *planner) heldConflict(p *Plan) string {
 func (a *planner) arbitrate() {
 	// Remove duplicates before testing external keys. An invalid newcomer
 	// must not prevent an unrelated legal entry from sharing its target.
-	external := map[socket]int{}
-	uncertain := map[socket]bool{}
+	external := map[listener]int{}
+	uncertain := map[listener]bool{}
 	for _, i := range a.contend {
 		p := &a.out[i]
 		if a.counts[p.Mapping.MappingID] > 1 {
 			p.Reason = "Duplicate"
 			continue
 		}
-		external[externalKey(p.Mapping)]++
+		external[externalKey(p.Candidate)]++
 	}
 	for _, c := range a.unknown {
-		uncertain[externalKey(c.Mapping)] = true
+		uncertain[externalKey(c)] = true
 	}
 
 	groups := map[socket]sharing{}
@@ -403,7 +403,7 @@ func (a *planner) arbitrate() {
 		if p.Reason != "" {
 			continue
 		}
-		key := externalKey(p.Mapping)
+		key := externalKey(p.Candidate)
 		switch {
 		case external[key] > 1:
 			p.Reason = "Conflict"

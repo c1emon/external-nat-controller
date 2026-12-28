@@ -72,8 +72,11 @@ func (e *Engine) reserveEntry(ctx context.Context, db inventory, a *api.NATMappi
 			return nil
 		}
 		format := r.Format
-		if format == 1 && v.Mapping.AddressType == "Direct" {
-			r.Format = 2
+		switch v.Mapping.AddressType {
+		case "Direct":
+			r.Format = max(format, 2)
+		case "Dynamic":
+			r.Format = 3
 		}
 		r.Entries[id] = v
 		if err := checkCapacity(a, r, slots, 0); err != nil {

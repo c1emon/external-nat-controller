@@ -180,6 +180,13 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out := g.Interfaces{Header: d.header()}
+		if len(in.Queries) == 0 {
+			for _, family := range []string{"IPv4", "IPv6"} {
+				if _, ok := d.addresses[family]; ok {
+					in.Queries = append(in.Queries, g.Query{Interface: "wan", Family: family})
+				}
+			}
+		}
 		for _, q := range in.Queries {
 			address, ok := d.addresses[q.Family]
 			if !ok {

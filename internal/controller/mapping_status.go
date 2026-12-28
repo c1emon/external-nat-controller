@@ -265,6 +265,28 @@ func projectStatus(q mapping.RequestPlan, db inventory, f mapping.Facts, current
 			s.Mappings = append(s.Mappings, *result)
 		}
 	}
+	if rec != nil && rec.Format == 3 {
+		// The waiting list can grow independently of the Secret. Replace
+		// oversized details as a unit and retain the logical diagnosis.
+		next := *r.App
+		next.Status = s
+		if !appFits(&next, 0) {
+			s.Reason = "CapacityExceeded"
+			for i := range s.Mappings {
+				m := &s.Mappings[i]
+				if v := rec.statusEntry(m.MappingID); v != nil && v.Mapping.AddressType == "Dynamic" {
+					m.Endpoints, m.Waiting = nil, nil
+					m.Eligible, m.Reason = "Unknown", "CapacityExceeded"
+				}
+			}
+			for i := range s.Decisions {
+				d := &s.Decisions[i]
+				if v := rec.statusEntry(d.MappingID); v != nil && v.Mapping.AddressType == "Dynamic" {
+					d.Eligible, d.Reason = "Unknown", "CapacityExceeded"
+				}
+			}
+		}
+	}
 	decisionEligibility(&s)
 	if r.OverLimit || r.Reason == "CapacityExceeded" {
 		s.Reason = "CapacityExceeded"
@@ -368,7 +390,7 @@ func (row statusRow) project(q mapping.RequestPlan, f mapping.Facts, current boo
 		return d, nil
 	}
 	result := v.mappingResult(f, d)
-	d.Reason = result.Reason
+	d.Reason, d.Eligible = result.Reason, result.Eligible
 	return d, &result
 }
 
@@ -399,8 +421,11 @@ func decisionEligibility(s *api.NATMappingStatus) {
 
 func (v *responsibility) mappingResult(f mapping.Facts, decision api.Decision) api.MappingResult {
 	m := v.Mapping
-	prior := v.prior()
-	evidence := mapping.Inspect(prior.Intent, f.Observation, &prior.Evidence)
+	dynamic := m.AddressType == "Dynamic"
+	evidence := v.evidence(f.Observation)
+	if dynamic && (f.InvalidatedRead || f.Observation.Revision != nil && *f.Observation.Revision != f.Revision) {
+		evidence = mapping.Evidence{Uncertain: true}
+	}
 	x := api.MappingResult{
 		Index: decision.Index, MappingID: m.MappingID, MappingVersion: v.Version, Group: v.Group, ExternalAddress: m.ExternalAddress,
 		Family: m.Family, Mode: m.Mode, Protocol: m.Protocol, ExternalPort: int32(m.ExternalPort),
@@ -410,16 +435,33 @@ func (v *responsibility) mappingResult(f mapping.Facts, decision api.Decision) a
 	if v.Base == "" || v.Version == "" && evidence.Accepted == mapping.Yes {
 		x.ConfigSynced = "Unknown"
 	}
-	// Only this declaration, revision and address may contribute a waiting
-	// entry. Never join interface candidates or a previous endpoint version.
+	if v.EvidenceGap != nil {
+		x.Reason, x.Eligible = "CapacityExceeded", "Unknown"
+		return x
+	}
+	// Waiting is a property of this declaration at this revision. Never
+	// join interface candidates or a previous endpoint version.
+	var waitingReason string
 	if x.ConfigSynced == "True" && !f.InvalidatedRead &&
-		f.Observation.Revision != nil && *f.Observation.Revision == f.Revision && evidence.Phase == "Active" {
+		f.Observation.Revision != nil && *f.Observation.Revision == f.Revision {
 		for _, d := range f.Observation.Mappings {
 			if d.Mapping.MappingID != m.MappingID || d.MappingVersion != v.Version || d.BaseRevision != v.Base {
 				continue
 			}
+			if dynamic && evidence.CompleteSet && len(d.Endpoints)+len(d.Waiting) == 0 {
+				for _, reason := range d.Reasons {
+					switch reason {
+					case "WaitingForAddress", "Stabilizing", "AddressAmbiguous", "LinkDown":
+						waitingReason = reason
+					}
+				}
+			}
+			if d.Phase != "Active" {
+				break
+			}
 			for _, w := range d.Waiting {
-				if m.AddressType == "Dynamic" || gateway.ParseAddress(w.Address) != gateway.ParseAddress(m.ExternalAddress) {
+				addr := gateway.ParseAddress(w.Address)
+				if !dynamic && addr != gateway.ParseAddress(m.ExternalAddress) {
 					continue
 				}
 				reason := "Unknown"
@@ -427,29 +469,42 @@ func (v *responsibility) mappingResult(f mapping.Facts, decision api.Decision) a
 				case "WaitingForAddress", "Stabilizing", "CapacityExceeded", "EntryConflict", "LinkDown", "AdminConflict":
 					reason = w.Reason
 				}
-				x.Waiting = append(x.Waiting, api.WaitingEntry{Address: m.ExternalAddress, Reason: reason})
+				x.Waiting = append(x.Waiting, api.WaitingEntry{Address: addr.String(), Reason: reason})
 			}
+			break
 		}
 	}
-	if x.Reason == "Existing" {
+	if x.Reason == "Existing" || dynamic && x.Reason == "DevicePaused" {
 		switch {
 		case evidence.Accepted == mapping.No && v.Version != "":
 			x.Reason = "DeclarationMissing"
-		case evidence.Accepted == mapping.Yes && evidence.Uncertain || v.risky():
+		case evidence.Accepted == mapping.Yes && evidence.Uncertain || v.risky() || dynamic && !evidence.CompleteSet:
 			x.Reason = "PendingVerification"
+		case waitingReason != "":
+			x.Reason = waitingReason
+			if x.Eligible == "True" {
+				x.Eligible = "Unknown"
+			}
 		case len(x.Waiting) > 0:
 			x.Reason = x.Waiting[0].Reason
+		case dynamic && len(evidence.Entries) == 0:
+			x.Reason = "PendingVerification"
 		}
 	}
-	if len(x.Waiting) > 0 {
+	if !dynamic && len(x.Waiting) > 0 {
 		return x
 	}
 	for _, h := range v.History {
-		if h.EndpointVersion != v.EndpointVersion {
+		entry, seen := evidence.Entries[h.EndpointKey]
+		if !dynamic && h.EndpointVersion != v.EndpointVersion || dynamic && evidence.Accepted == mapping.Yes && !seen {
 			continue
 		}
+		uncertain := evidence.Uncertain
+		if dynamic && evidence.CompleteSet && seen && entry.Commit == mapping.Yes {
+			uncertain = false
+		}
 		applied, runtime := h.Commit, mapping.Unknown
-		if applied == mapping.Yes && (v.risky() || v.Op != nil && v.Op.Pending || evidence.Uncertain && f.Observation.Revision != nil) {
+		if applied == mapping.Yes && (v.risky() || v.Op != nil && v.Op.Pending || uncertain && f.Observation.Revision != nil) {
 			applied = mapping.Unknown
 		}
 		if !h.InvalidatedAt.IsZero() {
@@ -459,14 +514,14 @@ func (v *responsibility) mappingResult(f mapping.Facts, decision api.Decision) a
 		if v.Phase == "Stopped" || evidence.Accepted == mapping.No || evidence.Accepted == mapping.Yes && len(evidence.Entries) == 0 && !evidence.Uncertain {
 			applied = mapping.No
 		}
-		if entry, ok := evidence.Entries[h.EndpointKey]; ok {
+		if seen {
 			if entry.Commit == mapping.No {
 				applied = mapping.No
 			}
-			if decision.Eligible == "False" && !v.risky() && !evidence.Uncertain && entry.Runtime == mapping.Yes {
+			if decision.Eligible == "False" && !v.risky() && !uncertain && entry.Runtime == mapping.Yes {
 				runtime = mapping.Yes
 			}
-			if v.Phase == "Active" && applied == mapping.Yes && decision.Eligible == "True" && !v.risky() && !evidence.Uncertain &&
+			if v.Phase == "Active" && applied == mapping.Yes && decision.Eligible == "True" && !v.risky() && !uncertain &&
 				h.Runtime == mapping.Yes && h.InvalidatedAt.IsZero() &&
 				entry.Runtime == mapping.Yes && entry.CheckedAt.Equal(h.CheckedAt) {
 				runtime = mapping.Yes

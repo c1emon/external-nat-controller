@@ -128,7 +128,25 @@ type GatewayProfile struct {
 	MultipleExternalEntries []string `json:"multipleExternalEntries,omitempty"`
 }
 
+type GatewayAddress struct {
+	Address  string `json:"address"`
+	Category string `json:"category"`
+	State    string `json:"state"`
+}
+
+// Stale addresses and their observation time are retained only for diagnosis.
+type GatewayInterface struct {
+	Interface  string           `json:"interface"`
+	Family     string           `json:"family"`
+	State      string           `json:"state"`
+	Stale      bool             `json:"stale,omitempty"`
+	Addresses  []GatewayAddress `json:"addresses,omitempty"`
+	Reasons    []string         `json:"reasons,omitempty"`
+	ObservedAt string           `json:"observedAt,omitempty"`
+}
+
 type NATGatewayStatus struct {
+	Interfaces         []GatewayInterface `json:"interfaces,omitempty"`
 	Capacity           *GatewayCapacity   `json:"capacity,omitempty"`
 	Profiles           []GatewayProfile   `json:"profiles,omitempty"`
 	RetirementScope    []string           `json:"retirementScope,omitempty"`

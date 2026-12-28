@@ -50,7 +50,7 @@ func (v *responsibility) mayDelete(f mapping.Facts) bool {
 	prior := v.Op
 	if v.deleteDelayed() || f.Observation.Revision == nil || *f.Observation.Revision != f.Revision ||
 		v.Base == "" || gateway.Compare(f.Revision, v.Base) < 0 ||
-		v.Version != "" && gateway.Compare(f.Revision, v.Version) < 0 ||
+		!v.currentVersion(f.Revision) ||
 		prior != nil && (prior.Kind == "Delete" || prior.Kind == "Restore") && gateway.Compare(f.Revision, prior.Expected) < 0 {
 		return false
 	}

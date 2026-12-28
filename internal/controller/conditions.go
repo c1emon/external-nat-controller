@@ -18,6 +18,7 @@ func management(g *api.NATGateway, f mapping.Facts) {
 	s.Reason = f.Reason
 	s.Compatibility = c.Compatibility
 	s.Revision = f.Revision
+	s.Interfaces = interfaceStatus(s.Interfaces, f)
 	s.Capacity, s.Profiles = nil, nil
 	if f.Revision != "" && !f.InvalidatedRead && c.Revision != nil && f.Status.Revision != nil &&
 		*c.Revision == f.Revision && *f.Status.Revision == f.Revision && c.Limits == f.Status.Limits && slices.Contains(c.Permissions, "Read") {
@@ -55,6 +56,12 @@ func management(g *api.NATGateway, f mapping.Facts) {
 	connected := c.Compatibility != ""
 	confirmed := s.ConfirmedBy != "" && s.Connection == connection(g.Spec) && s.GatewayUID == string(g.UID)
 	permissions := slices.Contains(c.Permissions, "Read") && slices.Contains(c.Permissions, "Write")
+	if len(f.Interfaces) != 0 && f.Revision != "" && !f.InvalidatedRead && slices.Contains(c.Permissions, "Read") && s.Interfaces == nil {
+		meta.SetStatusCondition(&s.Conditions, v.Condition{Type: "InterfaceStatusComplete", Status: v.ConditionFalse,
+			Reason: "StatusCapacityExceeded", ObservedGeneration: g.Generation})
+	} else {
+		meta.RemoveStatusCondition(&s.Conditions, "InterfaceStatusComplete")
+	}
 	set("Connected", connected && f.Reason != "GatewayUnknown", connected || f.Reason == "ConnectionInvalid")
 	set("Compatible", c.Compatibility == "Full", connected)
 	set("AccessConfirmed", confirmed, true)

@@ -47,21 +47,28 @@ func (r *familyReader) Observe(context.Context) (g.Observation, error) {
 	return g.Observation{Header: r.Header, Protection: r.Protection, Coverage: g.Coverage{Declarations: true, Runtime: true, Risks: true}}, nil
 }
 func (r *familyReader) Interfaces(_ context.Context, req g.InterfaceRequest) (g.Interfaces, error) {
-	if len(req.Queries) != 1 {
+	if req.Queries != nil {
 		return g.Interfaces{}, g.ErrProtocol
 	}
-	q := req.Queries[0]
-	r.calls[q.Family]++
-	addr := "10.40.0.2"
-	if q.Family == "IPv6" {
-		addr = "FD40:0::2"
+	r.calls["enumerate"]++
+	out := g.Interfaces{Header: r.Header}
+	for _, p := range r.profiles {
+		if r.calls[p.Family] == r.calls["enumerate"] {
+			continue
+		}
+		r.calls[p.Family]++
+		q := g.Query{Interface: "wan", Family: p.Family}
+		addr := "10.40.0.2"
+		if q.Family == "IPv6" {
+			addr = "FD40:0::2"
+		}
+		s := g.Snapshot{Query: q, State: "Ready", Addresses: []g.Address{{Address: addr, State: "Available"}}}
+		if q.Family == r.unknown {
+			s.State = "Unknown"
+		}
+		out.Interfaces = append(out.Interfaces, s)
 	}
-	s := g.Snapshot{Query: q, State: "Ready", Addresses: []g.Address{{Address: addr, State: "Available"}}}
-	if q.Family == r.unknown {
-		s.State = "Unknown"
-	}
-	out := g.Interfaces{Header: r.Header, Interfaces: []g.Snapshot{s}}
-	if q.Family == r.changed {
+	if r.changed != "" {
 		rev := "11"
 		out.Revision = &rev
 	}

@@ -80,8 +80,25 @@ func (c Choice) MissingTarget(g *api.NATGateway, old Candidate) bool {
 	return x != nil && c.scope.authorizedMember(g, x.owner, x.groupID, old)
 }
 
+func groupInterface(spec api.NATGatewaySpec, group api.ExternalIPGroup) string {
+	if group.Mode == "Dynamic" && group.Interface != "" {
+		return string(group.Interface)
+	}
+	return string(spec.Interface)
+}
+
+func groupMember(spec api.NATGatewaySpec, group api.ExternalIPGroup, m gateway.Mapping) bool {
+	if string(group.Family) != m.Family || groupInterface(spec, group) != m.Interface {
+		return false
+	}
+	if group.Mode == "Dynamic" {
+		return group.Addresses == nil && m.AddressType == "Dynamic" && m.ExternalAddress == ""
+	}
+	return m.AddressType == "Static" && hasAddress(group.Addresses, m.ExternalAddress)
+}
+
 func (t selectedTarget) authorizedMember(g *api.NATGateway, owner Owner, groupID string, old Candidate) bool {
-	if g == nil || string(g.Spec.Interface) != old.Mapping.Interface {
+	if g == nil {
 		return false
 	}
 	a, m := t.dnat, old.Mapping
@@ -90,13 +107,12 @@ func (t selectedTarget) authorizedMember(g *api.NATGateway, owner Owner, groupID
 		return false
 	}
 	if m.Mode == "Firewall" {
-		if t.directBlock(vip) != "" || !sameAddress(m.TargetAddress, m.ExternalAddress) {
+		if string(g.Spec.Interface) != m.Interface || t.directBlock(vip) != "" || !sameAddress(m.TargetAddress, m.ExternalAddress) {
 			return false
 		}
 		a.Mode, a.Group = "Firewall", ""
 	} else {
-		group := t.group
-		if groupID == "" || group.Mode == "Dynamic" || !hasAddress(group.Addresses, m.ExternalAddress) {
+		if groupID == "" || !groupMember(g.Spec, t.group, m) {
 			return false
 		}
 		owner.GroupID = groupID
@@ -284,8 +300,8 @@ func (r Request) owner() Owner {
 	return o
 }
 
-func (r Request) groupID(group api.GroupName) string {
-	for _, id := range r.Gateway.Status.ExternalIPGroups {
+func lookupGroupID(g *api.NATGateway, group api.GroupName) string {
+	for _, id := range g.Status.ExternalIPGroups {
 		if id.Name == group {
 			return id.GroupID
 		}
@@ -299,7 +315,7 @@ func (r *Request) resolveTarget(t selectedTarget, base Choice, portErrors map[po
 	gw, svc := r.Gateway, r.Service
 	group, a := t.group, t.dnat
 	owner := r.owner()
-	groupID := r.groupID(group.Name)
+	groupID := lookupGroupID(gw, group.Name)
 	reservation := r.Policy.ReservationMode(owner.Class)
 	base.scope = &t
 	choices := []Choice{base}
@@ -332,11 +348,15 @@ func (r *Request) resolveTarget(t selectedTarget, base Choice, portErrors map[po
 			reject("WaitingGroup")
 			continue
 		case access.mode == "DNAT" && access.dnat == Allowed:
+			cand.Owner.GroupID, cand.Group = groupID, group.Name
+			if group.Mode == "Dynamic" && group.Addresses == nil {
+				m.AddressType, m.Interface = "Dynamic", groupInterface(gw.Spec, group)
+				break
+			}
 			if group.Mode == "Dynamic" || len(group.Addresses) == 0 {
 				reject("UnsupportedFeature")
 				continue
 			}
-			cand.Owner.GroupID, cand.Group = groupID, group.Name
 			m.AddressType = "Static"
 			members = len(group.Addresses)
 			if !static {

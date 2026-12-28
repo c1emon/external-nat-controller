@@ -27,6 +27,7 @@ func identity(g *api.NATGateway) {
 	if s.GatewayUID != string(g.UID) || s.Connection != connection(g.Spec) {
 		s.GatewayUID = string(g.UID)
 		s.Connection = connection(g.Spec)
+		s.Interfaces = nil
 		s.FreezeControls = nil
 		s.ConfirmedBy = ""
 		s.ConfirmationID = fresh()

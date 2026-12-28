@@ -14,16 +14,35 @@ type socket struct {
 	port     uint16
 }
 
-func externalKey(m gateway.Mapping) socket {
-	return socket{gateway.ParseAddress(m.ExternalAddress), m.Protocol, m.ExternalPort}
+// A dynamic declaration reserves its group's listener even while it has
+// no addresses. The gateway arbitrates actual IP collisions as addresses change.
+type listener struct {
+	socket
+	groupID, family string
+}
+
+func externalKey(c Candidate) listener {
+	m := c.Mapping
+	key := listener{socket: socket{gateway.ParseAddress(m.ExternalAddress), m.Protocol, m.ExternalPort}}
+	if m.AddressType == "Dynamic" {
+		key.groupID, key.family = c.Owner.GroupID, m.Family
+	}
+	return key
+}
+
+// SameListener compares candidates on the same gateway. A device-only
+// declaration lacks a group identity and cannot prove disjoint ownership.
+func SameListener(a, b Candidate) bool {
+	x, y := externalKey(a), externalKey(b)
+	return x.socket == y.socket && x.family == y.family && (x.groupID == y.groupID || x.groupID == "" || y.groupID == "")
 }
 
 func targetKey(m gateway.Mapping) socket {
 	return socket{gateway.ParseAddress(m.TargetAddress), m.Protocol, m.TargetPort}
 }
 
-func collision(a, b gateway.Mapping) bool {
-	return externalKey(a) == externalKey(b) || sameTarget(a, b)
+func collision(a, b Candidate) bool {
+	return SameListener(a, b) || sameTarget(a.Mapping, b.Mapping)
 }
 
 func sameTarget(a, b gateway.Mapping) bool {
@@ -52,7 +71,8 @@ func (s *sharing) include(c Candidate) {
 	if a.Owner.ServiceUID == "" || a.Owner.ServiceUID != b.Owner.ServiceUID || a.Owner.Class != b.Owner.Class ||
 		a.Owner.GatewayUID == "" || a.Owner.GatewayUID != b.Owner.GatewayUID ||
 		a.Reservation == "" || a.Reservation != b.Reservation ||
-		x.Mode != "DNAT" || y.Mode != "DNAT" || x.AddressType != "Static" || y.AddressType != "Static" ||
+		x.Mode != "DNAT" || y.Mode != "DNAT" || x.AddressType != y.AddressType ||
+		x.AddressType == "Dynamic" && (a.Owner.GroupID == "" || a.Owner.GroupID != b.Owner.GroupID) ||
 		x.Interface != y.Interface || x.Family != y.Family || !sameTarget(x, y) {
 		s.incompatible = true
 	}
@@ -105,7 +125,7 @@ func (a *planner) recordHolder(c Candidate, uid string, blocked bool) {
 // Public sockets are always exclusive. A pending operation, cleanup or
 // unknown owner also prevents expansion of the same internal endpoint.
 func (a *planner) conflictsWithHeld(c, h Candidate) bool {
-	if externalKey(c.Mapping) == externalKey(h.Mapping) {
+	if SameListener(c, h) {
 		return true
 	}
 	if !sameTarget(c.Mapping, h.Mapping) {
@@ -202,7 +222,12 @@ func (in Input) uncertainConflict(v Candidate) bool {
 						continue
 					}
 					a := t.dnat
-					external := (a.External == 0 || a.External == m.ExternalPort) && hasAddress(t.group.Addresses, m.ExternalAddress)
+					member := hasAddress(t.group.Addresses, m.ExternalAddress)
+					if t.group.Mode == "Dynamic" && m.AddressType == "Dynamic" {
+						id := lookupGroupID(in.Gateway, t.group.Name)
+						member = id == "" || id == v.Owner.GroupID
+					}
+					external := (a.External == 0 || a.External == m.ExternalPort) && member
 					target := gateway.ParseAddress(m.TargetAddress)
 					if external || (a.Service == 0 || a.Service == m.TargetPort) && (!vip.IsValid() || vip == target) && EntryMode(in.Gateway.Spec, target) == "DNAT" && t.permissions(in.Gateway.Spec, target).dnat != Excluded {
 						return true

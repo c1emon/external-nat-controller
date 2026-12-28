@@ -99,25 +99,23 @@ func probe(ctx context.Context, r reads, requests []mapping.Request) mapping.Fac
 			}
 		}
 	}
-	// Each filtered request is valid even for a gateway with maxBatch=1.
-	// A complete Unknown snapshot affects only its own interface and family.
-	snapshots := map[g.Query]g.Snapshot{}
-	for _, candidate := range candidates {
-		q, needed := mapping.InterfaceQuery(candidate)
-		if _, ok := snapshots[q]; !needed || ok {
-			continue
-		}
-		res, err := r.Interfaces(ctx, g.InterfaceRequest{Queries: []g.Query{q}})
-		if failed(err) || len(res.Interfaces) != 1 || res.Interfaces[0].Query != q {
-			return f
-		}
-		if !same(res.Header) {
+	// Enumerate the read-authorized scope even with no applications. Only
+	// static checks require a current, available address from this round.
+	res, err := r.Interfaces(ctx, g.InterfaceRequest{})
+	if failed(err) {
+		if http, ok := err.(*g.HTTPError); ok && http.Code == "RevisionConflict" {
 			f.InvalidatedRead = true
-			return f
 		}
-		snapshots[q] = res.Interfaces[0]
+		return f
 	}
-	f.Interfaces = snapshots
+	if !same(res.Header) {
+		f.InvalidatedRead = true
+		return f
+	}
+	f.Interfaces = make(map[g.Query]g.Snapshot, len(res.Interfaces))
+	for _, snapshot := range res.Interfaces {
+		f.Interfaces[snapshot.Query] = snapshot
+	}
 	candidates, known := f.CheckCandidates(candidates)
 	if !known {
 		return f
@@ -147,6 +145,9 @@ func probe(ctx context.Context, r reads, requests []mapping.Request) mapping.Fac
 		out, err := r.Check(ctx, in)
 		partial = partial || err == g.ErrProtocol
 		if err != g.ErrProtocol && failed(err) || !same(out.Header) {
+			// A mismatched revision may surface as ErrProtocol without a header.
+			// Do not retire ownership using the earlier observation in this round.
+			f.InvalidatedRead = true
 			f.Decisions = nil
 			f.Revision = ""
 			return f

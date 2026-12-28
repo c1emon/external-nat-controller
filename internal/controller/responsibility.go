@@ -27,7 +27,9 @@ func (v *responsibility) withdraw(o gateway.Observation, exclusive bool) {
 		}
 		return
 	}
-	if v.Op == nil || v.Op.Kind != "Delete" || !clearView(o) || gateway.Compare(v.Op.Expected, v.Base) < 0 || v.CreateOp != nil && gateway.Compare(v.Op.Expected, v.CreateOp.Expected) < 0 || !mapping.Withdrawn(v.Mapping, v.Op.Expected, o, exclusive) {
+	if v.Op == nil || v.Op.Kind != "Delete" || !clearView(o) || !v.pastVersions(o) ||
+		gateway.Compare(v.Op.Expected, v.Base) < 0 || v.CreateOp != nil && gateway.Compare(v.Op.Expected, v.CreateOp.Expected) < 0 ||
+		!mapping.Withdrawn(v.Mapping, v.Op.Expected, o, exclusive) {
 		return
 	}
 	v.Op.Pending = false
@@ -36,6 +38,7 @@ func (v *responsibility) withdraw(o gateway.Observation, exclusive bool) {
 	}
 	v.Cleaning = true
 	v.Withdrawn = true
+	v.EvidenceGap = nil
 	v.Deviations = nil
 }
 

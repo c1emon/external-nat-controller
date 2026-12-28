@@ -34,6 +34,9 @@ type operation struct {
 }
 
 type responsibility struct {
+	// If the full dynamic observation would crowd out cleanup, retain a
+	// conservative invalidation time until all attempts can be rechecked.
+	EvidenceGap            *time.Time
 	ModeChanged            bool
 	Unscoped               bool
 	Review                 *cleanupReview
@@ -106,14 +109,14 @@ func (db inventory) Prior(name string) (p []mapping.Prior) {
 	return
 }
 
-// Format 1 remains group-bound static DNAT. Format 2 also permits a
-// single IPv6 Direct entry with neither a group name nor a group identity.
+// Format 1 remains group-bound static DNAT. Format 2 adds IPv6 Direct.
+// Format 3 adds group-bound dynamic DNAT and can retain both older kinds.
 func validJournalCandidate(format int, id string, c mapping.Candidate) bool {
 	m := c.Mapping
-	static := m.Mode == "DNAT" && m.AddressType == "Static" && c.Group != "" &&
+	dnat := m.Mode == "DNAT" && (m.AddressType == "Static" || format == 3 && m.AddressType == "Dynamic") && c.Group != "" &&
 		(m.Family == "IPv4" || m.Family == "IPv6")
-	direct := format == 2 && m.Mode == "Firewall" && m.AddressType == "Direct" && c.Group == "" && m.Family == "IPv6"
-	if !static && !direct || m.Protocol != "TCP" && m.Protocol != "UDP" {
+	direct := format >= 2 && m.Mode == "Firewall" && m.AddressType == "Direct" && c.Group == "" && m.Family == "IPv6"
+	if !dnat && !direct || m.Protocol != "TCP" && m.Protocol != "UDP" {
 		return false
 	}
 	// Identify checks the owner's group identity and wire invariants before
@@ -124,7 +127,7 @@ func validJournalCandidate(format int, id string, c mapping.Candidate) bool {
 }
 
 func (j journal) valid() bool {
-	if j.Format != 1 && j.Format != 2 || j.AppUID == "" || j.App.Name == "" || j.App.Namespace == "" ||
+	if j.Format < 1 || j.Format > 3 || j.AppUID == "" || j.App.Name == "" || j.App.Namespace == "" ||
 		j.Gateway == "" || j.GatewayUID == "" || j.Connection == "" || j.Entries == nil ||
 		j.UID == "" && len(j.Entries) > 0 {
 		return false
@@ -136,8 +139,21 @@ func (j journal) valid() bool {
 			return false
 		}
 		if v.Version != "" && (!gateway.ValidVersion(v.Base) || !gateway.ValidVersion(v.Version) || gateway.Compare(v.Version, v.Base) <= 0) ||
-			v.ModeChanged && j.Format != 2 || (v.Withdrawn || v.ModeChanged) && !v.Cleaning {
+			v.ModeChanged && j.Format < 2 || (v.Withdrawn || v.ModeChanged) && !v.Cleaning {
 			return false
+		}
+		if v.EvidenceGap != nil && (v.Mapping.AddressType != "Dynamic" || v.Version == "" || v.Withdrawn) {
+			return false
+		}
+		if v.Mapping.AddressType == "Dynamic" {
+			if v.EndpointVersion != "" && (!gateway.ValidVersion(v.EndpointVersion) || v.Version == "" || gateway.Compare(v.EndpointVersion, v.Version) < 0) {
+				return false
+			}
+			for _, h := range v.History {
+				if gateway.Compare(h.EndpointVersion, v.EndpointVersion) > 0 {
+					return false
+				}
+			}
 		}
 		// This is a historical election, not authority to renew. A new risk,
 		// mode change, staged renewal or deletion can still arrive afterwards.

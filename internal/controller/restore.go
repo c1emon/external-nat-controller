@@ -18,11 +18,11 @@ func unresolved(ds []gateway.Deviation) bool {
 // deviation remains in the audit view until the device accepts Restore.
 func (v *responsibility) restorable(f mapping.Facts) bool {
 	o := f.Observation
-	if v.Version == "" || v.Phase != "Stopped" || v.Cleaning || v.risky() || v.Op == nil || v.Op.Pending && !v.sameRestore(f) || v.Op.Kind == "Delete" ||
+	if v.Version == "" || v.Phase != "Stopped" || v.Cleaning || v.risky() || v.EvidenceGap != nil || v.Op == nil || v.Op.Pending && !v.sameRestore(f) || v.Op.Kind == "Delete" ||
 		f.Decisions[v.Mapping.MappingID] != "Allow" || o.Revision == nil || *o.Revision != f.Revision || !clearView(o) {
 		return false
 	}
-	ev := mapping.Inspect(v.intent(), o, nil)
+	ev := v.evidence(o)
 	if ev.Accepted != mapping.Yes || ev.EndpointMismatch || ev.Phase != "Stopped" {
 		return false
 	}
@@ -47,6 +47,7 @@ func (v *responsibility) restored(base, version string) {
 	v.Base = base
 	v.accepted(version)
 	v.EndpointVersion = ""
+	v.EvidenceGap = nil
 	v.History = nil
 	v.Deviations = nil
 	v.Phase = ""
@@ -59,7 +60,7 @@ func (v *responsibility) resolveRestore(o gateway.Observation) {
 	if op != nil && op.Kind == "Delete" {
 		op = v.CreateOp
 	}
-	if op == nil || op.Kind != "Restore" || !op.Pending || o.Revision == nil {
+	if op == nil || op.Kind != "Restore" || !op.Pending || o.Revision == nil || !v.currentVersion(*o.Revision) {
 		return
 	}
 	next := mapping.Inspect(mapping.Intent{Mapping: v.Mapping, BaseRevision: op.Expected}, o, nil)

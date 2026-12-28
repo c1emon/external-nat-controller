@@ -26,7 +26,7 @@ func TestProtocolSelection(t *testing.T) {
 	}
 	tcp, udp := r.Choices[0].Options[0], r.Choices[1].Options[0]
 	if tcp.Mapping.Protocol != "TCP" || udp.Mapping.Protocol != "UDP" || tcp.Mapping.MappingID == udp.Mapping.MappingID ||
-		collision(tcp.Mapping, udp.Mapping) || !collision(udp.Mapping, udp.Mapping) {
+		collision(tcp, udp) || !collision(udp, udp) {
 		t.Fatal("same-number identities")
 	}
 	err := "unavailable"

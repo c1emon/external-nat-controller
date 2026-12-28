@@ -84,7 +84,7 @@ func (v *responsibility) lastClaimAction(x *VIPReservationClaim, gateway, term s
 }
 
 func (v *responsibility) clearForHandoff(o gateway.Observation) bool {
-	if !v.Withdrawn || v.Creating || v.risky() || v.Op != nil && !clearView(o) || len(o.Risks) > 0 {
+	if !v.Withdrawn || v.Creating || v.risky() || v.Op != nil && (!clearView(o) || !v.pastWrites(o)) || len(o.Risks) > 0 {
 		return false
 	}
 	for _, d := range o.Mappings {

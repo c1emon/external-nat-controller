@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"time"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	check "external-nat.clemon.icu/controller/internal/admission"
@@ -51,14 +52,24 @@ func (e *Engine) mark(ctx context.Context, a client.Object, add bool) error {
 	return nil
 }
 
-// Count the complete objects including metadata. Budget one bounded static
-// endpoint per choice plus operation, evidence and handoff space.
+// Count complete objects including metadata. The base allowance covers
+// one endpoint per choice. Dynamic observations can require many more.
 func appFits(a *api.NATMapping, n int64) bool {
+	return appFitsExtra(a, n, 0)
+}
+
+func appFitsExtra(a *api.NATMapping, n int64, extra int) bool {
 	if n < 0 || n > mapping.MaxChoices {
 		return false
 	}
+	if extra > 0 {
+		// The projected results replace the previous ones on publication.
+		next := *a
+		next.Status.Mappings = nil
+		a = &next
+	}
 	app, err := json.Marshal(a)
-	return err == nil && int64(len(app))+32768+n*1024 <= 1<<20
+	return err == nil && int64(len(app)+extra)+32768+n*1024 <= 1<<20
 }
 func fits(a *api.NATMapping, r *record, n int64) bool {
 	return checkCapacity(a, r, n, 0) == nil
@@ -68,8 +79,60 @@ func checkCapacity(a *api.NATMapping, r *record, n int64, results int) error {
 	if !appFits(a, n) {
 		return errCapacity
 	}
+	if r.Format == 3 {
+		extra := 0
+		for _, v := range r.Entries {
+			if v.EvidenceGap != nil {
+				return errCapacity
+			}
+			if v.Mapping.AddressType == "Dynamic" {
+				extra += max(0, len(v.History)-1) * 512
+			}
+		}
+		if extra > 0 && !appFitsExtra(a, n, extra) {
+			return errCapacity
+		}
+	}
 	reserve := 32768 + len(r.Entries)*1536 + max(0, int(n)-len(r.Entries))*3584
 	return recordCapacity(r, max(reserve, results*resultReserve))
+}
+
+// Autonomous address changes can outgrow the journal after admission.
+// Preserve the pre-read evidence, the highest attempted version, all
+// operation/Claim fences and a conservative bound on contrary readings.
+// Never save or publish an arbitrary prefix of the new endpoint set.
+func (r *record) reserveCleanup() error {
+	if r.Format != 3 {
+		return nil
+	}
+	if err := recordCapacity(r, 32768+len(r.Entries)*1536); err != errCapacity {
+		return err
+	}
+	previous, err := decode(r.secret)
+	if err != nil {
+		return err
+	}
+	for id, v := range r.Entries {
+		if v.Mapping.AddressType != "Dynamic" || len(v.History) == 0 || v.Withdrawn {
+			continue
+		}
+		var through time.Time
+		for _, h := range v.History {
+			if h.InvalidatedAt.After(through) {
+				through = h.InvalidatedAt
+			}
+		}
+		v.History = nil
+		if old := previous.Entries[id]; old != nil && old.Version == v.Version {
+			v.History = old.History
+			if old.EvidenceGap != nil && old.EvidenceGap.After(through) {
+				through = *old.EvidenceGap
+			}
+		}
+		v.EvidenceGap = &through
+		v.expireReview()
+	}
+	return recordCapacity(r, resultReserve)
 }
 
 // A slot can reuse an existing entry only for that exact mapping ID. A
@@ -96,7 +159,19 @@ func (c *cycle) requestFits(q mapping.RequestPlan) bool {
 	if r == nil {
 		r = newRecord(c.Namespace, q.App, q.Gateway)
 	}
-	return fits(q.App, r, requestSlots(q, r))
+	n := requestSlots(q, r)
+	if r.Format == 3 {
+		extra := 0
+		for _, d := range c.input.Facts.Observation.Mappings {
+			if d.Mapping.AddressType == "Dynamic" && r.Entries[d.Mapping.MappingID] != nil {
+				extra += max(0, len(d.Endpoints)-1)*512 + len(d.Waiting)*128
+			}
+		}
+		if !appFitsExtra(q.App, n, extra) {
+			return false
+		}
+	}
+	return fits(q.App, r, n)
 }
 func recordFits(r *record, reserve int) bool {
 	return recordCapacity(r, reserve) == nil
@@ -195,6 +270,11 @@ func (e *Engine) capacity(ctx context.Context, a *api.NATMapping, n int64) bool 
 	}
 	// A reduction can request no new slots. Keep reserving both status
 	// and journal space for every existing entry, including pending cleanup.
+	if n == 0 && r.Format == 3 {
+		// A compacted observation stops expansion. It must not stop the
+		// applicant from shrinking the set and withdrawing those entries.
+		return appFits(a, int64(len(r.Entries))) && recordFits(r, 32768+len(r.Entries)*1536)
+	}
 	return fits(a, r, max(n, int64(len(r.Entries))))
 }
 func (e *Engine) abort(ctx context.Context, a *api.NATMapping, db inventory) error {

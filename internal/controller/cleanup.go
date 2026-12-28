@@ -165,15 +165,21 @@ func (v *responsibility) expireReview() {
 }
 
 func (v *responsibility) pastWrites(o gateway.Observation) bool {
+	return (v.Op == nil || !v.Op.Pending) && (v.CreateOp == nil || !v.CreateOp.Pending) && v.pastVersions(o)
+}
+
+// A complete absence may settle a pending Delete and its original write
+// only once the revision covers every receipt and observed attempt.
+func (v *responsibility) pastVersions(o gateway.Observation) bool {
 	if o.Revision == nil || !gateway.ValidVersion(*o.Revision) {
 		return false
 	}
 	rev := *o.Revision
-	if v.EndpointVersion != "" && gateway.Compare(rev, v.EndpointVersion) < 0 {
+	if !v.currentVersion(rev) {
 		return false
 	}
 	for _, op := range []*operation{v.Op, v.CreateOp} {
-		if op != nil && (op.Pending || !gateway.ValidVersion(op.Expected) || gateway.Compare(rev, op.Expected) <= 0 || op.Revision != "" && (!gateway.ValidVersion(op.Revision) || gateway.Compare(rev, op.Revision) < 0)) {
+		if op != nil && (!gateway.ValidVersion(op.Expected) || gateway.Compare(rev, op.Expected) <= 0 || op.Revision != "" && (!gateway.ValidVersion(op.Revision) || gateway.Compare(rev, op.Revision) < 0)) {
 			return false
 		}
 	}

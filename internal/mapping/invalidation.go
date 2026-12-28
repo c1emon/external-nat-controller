@@ -39,6 +39,8 @@ func (in Input) invalid(r Request, old Prior) string {
 			for _, id := range g.Status.ExternalIPGroups {
 				if id.GroupID == old.Owner.GroupID {
 					group = string(id.Name)
+				} else if id.Name == old.Group && id.GroupID != "" {
+					return "GroupReplaced"
 				}
 			}
 			if group == "" {
@@ -56,7 +58,7 @@ func (in Input) invalid(r Request, old Prior) string {
 		}
 		if m.Mode == "DNAT" {
 			for _, v := range g.Spec.ExternalIPGroups {
-				if string(v.Name) == group && v.Mode != "Dynamic" && !hasAddress(v.Addresses, m.ExternalAddress) {
+				if string(v.Name) == group && !groupMember(g.Spec, v, m) {
 					return "MemberRemoved"
 				}
 			}
@@ -158,7 +160,7 @@ func (r Request) AuthorizedChoice(old Candidate, source string) (Choice, bool) {
 			continue
 		}
 		t, ok := d.priorTarget(r, Prior{Candidate: old})
-		if ok && t.authorizedMember(r.Gateway, r.owner(), r.groupID(t.group.Name), old) {
+		if ok && t.authorizedMember(r.Gateway, r.owner(), lookupGroupID(r.Gateway, t.group.Name), old) {
 			next := groupSource(g)
 			if best.Count == 0 || preferSource(source, next, best.Source) {
 				best = Choice{Index: i, Source: next, Count: 1, Family: m.Family, Protocol: m.Protocol, ExternalPort: m.ExternalPort, TargetPort: m.TargetPort,

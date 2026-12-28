@@ -40,7 +40,10 @@ type Evidence struct {
 	MappingVersion, Phase string
 	Uncertain             bool
 	EndpointMismatch      bool
-	Entries               map[EndpointKey]Entry
+	// CompleteSet permits retiring absent dynamic attempts. A diagnostic
+	// limited to one present endpoint need not invalidate its neighbours.
+	CompleteSet bool
+	Entries     map[EndpointKey]Entry
 	// History survives incomplete reads without presenting stale entries.
 	history map[EndpointKey]Entry
 }
@@ -69,9 +72,33 @@ func unknownCoverage(c gateway.Coverage) bool {
 }
 
 func unknownDeclaration(d gateway.Declaration) bool {
+	if d.Mapping.AddressType == "Dynamic" && d.Mapping.Family == "IPv4" {
+		if len(d.Waiting) > 1 {
+			return true
+		}
+		for _, ep := range d.Endpoints {
+			if !sameAddress(ep.Address, d.Endpoints[0].Address) || len(d.Waiting) != 0 {
+				// Multiple eligible IPv4 addresses require withdrawal.
+				return true
+			}
+		}
+	}
 	for _, reason := range d.Reasons {
 		switch reason {
+		case "AddressAmbiguous":
+			if d.Mapping.AddressType != "Dynamic" || d.Mapping.Family != "IPv4" || len(d.Endpoints)+len(d.Waiting) != 0 {
+				return true
+			}
+		case "LinkDown":
+			if d.Mapping.AddressType != "Dynamic" || d.Phase != "Paused" || len(d.Endpoints) != 0 {
+				return true
+			}
 		case "AdminConflict":
+			if d.Mapping.AddressType == "Dynamic" && slices.ContainsFunc(d.Waiting, func(w gateway.Waiting) bool {
+				return w.Reason == reason
+			}) {
+				continue
+			}
 			if len(d.Endpoints) > 0 || len(d.Waiting) != 1 || d.Waiting[0].Reason != reason {
 				return true
 			}
@@ -115,6 +142,7 @@ func Inspect(in Intent, o gateway.Observation, previous *Evidence) Evidence {
 		limited := unknownCoverage(o.Coverage) || unknownDeclaration(d)
 		blocked := affected(o, id) || len(d.Deviations) > 0 || limited
 		out.Uncertain = blocked
+		out.CompleteSet = !blocked && CompleteCoverage(o.Coverage)
 		out.Entries = map[EndpointKey]Entry{}
 		for _, ep := range d.Endpoints {
 			addr := netip.MustParseAddr(ep.Address)
@@ -122,10 +150,19 @@ func Inspect(in Intent, o gateway.Observation, previous *Evidence) Evidence {
 				// The logical declaration is still ours to remove. Never adopt
 				// an unexpected endpoint or advance any success timestamp.
 				out.Uncertain, out.EndpointMismatch = true, true
+				out.CompleteSet = false
 				out.Entries = nil
 				return out
 			}
 			key := EndpointKey{id, d.MappingVersion, addr, ep.EndpointVersion}
+			if in.Mapping.AddressType == "Dynamic" && (ep.Category == "ULA" || in.Mapping.Family == "IPv6" && ep.Category != "GlobalUnicast") {
+				// Keep the attempt and its negative facts, but the category
+				// contradicts Dynamic eligibility for this endpoint.
+				ep.Reasons = []string{"EvidenceIncomplete"}
+				if ep.Commit.Result == "Succeeded" {
+					ep.Commit = gateway.Commit{Result: "Unknown"}
+				}
+			}
 			entry, uncertain := inspectEntry(ep, out.history[key], d.Phase, o.Coverage.Runtime, limited, blocked)
 			out.Uncertain = out.Uncertain || uncertain
 			out.Entries[key] = entry
@@ -136,6 +173,7 @@ func Inspect(in Intent, o gateway.Observation, previous *Evidence) Evidence {
 	if !unknownCoverage(o.Coverage) && !affected(o, id) && gateway.Compare(*o.Revision, in.BaseRevision) > 0 {
 		out.Accepted = No
 		out.Uncertain = false
+		out.CompleteSet = CompleteCoverage(o.Coverage)
 		out.history = nil
 	}
 	return out
@@ -222,7 +260,16 @@ func (e Evidence) History() []History {
 func RestoreHistory(in Intent, h []History) (Evidence, bool) {
 	e := Evidence{Uncertain: true, history: map[EndpointKey]Entry{}}
 	for _, v := range h {
-		if v.MappingID != in.Mapping.MappingID || v.MappingVersion != in.MappingVersion || !gateway.ValidVersion(v.EndpointVersion) || v.Address.String() != in.Mapping.ExternalAddress || v.Commit > No || v.Runtime > No {
+		if v.MappingID != in.Mapping.MappingID || v.MappingVersion != in.MappingVersion || !gateway.ValidVersion(v.EndpointVersion) || v.Commit > No || v.Runtime > No {
+			return Evidence{}, false
+		}
+		if in.Mapping.AddressType == "Dynamic" {
+			a := v.Address
+			if !a.IsValid() || a.Zone() != "" || a.Is4In6() || a.Is4() != (in.Mapping.Family == "IPv4") ||
+				!gateway.ValidVersion(v.MappingVersion) || gateway.Compare(v.EndpointVersion, v.MappingVersion) < 0 {
+				return Evidence{}, false
+			}
+		} else if v.Address.String() != in.Mapping.ExternalAddress {
 			return Evidence{}, false
 		}
 		e.history[v.EndpointKey] = v.Entry
@@ -245,17 +292,27 @@ func Contrary(i Intent, o gateway.Observation, prev Evidence) Evidence {
 				prev.Uncertain, prev.EndpointMismatch = true, true
 				continue
 			}
-			if !sameAddress(ep.Address, i.Mapping.ExternalAddress) || ep.Runtime.Result != "Missing" && ep.Runtime.Result != "Mismatch" {
-				continue
-			}
 			k := EndpointKey{i.Mapping.MappingID, d.MappingVersion, netip.MustParseAddr(ep.Address), ep.EndpointVersion}
 			if prev.history == nil {
 				prev.history = map[EndpointKey]Entry{}
 			}
 			x := prev.history[k]
+			missing := ep.Runtime.Result == "Missing" || ep.Runtime.Result == "Mismatch"
+			if !missing && ep.Commit.Result != "Failed" {
+				// An individually correlated attempt fences older cleanup
+				// reads, even when the surrounding list is incomplete.
+				// Never infer a commit or a match from this partial evidence.
+				if i.Mapping.AddressType == "Dynamic" {
+					prev.history[k] = x
+				}
+				continue
+			}
 			x.Commit = No
-			x.Runtime = No
-			if ep.Runtime.CheckedAt.After(x.InvalidatedAt) {
+			x.Runtime = Unknown
+			if missing {
+				x.Runtime = No
+			}
+			if missing && ep.Runtime.CheckedAt.After(x.InvalidatedAt) {
 				x.InvalidatedAt = *ep.Runtime.CheckedAt
 			}
 			prev.history[k] = x

@@ -107,6 +107,8 @@ kubectl ext-nat action describe resume-edge-abc12
 
 ### 地址组与映射查询
 
+**M4A.5e 当前入口**　管理员读取 `NATGateway.status.interfaces`。与 Controller 同版安装更新后的 NATGateway CRD。接口诊断按逻辑接口和地址族列出状态、地址、类别、原因和观察时间。观测不完整时旧值标为 `stale`，不参与计算。完整枚举中消失的组合不再展示。诊断列表序列化超过 256 KiB 时整份省略，条件 `InterfaceStatusComplete=False`，原因 `StatusCapacityExceeded`。业务侧只使用本声明的 observe 结果。以下 CLI 为目标用法。
+
 **网关管理员**通过 gateway describe 查看获准接口及各族当前可用地址、等待稳定的候选、类别、原因和观察时间，未申请时亦可查看。按组展示模式、默认组、能力、接入确认、占用与两项额度、有效引用、冻结和未清责任。未知用过期标记保留上次结果。只展示规范化信息。
 
 **业务用户**只读 `NATMapping`。控制器仅向其 `status` 同步当前申请获准查看的组名、地址族、静态或动态模式、实际入口、相关等待或失败原因（含稳定、冻结及能力状态）、[四项条件](gateway-adapter-design.md#逐入口分层状态)和逐入口时间。不披露其他组、其他申请、管理端点、设备对象、内部规则或映射 Secret 内容。逐项遵守[授权与披露限制](api.md#授权规则)。

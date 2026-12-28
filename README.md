@@ -13,7 +13,7 @@
 | 双栈 VIP 与 IPv6 静态 DNAT | [M4A.2a 至 2e 本地结果](docs/m4a2.md) · [2f 隔离联测](docs/m4a2-lab.md) |
 | IPv6 Firewall 直连及双向切换 | [M4A.3 契约、升级与本地验证](docs/m4a3.md) · [3g 与 3h 隔离联测](docs/m4a3-lab.md) |
 | 静态多地址、多端口、范围与额度 | [M4A.4a 至 4g 本地开发与跨仓验证](docs/m4a4.md) · [4h 固定设备与 4i 正式 LB 联测](docs/m4a4-lab.md) |
-| 动态地址发现、断联首次开放和逐址保护 | [M4A.5 本地与跨仓验证](docs/m4a5.md) · [5g 初测](docs/m4a5-lab.md) · [同址恢复与换址复测判据](docs/m4a5.md#5g-初测后的同址恢复) |
+| 动态地址发现、断联首次开放和逐址保护 | [M4A.5 本地与跨仓验证](docs/m4a5.md) · [5g 初测](docs/m4a5-lab.md) · [5g 复测未通过](docs/m4a5-retest.md) |
 | 复用 lab-host、找联测记录、重建临时网关与双栈环境 | [隔离实验室手册](docs/lab-host.md) |
 | C2 如何计算静态映射、处理竞争并交给 C3 | [业务调谐工程设计](docs/c2-design.md) |
 | C3 如何保护端点、核实写入和移交释放责任 | [端点保护与静态映射闭环设计](docs/c3-design.md) |

@@ -31,6 +31,26 @@ func (db inventory) mode(c mapping.Candidate) string {
 	return ""
 }
 func (db inventory) share(c mapping.Candidate) (*responsibility, bool) {
+	return db.checkShare(c, nil)
+}
+
+func (op *operation) origin() restoreOrigin {
+	if op.RestoreOrigin != nil {
+		return *op.RestoreOrigin
+	}
+	return restoreOrigin{Term: op.Term, Round: op.Round}
+}
+
+func sameRestoreRound(a, b *responsibility, f mapping.Facts) bool {
+	return a != b && a.Owner.MappingUID == b.Owner.MappingUID && a.sameRestore(f) && b.sameRestore(f) &&
+		a.Op.origin() == b.Op.origin() && a.restorable(f) && b.restorable(f)
+}
+
+func (db inventory) shareForWrite(entry *responsibility, f mapping.Facts) (*responsibility, bool) {
+	return db.checkShare(entry.Candidate, func(other *responsibility) bool { return sameRestoreRound(other, entry, f) })
+}
+
+func (db inventory) checkShare(c mapping.Candidate, replay func(*responsibility) bool) (*responsibility, bool) {
 	var ref *responsibility
 	name := endpointName(c)
 	for _, r := range db {
@@ -55,7 +75,7 @@ func (db inventory) share(c mapping.Candidate) (*responsibility, bool) {
 			if v.Owner.GatewayUID == c.Owner.GatewayUID && v.Mapping.Mode != c.Mapping.Mode {
 				return nil, false
 			}
-			if v.Owner.ServiceUID != c.Owner.ServiceUID || v.Owner.Class != c.Owner.Class || v.Reservation != c.Reservation || v.Cleaning || v.Invalidated || v.risky() || v.Mapping.MappingID != c.Mapping.MappingID && v.Op != nil && v.Op.Pending {
+			if v.Owner.ServiceUID != c.Owner.ServiceUID || v.Owner.Class != c.Owner.Class || v.Reservation != c.Reservation || v.Cleaning || v.Invalidated || v.risky() || v.Mapping.MappingID != c.Mapping.MappingID && v.Op != nil && v.Op.Pending && (replay == nil || !replay(v)) {
 				return nil, false
 			}
 			if ref != nil && !sameReservationIdentity(ref, v) {

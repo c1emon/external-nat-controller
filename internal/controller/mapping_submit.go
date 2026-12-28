@@ -2,8 +2,8 @@ package controller
 
 import (
 	"context"
-	"encoding/json/v2"
 	"slices"
+	"strings"
 	"time"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
@@ -42,75 +42,108 @@ func roundPlans(in mapping.Input) []mapping.Plan {
 	return in.Plans()
 }
 
-func (e *Engine) submit(ctx context.Context, cl *gateway.Client, g *api.NATGateway, db inventory, a *api.NATMapping, v *responsibility, f mapping.Facts, current func() bool) error {
-	fence := v.needsFence()
-	create := !v.Cleaning && !fence
-	id := v.Mapping.MappingID
-	r := db[v.Owner.MappingUID]
-	if !writable(g, f, create) || r == nil || r.Entries[id] != v || r.GatewayUID != string(g.UID) || r.Connection != connection(g.Spec) || v.Withdrawn || !current() {
-		return nil
+func (v *responsibility) mayDelete(f mapping.Facts) bool {
+	// A complete read can authorize another pure Delete at the same
+	// revision. Both attempts are fenced by that revision.
+	prior := v.Op
+	if v.deleteDelayed() || f.Observation.Revision == nil || *f.Observation.Revision != f.Revision ||
+		v.Base == "" || gateway.Compare(f.Revision, v.Base) < 0 ||
+		v.Version != "" && gateway.Compare(f.Revision, v.Version) < 0 ||
+		prior != nil && (prior.Kind == "Delete" || prior.Kind == "Restore") && gateway.Compare(f.Revision, prior.Expected) < 0 {
+		return false
 	}
-	req := gateway.ApplyRequest{ExpectedRevision: f.Revision, Upsert: []gateway.Upsert{}, Delete: []string{}}
-	op := &operation{ID: fresh(), Term: e.writer.term, Round: g.Status.PendingRound, Expected: f.Revision, Pending: true}
-	previous := v.Op
-	if create {
-		if !f.Capabilities.Supports(v.Mapping) {
-			return nil
+	for _, d := range f.Observation.Mappings {
+		if d.Mapping.MappingID == v.Mapping.MappingID && (v.needsFence() || mapping.Inspect(v.intent(), f.Observation, nil).Accepted != mapping.Yes) {
+			return false
 		}
-		restore := v.Version != ""
-		if restore && (!v.restorable(f) || previous.RetryAfter.After(time.Now())) {
-			return nil
+	}
+	return true
+}
+
+func (e *Engine) maySubmit(ctx context.Context, db inventory, s submission, r *record, f mapping.Facts) bool {
+	v := s.entry
+	if s.kind() == "Delete" {
+		return v.mayDelete(f)
+	}
+	if s.app == nil || !started(s.app, r) || !f.Capabilities.Supports(v.Mapping) ||
+		(s.kind() == "Restore" && (!v.restorable(f) || v.Op.RetryAfter.After(time.Now()))) ||
+		v.Op != nil && v.Op.Pending && !v.sameRestore(f) || !fits(s.app, r, 0) {
+		return false
+	}
+	// A lost Restore can be retried only against the exact stopped version.
+	// Siblings in that same lost request remain fenced by the same revision.
+	if _, ok := db.shareForWrite(v, f); !ok || !e.claimReady(ctx, db) || !e.canUseReservation(ctx, v) {
+		return false
+	}
+	for _, rec := range db {
+		for _, old := range rec.Entries {
+			if old.Owner.GatewayUID != v.Owner.GatewayUID {
+				continue
+			}
+			if old.risky() || old != v && old.Op != nil && old.Op.Pending && !sameRestoreRound(old, v, f) {
+				return false
+			}
 		}
-		if _, ok := db.share(v.Candidate); !ok || !e.claimReady(ctx, db) || !started(a, r) || previous != nil && previous.Pending && !v.sameRestore(f) || !e.canUseReservation(ctx, v) || !fits(a, r, 0) {
-			return nil
+	}
+	return true
+}
+
+// Never pull a later ID from this application past an earlier eligible ID
+// of another owner. Quotas are resolved on the device in mappingId order.
+func (e *Engine) selectGroup(ctx context.Context, g *api.NATGateway, db inventory, writes []submission, f mapping.Facts) (applyGroup, error) {
+	slices.SortFunc(writes, func(a, b submission) int {
+		return strings.Compare(a.entry.Mapping.MappingID, b.entry.Mapping.MappingID)
+	})
+	var batch applyGroup
+	for _, s := range writes {
+		v := s.entry
+		r := db[v.Owner.MappingUID]
+		if batch.record != nil && (r != batch.record || s.kind() != batch.kind) {
+			break
 		}
-		for _, rec := range db {
-			for _, old := range rec.Entries {
-				if old.Owner.GatewayUID == v.Owner.GatewayUID && (old != v && old.Op != nil && old.Op.Pending || old.risky()) {
-					return nil
+		if uint64(len(batch.entries)) >= f.Capabilities.Limits.MaxBatch {
+			break
+		}
+		if !writable(g, f, s.kind() != "Delete") || r == nil || r.Entries[v.Mapping.MappingID] != v ||
+			r.GatewayUID != string(g.UID) || r.Connection != connection(g.Spec) || v.Withdrawn {
+			continue
+		}
+		if !e.maySubmit(ctx, db, s, r, f) {
+			continue
+		}
+		if !batch.add(s, r, f) {
+			// A single oversized item must not starve smaller, independent items.
+			var single applyGroup
+			if batch.record != nil && single.add(s, r, f) {
+				break
+			}
+			if s.kind() != "Delete" && v.Rejection != "RequestTooLarge" {
+				v.Rejection = "RequestTooLarge"
+				if err := e.persist(ctx, r); err != nil {
+					return batch, err
 				}
 			}
 		}
-		op.Kind = "Create"
-		if restore {
-			op.Kind = "Restore"
-			if v.sameRestore(f) {
-				op.ID = previous.ID
-				op.Rechecked = true
-			}
-		}
-		req.Upsert = append(req.Upsert, gateway.Upsert{Intent: op.Kind, Mapping: v.Mapping})
-	} else {
-		// A fresh complete read can authorize a new pure Delete at the
-		// same revision. Both attempts are fenced by the same revision.
-		if v.deleteDelayed() || f.Observation.Revision == nil || *f.Observation.Revision != f.Revision ||
-			v.Base == "" || gateway.Compare(f.Revision, v.Base) < 0 ||
-			v.Version != "" && gateway.Compare(f.Revision, v.Version) < 0 ||
-			previous != nil && (previous.Kind == "Delete" || previous.Kind == "Restore") && gateway.Compare(f.Revision, previous.Expected) < 0 {
-			return nil
-		}
-		for _, d := range f.Observation.Mappings {
-			if d.Mapping.MappingID == id && (fence || mapping.Inspect(v.intent(), f.Observation, nil).Accepted != mapping.Yes) {
-				return nil
-			}
-		}
-		op.Kind = "Delete"
-		req.Delete = append(req.Delete, id)
 	}
-	data, err := json.Marshal(req)
-	if err != nil || !req.Valid() || uint64(len(data)) > f.Capabilities.Limits.MaxRequestBytes {
-		if create && v.Rejection != "RequestTooLarge" {
-			v.Rejection = "RequestTooLarge"
-			return e.persist(ctx, r)
-		}
+	return batch, nil
+}
+
+// Keep the single-item caller on the very same registration and recovery path.
+func (e *Engine) submit(ctx context.Context, cl *gateway.Client, g *api.NATGateway, db inventory, a *api.NATMapping, v *responsibility, f mapping.Facts, current func() bool) error {
+	return e.submitSet(ctx, cl, g, db, []submission{{app: a, entry: v}}, f, current)
+}
+
+func (e *Engine) submitSet(ctx context.Context, cl *gateway.Client, g *api.NATGateway, db inventory, writes []submission, f mapping.Facts, current func() bool) error {
+	if len(writes) == 0 || !current() {
 		return nil
 	}
-	review := v.Review
-	v.Review = nil
-	undo := v.register(op)
-	rollback := func() { undo(); v.Review = review }
-	if !recordFits(r, resultReserve) {
-		rollback()
+	batch, err := e.selectGroup(ctx, g, db, writes, f)
+	if err != nil || len(batch.entries) == 0 {
+		return err
+	}
+	r := batch.record
+	rollback, ok := batch.stage(e.writer.term, g.Status.PendingRound, f)
+	if !ok {
 		return errSync
 	}
 	if err := e.persist(ctx, r); err != nil {
@@ -119,12 +152,19 @@ func (e *Engine) submit(ctx context.Context, cl *gateway.Client, g *api.NATGatew
 	valid := func() bool {
 		var live api.NATGateway
 		if e.Reader.Get(ctx, client.ObjectKeyFromObject(g), &live) != nil ||
-			live.UID != g.UID || live.ResourceVersion != g.ResourceVersion ||
-			live.Status.PendingRound != op.Round || !writable(&live, f, create) || !e.sameRecords(ctx, db) {
+			live.UID != g.UID || live.ResourceVersion != g.ResourceVersion || live.Status.PendingRound != g.Status.PendingRound ||
+			!writable(&live, f, batch.kind != "Delete") || !e.sameRecords(ctx, db) {
 			return false
 		}
-		if create && (!e.claimReady(ctx, db) || !e.canUseReservation(ctx, v) || !fits(a, r, 0)) {
-			return false
+		if batch.kind != "Delete" {
+			if !e.claimReady(ctx, db) || !fits(batch.app, r, 0) {
+				return false
+			}
+			for _, v := range batch.entries {
+				if !e.canUseReservation(ctx, v) {
+					return false
+				}
+			}
 		}
 		return current() && e.writer.check(ctx)
 	}
@@ -132,7 +172,7 @@ func (e *Engine) submit(ctx context.Context, cl *gateway.Client, g *api.NATGatew
 		rollback()
 		return e.persist(ctx, r)
 	}
-	out, err := cl.Apply(ctx, req)
+	out, err := cl.Apply(ctx, batch.request)
 	if !e.writer.check(ctx) {
 		return errSync
 	}
@@ -140,12 +180,14 @@ func (e *Engine) submit(ctx context.Context, cl *gateway.Client, g *api.NATGatew
 		rollback()
 		return e.persist(ctx, r)
 	}
-	finish := v.recordReceipt(out, err, time.Now().UTC())
-	// Persist evidence before clearing the pending marker. A restart
-	// between these writes must still reconcile the original operation.
-	if err := e.persist(ctx, r); err != nil || !finish {
+	done := batch.receipts(out, err, time.Now().UTC())
+	// Evidence is durable for every member before *any* Pending is cleared.
+	// Any crash between these writes is handled by ordinary per-ID recovery.
+	if err := e.persist(ctx, r); err != nil || len(done) == 0 {
 		return err
 	}
-	op.Pending = false
+	for _, op := range done {
+		op.Pending = false
+	}
 	return e.persist(ctx, r)
 }

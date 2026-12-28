@@ -111,8 +111,8 @@ func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) er
 		return err
 	}
 	check := func() bool { return c.writeCurrent(ctx) }
-	if remove != nil {
-		return c.send(ctx, cl, g, nil, remove, f, check)
+	if len(remove) > 0 {
+		return c.send(ctx, cl, g, remove, f, check)
 	}
 	if g.Status.Paused {
 		return c.resume(ctx, cl, f)
@@ -120,6 +120,7 @@ func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) er
 	if !clearView(f.Observation) {
 		return nil
 	}
+	var writes []submission
 	for _, p := range plans {
 		if p.Action != mapping.Add && p.Reason != "Existing" {
 			continue
@@ -143,11 +144,9 @@ func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) er
 		if q.App == nil || q.OverLimit || !eligible(q, &candidate, f, plans, c.snap.Current) {
 			continue
 		}
-		if err := c.send(ctx, cl, g, q.App, v, f, check); err != nil || c.submitted {
-			return err
-		}
+		writes = append(writes, submission{app: q.App, entry: v})
 	}
-	return nil
+	return c.send(ctx, cl, g, writes, f, check)
 }
 
 func (c *cycle) retainNegatives(ctx context.Context, f mapping.Facts) error {
@@ -170,10 +169,10 @@ func (c *cycle) retainNegatives(ctx context.Context, f mapping.Facts) error {
 	return nil
 }
 
-// Persist evidence for the whole gateway before choosing a single write.
+// Persist evidence for the whole gateway before choosing a single wire request.
 // A pending deletion takes precedence over all additions.
-func (c *cycle) observeEntries(ctx context.Context, f mapping.Facts, plans []mapping.Plan) (*responsibility, error) {
-	var remove *responsibility
+func (c *cycle) observeEntries(ctx context.Context, f mapping.Facts, plans []mapping.Plan) ([]submission, error) {
+	var remove []submission
 	for _, r := range c.db {
 		if r.Gateway != c.batch.Gateway.Name {
 			continue
@@ -193,7 +192,7 @@ func (c *cycle) observeEntries(ctx context.Context, f mapping.Facts, plans []map
 				v.Review = nil
 			}
 			if !v.Withdrawn && (v.Cleaning || v.needsFence()) && !v.deleteDelayed() {
-				remove = v
+				remove = append(remove, submission{entry: v})
 			}
 		}
 		if err := c.changedRecord(ctx, r); err != nil {
@@ -248,7 +247,7 @@ func (c *cycle) preparePlan(ctx context.Context, a *api.NATMapping, p mapping.Pl
 	return c.prepareReservation(ctx, c.db, a, p, func() bool { return c.writeCurrent(ctx) && c.sameRecords(ctx, c.db) })
 }
 
-func (c *cycle) send(ctx context.Context, cl *gateway.Client, g *api.NATGateway, a *api.NATMapping, v *responsibility, f mapping.Facts, check func() bool) error {
+func (c *cycle) send(ctx context.Context, cl *gateway.Client, g *api.NATGateway, writes []submission, f mapping.Facts, check func() bool) error {
 	before := cl.BeforeSend
 	cl.BeforeSend = func(ctx context.Context) bool {
 		if !before(ctx) {
@@ -258,7 +257,7 @@ func (c *cycle) send(ctx context.Context, cl *gateway.Client, g *api.NATGateway,
 		return true
 	}
 	defer func() { cl.BeforeSend = before }()
-	return c.submit(ctx, cl, g, c.db, a, v, f, check)
+	return c.submitSet(ctx, cl, g, c.db, writes, f, check)
 }
 
 func eligible(r mapping.Request, v *responsibility, f mapping.Facts, plans []mapping.Plan, current bool) bool {

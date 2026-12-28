@@ -140,6 +140,12 @@ func (v *responsibility) recordReceipt(out gateway.Receipt, err error, now time.
 			v.Base = ""
 			v.RetryAfter = now.Add(30 * time.Second)
 			v.Rejection = result.Outcome
+			if result.Reason != nil {
+				switch *result.Reason {
+				case "InvalidEntry", "UnsupportedProfile", "LocalDenied", "PolicyUnreadable", "IdMismatch", "NotFound", "EntryConflict", "AdminConflict", "CapacityExceeded", "ExecutionBlocked", "EvidenceIncomplete", "NoAddress", "LinkDown":
+					v.Rejection = *result.Reason
+				}
+			}
 			v.Op = nil
 		}
 	case "Deleted":

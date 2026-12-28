@@ -3,6 +3,9 @@
 package controller
 
 import (
+	"bytes"
+	"encoding/json/v2"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -49,7 +52,7 @@ func runDualScenario(t *testing.T, peer http.Handler, facts func(string)) {
 	manager := fixtureManagerConfig(t, cfg, true)
 	var lose, offline atomic.Bool
 	lost := make(chan gateway.Receipt, 1)
-	var writes, blocked atomic.Int32
+	var writes, blocked, operations atomic.Int32
 	config, auth := gatewaytest.TLS(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if offline.Load() {
 			blocked.Add(1)
@@ -58,6 +61,15 @@ func runDualScenario(t *testing.T, peer http.Handler, facts func(string)) {
 		}
 		if r.URL.Path == gateway.Root+"apply" {
 			writes.Add(1)
+			raw, err := io.ReadAll(r.Body)
+			var req gateway.ApplyRequest
+			if err != nil || json.Unmarshal(raw, &req) != nil || !req.Valid() || len(req.Delete) > 0 && len(req.Upsert) > 0 {
+				t.Error("malformed or mixed write")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			operations.Add(int32(len(req.Delete) + len(req.Upsert)))
+			r.Body = io.NopCloser(bytes.NewReader(raw))
 			if lose.CompareAndSwap(true, false) {
 				// The peer must really process the write. Discard its response.
 				rec := httptest.NewRecorder()
@@ -269,7 +281,7 @@ func runDualScenario(t *testing.T, peer http.Handler, facts func(string)) {
 		facts("direct6")
 		grant(t6, u6)
 		active()
-		if live[u6].MappingID == initial.MappingID || saved[u6].UID == before || writes.Load() != 8 {
+		if live[u6].MappingID == initial.MappingID || saved[u6].UID == before || operations.Load() != 8 {
 			t.Fatal("Direct inherited the previous DNAT identity or Claim")
 		}
 	}
@@ -288,17 +300,23 @@ func runDualScenario(t *testing.T, peer http.Handler, facts func(string)) {
 	})
 	stop()
 	receipt := <-lost
-	if len(receipt.Results) != 1 || len(receipt.Risks) != 0 || receipt.Revision == nil {
+	lostKeys := []dualKey{u6}
+	if facts != nil {
+		lostKeys = append(lostKeys, t6)
+	}
+	if len(receipt.Results) != len(lostKeys) || len(receipt.Risks) != 0 || receipt.Revision == nil {
 		t.Fatal("missing delete receipt")
 	}
-	deleted := receipt.Results[0]
-	lostKey := u6
-	if facts != nil && deleted.MappingID == live[t6].MappingID {
-		lostKey = t6
-		old, oldUID = live[t6], saved[t6].UID
-	}
-	if deleted.Operation != "Delete" || deleted.MappingID != old.MappingID || deleted.MappingVersion == nil || *deleted.MappingVersion != old.MappingVersion || deleted.Outcome != "Deleted" || !slices.Contains(deleted.Effects, "WithdrawalVerified") {
-		t.Fatal("lost reply did not confirm IPv6 withdrawal")
+	for _, k := range lostKeys {
+		id := live[k].MappingID
+		i := slices.IndexFunc(receipt.Results, func(r gateway.Result) bool { return r.MappingID == id })
+		if i < 0 {
+			t.Fatal("lost withdrawal not in same batch", k)
+		}
+		deleted := receipt.Results[i]
+		if deleted.Operation != "Delete" || deleted.MappingVersion == nil || *deleted.MappingVersion != live[k].MappingVersion || deleted.Outcome != "Deleted" || !slices.Contains(deleted.Effects, "WithdrawalVerified") {
+			t.Fatal("lost reply did not confirm IPv6 withdrawal", k)
+		}
 	}
 	before := blocked.Load()
 	start()
@@ -307,11 +325,13 @@ func runDualScenario(t *testing.T, peer http.Handler, facts func(string)) {
 	must(t, c.Get(ctx, client.ObjectKey{Namespace: "default", Name: prefix + string(a.UID)}, &secret))
 	j, err := decode(&secret)
 	must(t, err)
-	v := j.Entries[old.MappingID]
-	held := claim(lostKey, "Reserve")
-	if len(j.Entries) != 4 || v == nil || v.Op == nil || v.Op.Kind != "Delete" || !v.Op.Pending || v.Withdrawn ||
-		held.UID != oldUID || !held.Spec.equal(saved[lostKey].Spec) || !claimConfirmed(held, "Reserved") || !v.matchesClaim(held) {
-		t.Fatal("lost mixed journal or protection")
+	for _, k := range lostKeys {
+		v := j.Entries[live[k].MappingID]
+		held := claim(k, "Reserve")
+		if len(j.Entries) != 4 || v == nil || v.Op == nil || v.Op.Kind != "Delete" || !v.Op.Pending || v.Withdrawn ||
+			held.UID != saved[k].UID || !held.Spec.equal(saved[k].Spec) || !claimConfirmed(held, "Reserved") || !v.matchesClaim(held) {
+			t.Fatal("lost mixed journal or protection", k)
+		}
 	}
 	offline.Store(false)
 	wantWrites := int32(12)
@@ -319,7 +339,7 @@ func runDualScenario(t *testing.T, peer http.Handler, facts func(string)) {
 		release(t6, u6)
 		grant(t6, u6)
 		active()
-		if saved[lostKey].UID == oldUID || live[u6].MappingID != initial.MappingID || gateway.Compare(live[u6].MappingVersion, initial.MappingVersion) <= 0 || writes.Load() != 12 {
+		if saved[u6].UID == oldUID || live[u6].MappingID != initial.MappingID || gateway.Compare(live[u6].MappingVersion, initial.MappingVersion) <= 0 || operations.Load() != 12 {
 			t.Fatal("DNAT was not recreated exactly once with new protection")
 		}
 		wantWrites = 16
@@ -327,7 +347,7 @@ func runDualScenario(t *testing.T, peer http.Handler, facts func(string)) {
 	} else {
 		release(u6)
 		active()
-		if writes.Load() != 5 {
+		if operations.Load() != 5 {
 			t.Fatal("replayed withdrawal")
 		}
 		change(group("IPv4"))
@@ -352,7 +372,7 @@ func runDualScenario(t *testing.T, peer http.Handler, facts func(string)) {
 	must(t, err)
 	var claims VIPReservationClaimList
 	must(t, c.List(ctx, &claims))
-	if writes.Load() != wantWrites || len(claims.Items) != 0 || len(o.Mappings) != 0 || o.Revision == nil || !clearView(o) || !gatewayProtectionActive(o.Protection) {
-		t.Fatal("unexpected residue", writes.Load())
+	if operations.Load() != wantWrites || writes.Load() >= wantWrites || len(claims.Items) != 0 || len(o.Mappings) != 0 || o.Revision == nil || !clearView(o) || !gatewayProtectionActive(o.Protection) {
+		t.Fatal("unexpected residue", writes.Load(), operations.Load())
 	}
 }

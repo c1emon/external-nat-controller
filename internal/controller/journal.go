@@ -18,9 +18,14 @@ import (
 const prefix = "external-nat-mapping-"
 const purpose = "external-nat.clemon.icu/mapping"
 
+// A retry has a new dispatch round for writer isolation but still
+// belongs to its original lost Restore batch, even when split.
+type restoreOrigin struct{ Term, Round string }
+
 type operation struct {
-	IsolatedBy                                         string `json:",omitempty"`
-	Rechecked                                          bool   `json:",omitempty"`
+	RestoreOrigin                                      *restoreOrigin `json:",omitempty"`
+	IsolatedBy                                         string         `json:",omitempty"`
+	Rechecked                                          bool           `json:",omitempty"`
 	ID, Term, Round, Kind, Expected, Outcome, Revision string
 	Pending                                            bool
 	Effects                                            []string
@@ -129,6 +134,11 @@ func (j journal) valid() bool {
 		}
 		if _, ok := mapping.RestoreHistory(v.intent(), v.History); !ok {
 			return false
+		}
+		for _, op := range []*operation{v.Op, v.CreateOp} {
+			if op != nil && op.RestoreOrigin != nil && (op.Kind != "Restore" || !op.Rechecked || op.RestoreOrigin.Term == "" || op.RestoreOrigin.Round == "") {
+				return false
+			}
 		}
 		if o := v.Op; o != nil && (o.ID == "" || o.Term == "" || o.Round == "" ||
 			o.Kind != "Create" && o.Kind != "Delete" && (o.Kind != "Restore" || v.Version == "") ||

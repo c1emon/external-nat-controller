@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	admission "k8s.io/api/admissionregistration/v1"
+	core "k8s.io/api/core/v1"
 	rbac "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -40,18 +41,23 @@ func installClaimManifest(t *testing.T, c client.Client, path string) {
 }
 
 const claimPolicyName = "claims.incus-lb.clemon.icu"
+const labConsumerPatch = "../../experiments/m4-claim-consumer.yaml"
 
 func deniedByPolicy(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "ValidatingAdmissionPolicy") && strings.Contains(err.Error(), claimPolicyName)
 }
 
 func installClaimPolicy(t *testing.T, cfg *rest.Config, admin client.Client) client.Client {
+	return installClaimPolicyPatch(t, cfg, admin, filepath.Join(lbClaimsDir(t), "../examples/consumer-patch.yaml"))
+}
+
+func installClaimPolicyPatch(t *testing.T, cfg *rest.Config, admin client.Client, path string) client.Client {
 	ctx := t.Context()
 	setup, err := client.New(cfg, client.Options{})
 	must(t, err)
 	dir := lbClaimsDir(t)
 	installClaimManifest(t, setup, filepath.Join(dir, "admission.yaml"))
-	patch, err := os.ReadFile(filepath.Join(dir, "../examples/consumer-patch.yaml"))
+	patch, err := os.ReadFile(path)
 	must(t, err)
 	raw, err := yaml.YAMLToJSON(patch)
 	must(t, err)
@@ -68,6 +74,34 @@ func installClaimPolicy(t *testing.T, cfg *rest.Config, admin client.Client) cli
 	must(t, admin.Create(ctx, ordinary, client.DryRunAll))
 	installClaimManifest(t, setup, filepath.Join(dir, "rbac.yaml"))
 	return setup
+}
+
+// Use the manager's actual requester and one endpoint of the verified Service.
+// An admin's forbidden ext-nat- request alone also passes with no consumers.
+func checkPairAdmission(t *testing.T, cfg *rest.Config, admin client.Client, svc *core.Service) {
+	t.Helper()
+	if cfg.Impersonate.UserName != fixtureController {
+		t.Fatal("unexpected Claim requester")
+	}
+	nat, err := client.New(cfg, client.Options{Scheme: admin.Scheme()})
+	must(t, err)
+	v := responsibility{Service: client.ObjectKeyFromObject(svc)}
+	v.Owner.ServiceUID, v.Owner.Class = string(svc.UID), *svc.Spec.LoadBalancerClass
+	v.Mapping.TargetAddress = svc.Status.LoadBalancer.Ingress[0].IP
+	v.Mapping.Protocol, v.Mapping.TargetPort = string(svc.Spec.Ports[0].Protocol), uint16(svc.Spec.Ports[0].Port)
+	v.initializeReservation(fixtureController, nil)
+	x := &VIPReservationClaim{
+		ObjectMeta: meta.ObjectMeta{Name: endpointName(v.Candidate), Finalizers: []string{finalizer},
+			Annotations: map[string]string{unstarted: "v1", termKey: "preflight", purpose: "edge"}},
+		Spec: v.claimSpec(),
+	}
+	eventually(t, "NAT Explicit Reserve dry-run failed, check consumer admission and RBAC", func() bool {
+		return nat.Create(t.Context(), x.DeepCopy(), client.DryRunAll) == nil
+	})
+	x.Spec.RequireAllocated = false
+	if !deniedByPolicy(nat.Create(t.Context(), x, client.DryRunAll)) {
+		t.Fatal("NAT consumer restrictions not enforced")
+	}
 }
 
 func claimActor(t *testing.T, cfg *rest.Config, admin client.Client, user string) client.Client {

@@ -41,13 +41,14 @@ else
     receipts=$(incus exec m4k3s --project m4a1 -- kubectl -n lb-test logs dual-a --tail=50 </dev/null)
 fi
 [[ $(wc -l <<<"$probes") -eq 4 ]]
-while read -r protocol port marker hex result; do
-    if [[ $1 == lb ]]; then marker=$hex; fi
+while read -r protocol port marker _ result; do
+    if [[ $1 == lb ]]; then protocol="${protocol}4"; fi
     expected=0
     if [[ $result == echo-ok ]]; then expected=1; fi
-    count=$(awk -v key="$protocol $marker" '$0 == key {n++} END {print n+0}' <<<"$receipts")
+    # A full marker on another protocol or family also fails a negative probe.
+    count=$(awk -v p="$protocol" -v m="$marker" '$2 == m {n++; if ($1 != p || NF != 2) bad=1} END {print bad ? -1 : n+0}' <<<"$receipts")
     printf '%s %s %s %s backend=%s\n' "$protocol" "$port" "$marker" "$result" "$count"
-    [[ $count == "$expected" ]]
+    [[ $count == "$expected" ]] || exit 1
 done <<<"$probes"
 after=$("$console" rules)
 [[ $after == "$before" ]]

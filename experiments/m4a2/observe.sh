@@ -59,7 +59,7 @@ while read -r protocol port marker kind open; do
     # even when the original client never saw a reply.
     count=$(awk -v p="$protocol" -v m="$marker" '$2 == m {n++; if ($1 != p || NF != 2) bad=1} END {print bad ? -1 : n+0}' <<<"$receipts")
     printf '%s %s %s open=%s received=%s\n' "$kind" "$protocol" "$port" "$open" "$count"
-    [[ $count == "$expected" ]]
+    [[ $count == "$expected" ]] || exit 1
 done <<<"$probes"
 after=$("$console" rules)
 [[ $after == "$before" ]]

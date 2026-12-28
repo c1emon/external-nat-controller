@@ -155,9 +155,7 @@ func (l *pairLab) preflight() {
 	l.empty()
 }
 
-func (l *pairLab) gateway() *api.NATGateway {
-	cfg, cred := l.connect()
-	l.preflight()
+func (l *pairLab) gateway(cfg gateway.Config, cred gateway.Credentials) *api.NATGateway {
 	g := setupDevice(l.T, l.k, cfg, cred)
 	g.Spec.TLSServerName = api.Name(cfg.TLSServerName)
 	g.Spec.Timeouts = &api.Timeouts{Read: "20s", Write: "45s"}
@@ -228,9 +226,13 @@ func (l *pairLab) prepare(cfg *rest.Config) (*api.NATGateway, func() func()) {
 	if len(claims.Items)+len(gws.Items)+len(a.Items)+len(actions.Items) > 0 {
 		t.Fatal("nonempty control plane")
 	}
-	g := l.gateway()
+	deviceCfg, cred := l.connect()
+	l.preflight()
+	manager := fixtureManagerConfig(t, cfg, true)
+	checkPairAdmission(t, manager, l.k, &l.svc)
+	g := l.gateway(deviceCfg, cred)
 	seedSnapshot(t, l.k, true)
-	return g, l.startPair(cfg, fixtureManagerConfig(t, cfg, true))
+	return g, l.startPair(cfg, manager)
 }
 
 func (l *pairLab) applyPair(g *api.NATGateway, name string) {

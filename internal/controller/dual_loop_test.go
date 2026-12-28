@@ -33,7 +33,7 @@ func runDualStack(t *testing.T, peer http.Handler) {
 	cfg, c := fixtureAPI(t, "", true, "10.96.0.0/16,fd96::/112")
 	cfg.QPS, cfg.Burst = 500, 500
 	seedSnapshot(t, c, true)
-	installClaimPolicy(t, cfg, c)
+	installClaimPolicyPatch(t, cfg, c, labConsumerPatch)
 	lb := simulatedLB(t, cfg, c)
 	manager := fixtureManagerConfig(t, cfg, true)
 	var lose, offline atomic.Bool
@@ -95,6 +95,7 @@ func runDualStack(t *testing.T, peer http.Handler) {
 	}
 	svc.Status.LoadBalancer.Ingress = []core.LoadBalancerIngress{{IP: "fd92::40"}, {IP: "10.92.0.40"}}
 	must(t, c.Status().Update(ctx, svc))
+	checkPairAdmission(t, manager, c, svc)
 	must(t, c.Create(ctx, g))
 	eventually(t, "dual gateway confirmation", func() bool {
 		return c.Get(ctx, client.ObjectKey{Name: g.Name}, g) == nil && g.Status.ConfirmationID != "" && hasNATFinalizer(g)

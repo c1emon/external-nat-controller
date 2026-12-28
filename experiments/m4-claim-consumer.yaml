@@ -1,0 +1,25 @@
+# JSON patch for the unmodified v0.4.0 Claim policy in disposable M4 labs.
+- op: test
+  path: /spec/variables/5
+  value: {name: consumers, expression: "[]"}
+- op: test
+  path: /spec/variables/7
+  value: {name: protection, expression: "''"}
+- op: test
+  path: /spec/variables/8
+  value: {name: prefix, expression: "''"}
+- op: test
+  path: /spec/variables/9
+  value: {name: nat, expression: "false"}
+- op: replace
+  path: /spec/variables/5/expression
+  value: "['system:serviceaccount:external-nat-system:external-nat-controller']"
+- op: replace
+  path: /spec/variables/7/expression
+  value: "'external-nat.clemon.icu/protection'"
+- op: replace
+  path: /spec/variables/8/expression
+  value: "'ext-nat-'"
+- op: replace
+  path: /spec/variables/9/expression
+  value: "variables.user == 'system:serviceaccount:external-nat-system:external-nat-controller'"

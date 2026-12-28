@@ -15,6 +15,35 @@ func TestGroupNamedLikeOtherID(t *testing.T) {
 	}
 }
 
+func TestModeFreezeAndGroupProtection(t *testing.T) {
+	g := dualSlots().Gateway
+	wall := g.DeepCopy()
+	wall.Spec.IPv6.Rules[0].Mode = "Firewall"
+	for _, scope := range []string{"*", "Firewall", "six", "public"} {
+		g.Status.Frozen = []string{scope}
+		wall.Status.Frozen = []string{scope}
+		if frozenChange(*g, wall.Spec) != (scope == "*" || scope == "Firewall") ||
+			frozenChange(*wall, g.Spec) != (scope == "*" || scope == "six") || frozenChange(*g, g.Spec) {
+			t.Fatal("wrong mode freeze scope", scope)
+		}
+	}
+	v := new(responsibility)
+	v.Mapping.Mode = "Firewall"
+	db := inventory{"app": {journal: journal{Gateway: "edge", Entries: map[string]*responsibility{"id": v}}}}
+	changed := map[api.GroupName]bool{"six": true}
+	if db.protects("edge", false, changed) || !db.protects("edge", true, changed) {
+		t.Fatal("Direct journal must protect only the gateway")
+	}
+	v.Unscoped = true
+	if !db.protects("edge", false, changed) {
+		t.Fatal("unscoped risk lost")
+	}
+	v.Unscoped, v.Mapping.Mode, v.Group = false, "DNAT", "six"
+	if !db.protects("edge", false, changed) {
+		t.Fatal("named group risk lost")
+	}
+}
+
 func TestFreezeScopes(t *testing.T) {
 	g := new(api.NATGateway)
 	g.Status.ExternalIPGroups = []api.GroupIdentity{{Name: "wan", GroupID: "one"}}

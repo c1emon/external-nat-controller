@@ -110,18 +110,33 @@ func (d selectors) targets() iter.Seq2[api.Family, netip.Addr] {
 // The requested DNAT group name constrains policy even if no such group
 // exists. Only the matched group can establish a group reference or identity.
 type selectedTarget struct {
-	family api.Family
-	group  api.ExternalIPGroup
-	dnat   Access
+	family        api.Family
+	group         api.ExternalIPGroup
+	explicitGroup bool
+	dnat          Access
 }
 
 func (d selectors) target(ns string, spec api.NATGatewaySpec, f api.Family, vip netip.Addr, protocol string) selectedTarget {
 	group := Group(spec, d.raw, f)
 	a := Access{Namespace: ns, Mode: "DNAT", Group: string(group.Name), Service: d.service.port, External: d.external.port, Protocol: protocol, VIP: vip}
-	if ref := groupRef(d.raw, f); ref != nil {
+	ref := groupRef(d.raw, f)
+	if ref != nil {
 		a.Group = string(*ref)
 	}
-	return selectedTarget{f, group, a}
+	return selectedTarget{family: f, group: group, explicitGroup: ref != nil, dnat: a}
+}
+
+// Check after platform authorization so failures never disclose a denied VIP's mode.
+func (t selectedTarget) directBlock(vip netip.Addr) string {
+	switch {
+	case t.explicitGroup:
+		return "FirewallGroupForbidden"
+	case t.dnat.External != t.dnat.Service:
+		return "FirewallPortMismatch"
+	case !gateway.DirectAddress(vip):
+		return "FirewallAddressIneligible"
+	}
+	return ""
 }
 
 func (t selectedTarget) vips(svc *core.Service) iter.Seq[netip.Addr] {

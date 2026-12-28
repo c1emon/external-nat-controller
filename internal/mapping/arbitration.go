@@ -25,8 +25,11 @@ func (a *planner) planChoice(r Request, choice Choice) Plan {
 	c, why := a.selectCandidate(r, choice, &p)
 	// Preserve one locally authorized existing identity for publication
 	// only. Keep the failure so it cannot qualify or contend.
-	if (why == "Unknown" || why == "Denied" || why == "UnsupportedProfile") && len(choice.Options) == 1 && a.old[choice.Options[0].Mapping.MappingID] {
-		c = choice.Options[0]
+	switch why {
+	case "Unknown", "Denied", "UnsupportedProfile", "InterfaceNotReady", "StaticAddressUnavailable":
+		if len(choice.Options) == 1 && a.old[choice.Options[0].Mapping.MappingID] {
+			c = choice.Options[0]
+		}
 	}
 
 	if id := c.Mapping.MappingID; id != "" {
@@ -50,45 +53,64 @@ func (a *planner) planChoice(r Request, choice Choice) Plan {
 			}
 		}
 	}
-	// Refine only the diagnostic, after unknown alternatives have retained
-	// their conflict scope and the prior identity has been projected. All
-	// options of a static choice share the same interface and entry address.
-	if why == "Unknown" && len(choice.Options) > 0 {
-		if block := a.in.Facts.CheckBlock(choice.Options[0].Mapping); block != "" {
-			why = block
-		}
-	}
 	p.Reason = why
 	return p
 }
 
 func (a *planner) selectCandidate(r Request, choice Choice, p *Plan) (Candidate, string) {
-	// A choice varies only the target VIP. Missing support is local to
-	// this profile and never revokes an existing declaration.
-	f := a.in.Facts
-	if len(choice.Options) > 0 && f.Revision != "" && f.Capabilities.Compatibility == "Full" && !f.Capabilities.Supports(choice.Options[0].Mapping) {
+	if choice.Reason != "" {
+		return Candidate{}, choice.Reason
+	}
+	decisions, unsupported := a.decisions(choice, p)
+	if unsupported > 0 && unsupported == len(choice.Options) {
 		return Candidate{}, "UnsupportedProfile"
 	}
-	decisions := a.decisions(choice, p)
 	c, why := choice.Select(decisions)
 	if why == "Denied" && len(p.Depends) > 0 {
 		why = "Conflict"
 	}
-	if why == "Unknown" && len(choice.Options) > 0 && a.in.gate(r, choice.Options[0]) == "" {
+	if why == "Unknown" {
+		// An unknown alternative can affect the whole choice. Only retain
+		// conflict scope for candidates that can contend in their own scope.
+		block := ""
 		for _, o := range choice.Options {
-			if decisions[o.Mapping.MappingID] != "Deny" {
+			decision := decisions[o.Mapping.MappingID]
+			if decision == "Deny" {
+				continue
+			}
+			if a.in.gate(r, o) == "" {
 				a.unknown = append(a.unknown, o)
 			}
+			if decision != "Allow" {
+				reason := a.in.Facts.CheckBlock(o.Mapping)
+				if reason == "" || block != "" && block != reason {
+					reason = "Unknown"
+				}
+				block = reason
+			}
+		}
+		if block != "" {
+			why = block
 		}
 	}
 	return c, why
 }
 
-func (a *planner) decisions(choice Choice, p *Plan) map[string]string {
+func (a *planner) decisions(choice Choice, p *Plan) (map[string]string, int) {
 	decisions := map[string]string{}
+	unsupported := 0
 	for _, o := range choice.Options {
 		id := o.Mapping.MappingID
+		block := a.in.Facts.CheckBlock(o.Mapping)
+		if block == "UnsupportedProfile" {
+			decisions[id] = "Deny"
+			unsupported++
+			continue
+		}
 		decisions[id] = a.in.Facts.Decisions[id]
+		if block != "" && (a.in.Facts.InvalidatedRead || a.in.Facts.Interfaces != nil) {
+			decisions[id] = "Unknown"
+		}
 		if decisions[id] != "Deny" && a.in.uncertainConflict(o) {
 			decisions[id] = "Unknown"
 		}
@@ -104,7 +126,7 @@ func (a *planner) decisions(choice Choice, p *Plan) map[string]string {
 		}
 	}
 
-	return decisions
+	return decisions, unsupported
 }
 
 // A replacement must wait for the applicant's own cleanup before

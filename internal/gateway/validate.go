@@ -266,14 +266,15 @@ func (o Observation) Valid() bool {
 			}
 		}
 		for _, w := range d.Waiting {
-			addr, _ := netip.ParseAddr(w.Address)
-			if attempted[addr] {
+			addr := ParseAddress(w.Address)
+			// Only Dynamic can wait for one address while attempting another.
+			if m.AddressType != "Dynamic" && (addr != ParseAddress(m.ExternalAddress) || len(d.Endpoints) != 0) {
+				return false
+			}
+			if attempted[addr] || !ip(w.Address, m.Family) || !textOK(w.Reason) {
 				return false
 			}
 			attempted[addr] = true
-			if !ip(w.Address, m.Family) || !textOK(w.Reason) {
-				return false
-			}
 		}
 	}
 	return true

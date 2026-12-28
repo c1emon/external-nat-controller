@@ -1,0 +1,297 @@
+{
+  "scenario": "static-multiple-entries",
+  "steps": [
+    {
+      "request": {"method": "GET", "path": "capabilities"},
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "10",
+          "pluginVersion": "example",
+          "platformVersion": "example",
+          "compatibility": "Full",
+          "permissions": ["Read", "Write"],
+          "profiles": [
+            {"family": "IPv4", "mode": "DNAT", "protocol": "TCP", "addressType": "Static", "multipleExternalEntries": ["Combined"]}
+          ],
+          "limits": {"maxMappings": 4, "maxEndpoints": 3, "maxBatch": 8, "maxRequestBytes": 16384}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "check",
+        "body": {
+          "expectedRevision": "10",
+          "candidates": [
+            {"mappingId": "m-e", "family": "IPv4", "interface": "wan", "mode": "DNAT", "protocol": "TCP", "addressType": "Static", "externalAddress": "10.40.0.2", "externalPort": 56303, "targetAddress": "10.92.0.40", "targetPort": 56301},
+            {"mappingId": "m-d", "family": "IPv4", "interface": "wan", "mode": "DNAT", "protocol": "TCP", "addressType": "Static", "externalAddress": "10.40.0.3", "externalPort": 56302, "targetAddress": "10.92.0.40", "targetPort": 56301},
+            {"mappingId": "m-c", "family": "IPv4", "interface": "wan", "mode": "DNAT", "protocol": "TCP", "addressType": "Static", "externalAddress": "10.40.0.2", "externalPort": 56302, "targetAddress": "10.92.0.40", "targetPort": 56301},
+            {"mappingId": "m-b", "family": "IPv4", "interface": "wan", "mode": "DNAT", "protocol": "TCP", "addressType": "Static", "externalAddress": "10.40.0.3", "externalPort": 56301, "targetAddress": "10.92.0.40", "targetPort": 56301},
+            {"mappingId": "m-a", "family": "IPv4", "interface": "wan", "mode": "DNAT", "protocol": "TCP", "addressType": "Static", "externalAddress": "10.40.0.2", "externalPort": 56301, "targetAddress": "10.92.0.40", "targetPort": 56301},
+            {"mappingId": "m-1", "family": "IPv4", "interface": "wan", "mode": "DNAT", "protocol": "TCP", "addressType": "Static", "externalAddress": "10.40.0.3", "externalPort": 56303, "targetAddress": "10.92.0.41", "targetPort": 56301},
+            {"mappingId": "m-0", "family": "IPv4", "interface": "wan", "mode": "DNAT", "protocol": "TCP", "addressType": "Static", "externalAddress": "10.40.0.3", "externalPort": 56303, "targetAddress": "10.92.0.42", "targetPort": 56301}
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "10",
+          "results": [
+            {"mappingId": "m-0", "decision": "Allow", "reason": null},
+            {"mappingId": "m-1", "decision": "Allow", "reason": null},
+            {"mappingId": "m-a", "decision": "Allow", "reason": null},
+            {"mappingId": "m-b", "decision": "Allow", "reason": null},
+            {"mappingId": "m-c", "decision": "Allow", "reason": null},
+            {"mappingId": "m-d", "decision": "Allow", "reason": null},
+            {"mappingId": "m-e", "decision": "Allow", "reason": null}
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "apply",
+        "body": {
+          "expectedRevision": "10",
+          "upsert": [
+            {"intent": "Create", "mapping": {"mappingId": "m-e", "family": "IPv4", "interface": "wan", "mode": "DNAT", "protocol": "TCP", "addressType": "Static", "externalAddress": "10.40.0.2", "externalPort": 56303, "targetAddress": "10.92.0.40", "targetPort": 56301}},
+            {"intent": "Create", "mapping": {"mappingId": "m-d", "family": "IPv4", "interface": "wan", "mode": "DNAT", "protocol": "TCP", "addressType": "Static", "externalAddress": "10.40.0.3", "externalPort": 56302, "targetAddress": "10.92.0.40", "targetPort": 56301}},
+            {"intent": "Create", "mapping": {"mappingId": "m-c", "family": "IPv4", "interface": "wan", "mode": "DNAT", "protocol": "TCP", "addressType": "Static", "externalAddress": "10.40.0.2", "externalPort": 56302, "targetAddress": "10.92.0.40", "targetPort": 56301}},
+            {"intent": "Create", "mapping": {"mappingId": "m-b", "family": "IPv4", "interface": "wan", "mode": "DNAT", "protocol": "TCP", "addressType": "Static", "externalAddress": "10.40.0.3", "externalPort": 56301, "targetAddress": "10.92.0.40", "targetPort": 56301}},
+            {"intent": "Create", "mapping": {"mappingId": "m-a", "family": "IPv4", "interface": "wan", "mode": "DNAT", "protocol": "TCP", "addressType": "Static", "externalAddress": "10.40.0.2", "externalPort": 56301, "targetAddress": "10.92.0.40", "targetPort": 56301}},
+            {"intent": "Create", "mapping": {"mappingId": "m-1", "family": "IPv4", "interface": "wan", "mode": "DNAT", "protocol": "TCP", "addressType": "Static", "externalAddress": "10.40.0.3", "externalPort": 56303, "targetAddress": "10.92.0.41", "targetPort": 56301}},
+            {"intent": "Create", "mapping": {"mappingId": "m-0", "family": "IPv4", "interface": "wan", "mode": "DNAT", "protocol": "TCP", "addressType": "Static", "externalAddress": "10.40.0.3", "externalPort": 56303, "targetAddress": "10.92.0.42", "targetPort": 56301}}
+          ],
+          "delete": []
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "20",
+          "results": [
+            {"mappingId": "m-0", "operation": "Create", "outcome": "Rejected", "reason": "EntryConflict", "mappingVersion": null, "effects": []},
+            {"mappingId": "m-1", "operation": "Create", "outcome": "Rejected", "reason": "EntryConflict", "mappingVersion": null, "effects": []},
+            {"mappingId": "m-a", "operation": "Create", "outcome": "Accepted", "reason": null, "mappingVersion": "11", "effects": ["MappingSaved", "OpeningStarted", "CommitSaved", "RevisionAdvanced"]},
+            {"mappingId": "m-b", "operation": "Create", "outcome": "Accepted", "reason": null, "mappingVersion": "14", "effects": ["MappingSaved", "OpeningStarted", "CommitSaved", "RevisionAdvanced"]},
+            {"mappingId": "m-c", "operation": "Create", "outcome": "Accepted", "reason": null, "mappingVersion": "17", "effects": ["MappingSaved", "OpeningStarted", "CommitSaved", "RevisionAdvanced"]},
+            {"mappingId": "m-d", "operation": "Create", "outcome": "Accepted", "reason": "CapacityExceeded", "mappingVersion": "20", "effects": ["MappingSaved", "RevisionAdvanced"]},
+            {"mappingId": "m-e", "operation": "Create", "outcome": "Rejected", "reason": "CapacityExceeded", "mappingVersion": null, "effects": []}
+          ],
+          "risks": []
+        }
+      }
+    },
+    {
+      "request": {"method": "GET", "path": "observe"},
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "20",
+          "changeToken": "s20",
+          "coverage": {"declarations": true, "runtime": true, "risks": true, "reasons": []},
+          "mappings": [
+            {
+              "mapping": {"mappingId": "m-a", "family": "IPv4", "interface": "wan", "mode": "DNAT", "protocol": "TCP", "addressType": "Static", "externalAddress": "10.40.0.2", "externalPort": 56301, "targetAddress": "10.92.0.40", "targetPort": 56301},
+              "mappingVersion": "11",
+              "baseRevision": "10",
+              "phase": "Active",
+              "reasons": [],
+              "endpoints": [
+                {"address": "10.40.0.2", "category": "Private", "endpointVersion": "12", "commit": {"result": "Succeeded", "appliedAt": "2026-12-28T10:00:13Z"}, "runtime": {"result": "Match", "checkedAt": "2026-12-28T10:00:13Z"}, "reasons": []}
+              ],
+              "deviations": []
+            },
+            {
+              "mapping": {"mappingId": "m-b", "family": "IPv4", "interface": "wan", "mode": "DNAT", "protocol": "TCP", "addressType": "Static", "externalAddress": "10.40.0.3", "externalPort": 56301, "targetAddress": "10.92.0.40", "targetPort": 56301},
+              "mappingVersion": "14",
+              "baseRevision": "10",
+              "phase": "Active",
+              "reasons": [],
+              "endpoints": [
+                {"address": "10.40.0.3", "category": "Private", "endpointVersion": "15", "commit": {"result": "Succeeded", "appliedAt": "2026-12-28T10:00:16Z"}, "runtime": {"result": "Match", "checkedAt": "2026-12-28T10:00:16Z"}, "reasons": []}
+              ],
+              "deviations": []
+            },
+            {
+              "mapping": {"mappingId": "m-c", "family": "IPv4", "interface": "wan", "mode": "DNAT", "protocol": "TCP", "addressType": "Static", "externalAddress": "10.40.0.2", "externalPort": 56302, "targetAddress": "10.92.0.40", "targetPort": 56301},
+              "mappingVersion": "17",
+              "baseRevision": "10",
+              "phase": "Active",
+              "reasons": [],
+              "endpoints": [
+                {"address": "10.40.0.2", "category": "Private", "endpointVersion": "18", "commit": {"result": "Succeeded", "appliedAt": "2026-12-28T10:00:19Z"}, "runtime": {"result": "Match", "checkedAt": "2026-12-28T10:00:19Z"}, "reasons": []}
+              ],
+              "deviations": []
+            },
+            {
+              "mapping": {"mappingId": "m-d", "family": "IPv4", "interface": "wan", "mode": "DNAT", "protocol": "TCP", "addressType": "Static", "externalAddress": "10.40.0.3", "externalPort": 56302, "targetAddress": "10.92.0.40", "targetPort": 56301},
+              "mappingVersion": "20",
+              "baseRevision": "10",
+              "phase": "Active",
+              "reasons": ["CapacityExceeded"],
+              "endpoints": [],
+              "waiting": [{"address": "10.40.0.3", "reason": "CapacityExceeded"}],
+              "deviations": []
+            }
+          ],
+          "risks": [],
+          "protection": {"complete": true, "emergencyDisabled": false, "retiring": false, "incidents": []}
+        }
+      }
+    },
+    {
+      "request": {"method": "POST", "path": "apply", "body": {"expectedRevision": "20", "upsert": [], "delete": ["m-c"]}},
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "22",
+          "results": [
+            {"mappingId": "m-c", "operation": "Delete", "outcome": "Deleted", "reason": null, "mappingVersion": "17", "effects": ["RecoveryBlocked", "WithdrawalVerified", "DeclarationRemoved", "RevisionAdvanced"]}
+          ],
+          "risks": []
+        }
+      }
+    },
+    {
+      "request": {"method": "GET", "path": "observe"},
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "24",
+          "changeToken": "s24",
+          "coverage": {"declarations": true, "runtime": true, "risks": true, "reasons": []},
+          "mappings": [
+            {
+              "mapping": {"mappingId": "m-a", "family": "IPv4", "interface": "wan", "mode": "DNAT", "protocol": "TCP", "addressType": "Static", "externalAddress": "10.40.0.2", "externalPort": 56301, "targetAddress": "10.92.0.40", "targetPort": 56301},
+              "mappingVersion": "11",
+              "baseRevision": "10",
+              "phase": "Active",
+              "reasons": [],
+              "endpoints": [
+                {"address": "10.40.0.2", "category": "Private", "endpointVersion": "12", "commit": {"result": "Succeeded", "appliedAt": "2026-12-28T10:00:13Z"}, "runtime": {"result": "Match", "checkedAt": "2026-12-28T10:00:13Z"}, "reasons": []}
+              ],
+              "deviations": []
+            },
+            {
+              "mapping": {"mappingId": "m-b", "family": "IPv4", "interface": "wan", "mode": "DNAT", "protocol": "TCP", "addressType": "Static", "externalAddress": "10.40.0.3", "externalPort": 56301, "targetAddress": "10.92.0.40", "targetPort": 56301},
+              "mappingVersion": "14",
+              "baseRevision": "10",
+              "phase": "Active",
+              "reasons": [],
+              "endpoints": [
+                {"address": "10.40.0.3", "category": "Private", "endpointVersion": "15", "commit": {"result": "Succeeded", "appliedAt": "2026-12-28T10:00:16Z"}, "runtime": {"result": "Match", "checkedAt": "2026-12-28T10:00:16Z"}, "reasons": []}
+              ],
+              "deviations": []
+            },
+            {
+              "mapping": {"mappingId": "m-d", "family": "IPv4", "interface": "wan", "mode": "DNAT", "protocol": "TCP", "addressType": "Static", "externalAddress": "10.40.0.3", "externalPort": 56302, "targetAddress": "10.92.0.40", "targetPort": 56301},
+              "mappingVersion": "20",
+              "baseRevision": "10",
+              "phase": "Active",
+              "reasons": [],
+              "endpoints": [
+                {"address": "10.40.0.3", "category": "Private", "endpointVersion": "23", "commit": {"result": "Succeeded", "appliedAt": "2026-12-28T10:00:24Z"}, "runtime": {"result": "Match", "checkedAt": "2026-12-28T10:00:24Z"}, "reasons": []}
+              ],
+              "deviations": []
+            }
+          ],
+          "risks": [],
+          "protection": {"complete": true, "emergencyDisabled": false, "retiring": false, "incidents": []}
+        }
+      }
+    },
+    {
+      "request": {"method": "POST", "path": "apply", "body": {"expectedRevision": "24", "upsert": [], "delete": ["m-d"]}},
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "26",
+          "results": [
+            {"mappingId": "m-d", "operation": "Delete", "outcome": "Deleted", "reason": null, "mappingVersion": "20", "effects": ["RecoveryBlocked", "WithdrawalVerified", "DeclarationRemoved", "RevisionAdvanced"]}
+          ],
+          "risks": []
+        }
+      }
+    },
+    {
+      "request": {"method": "GET", "path": "observe"},
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "26",
+          "changeToken": "s26",
+          "coverage": {"declarations": true, "runtime": true, "risks": true, "reasons": []},
+          "mappings": [
+            {
+              "mapping": {"mappingId": "m-a", "family": "IPv4", "interface": "wan", "mode": "DNAT", "protocol": "TCP", "addressType": "Static", "externalAddress": "10.40.0.2", "externalPort": 56301, "targetAddress": "10.92.0.40", "targetPort": 56301},
+              "mappingVersion": "11",
+              "baseRevision": "10",
+              "phase": "Active",
+              "reasons": [],
+              "endpoints": [
+                {"address": "10.40.0.2", "category": "Private", "endpointVersion": "12", "commit": {"result": "Succeeded", "appliedAt": "2026-12-28T10:00:13Z"}, "runtime": {"result": "Match", "checkedAt": "2026-12-28T10:00:13Z"}, "reasons": []}
+              ],
+              "deviations": []
+            },
+            {
+              "mapping": {"mappingId": "m-b", "family": "IPv4", "interface": "wan", "mode": "DNAT", "protocol": "TCP", "addressType": "Static", "externalAddress": "10.40.0.3", "externalPort": 56301, "targetAddress": "10.92.0.40", "targetPort": 56301},
+              "mappingVersion": "14",
+              "baseRevision": "10",
+              "phase": "Active",
+              "reasons": [],
+              "endpoints": [
+                {"address": "10.40.0.3", "category": "Private", "endpointVersion": "15", "commit": {"result": "Succeeded", "appliedAt": "2026-12-28T10:00:16Z"}, "runtime": {"result": "Match", "checkedAt": "2026-12-28T10:00:16Z"}, "reasons": []}
+              ],
+              "deviations": []
+            }
+          ],
+          "risks": [],
+          "protection": {"complete": true, "emergencyDisabled": false, "retiring": false, "incidents": []}
+        }
+      }
+    },
+    {
+      "request": {"method": "POST", "path": "apply", "body": {"expectedRevision": "26", "upsert": [], "delete": ["m-a", "m-b"]}},
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "30",
+          "results": [
+            {"mappingId": "m-b", "operation": "Delete", "outcome": "Deleted", "reason": null, "mappingVersion": "14", "effects": ["RecoveryBlocked", "WithdrawalVerified", "DeclarationRemoved", "RevisionAdvanced"]},
+            {"mappingId": "m-a", "operation": "Delete", "outcome": "Deleted", "reason": null, "mappingVersion": "11", "effects": ["RecoveryBlocked", "WithdrawalVerified", "DeclarationRemoved", "RevisionAdvanced"]}
+          ],
+          "risks": []
+        }
+      }
+    },
+    {
+      "request": {"method": "GET", "path": "observe"},
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "30",
+          "changeToken": "s30",
+          "coverage": {"declarations": true, "runtime": true, "risks": true, "reasons": []},
+          "mappings": [],
+          "risks": [],
+          "protection": {"complete": true, "emergencyDisabled": false, "retiring": false, "incidents": []}
+        }
+      }
+    }
+  ]
+}

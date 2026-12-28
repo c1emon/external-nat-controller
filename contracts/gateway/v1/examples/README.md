@@ -17,6 +17,8 @@
 - [static-dual-stack](static-dual-stack.json)　M4A.2 的 IPv4 私网和 IPv6 ULA 均已显式授权。两族同时查询时仅 IPv6 为 Unknown，单独复查恢复后创建四条静态 DNAT。先撤 IPv6，按原 ID 和新版本重新申请，再撤 IPv4，最后撤净。每族各协议只需单入口，两项额度均至少为 4。
 - [ipv6-firewall](ipv6-firewall.json)　IPv6 Direct 的地址和端口等于目标，TCP 与 UDP 独立撤销。invalidCandidates 是本地拒绝样本，不能放入线上请求。
 - [ipv6-mode-switch](ipv6-mode-switch.json)　DNAT 与 Firewall 双向切换。部分观察不能证明已撤净，重建前重新检查。两组样例只作离线回放，禁止向样例中的全球单播地址发送探针。
+- [static-multiple-entries](static-multiple-entries.json)　仅 Combined。设备探针故意提交占用同一外部三元组的 m-0 和 m-1，两者先被排除。其余五项逆序提交，回执按 ID 关联。逻辑额度 4、实际额度 3，m-d 等待，m-e 未接纳。撤 m-c 后独立重算，m-d 首次开放，再单独撤 m-d，保留 m-a 和 m-b 的版本和成功时间，最后撤净。
+- [static-sharing-profiles](static-sharing-profiles.json)　IPv4 TCP 仅 Addresses，IPv4 UDP 仅 Ports。IPv6 TCP 同时声明两项，保留已生效的同址双端口，拒绝混合扩展。IPv6 UDP 默认单入口。设备探针同时验证已占用的外部三元组不能复用。两种纯共享各撤一项再撤净。上述冲突探针只验证设备仲裁，正常 Controller 先排除业务冲突。
 - [discovery](discovery.json)　授权接口枚举和按族过滤，不暴露排除项
 - [dynamic-follow](dynamic-follow.json)　零地址接纳、离线首次开放、多址、旧址退出与同址重现
 - [autonomous-retry](autonomous-retry.json)　普通失败核清后插件独立重试，同一逻辑版本

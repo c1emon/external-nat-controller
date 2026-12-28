@@ -2,14 +2,14 @@
 
 2026-12-28 · [总路线图](../ROADMAP.md) · [M3 结果](m3.md) · [实验室手册](lab-host.md)
 
-**当前进度**　已完成 M4A.1a 共用样例、1b Controller 和 1c 插件的本地开发。真实 IPv4 UDP 联测待确认，M4A.1 尚未验收。
+**当前进度**　已完成 M4A.1a 共用样例、1b Controller 和 1c 插件的本地开发。[M4A.1d 单网关 IPv4 静态 DNAT 隔离联测](m4a1.md)通过。复测使用 0.7.0 最终实验包，按摘要区分同版候选。下一步 M4A.2，IPv6 TCP 和 UDP 同族 DNAT 与双栈 VIP。
 
 ## 已完成的本地验证
 
 - [同号样例](../contracts/gateway/v1/examples/static-tcp-udp.json)沿用 v1-d2。单个外部地址和一个 VIP 共用 56301，拆成两个 mappingID、两份协作 Claim、两个实际入口。设备只需各协议的单入口能力，两项额度均需至少为 2。
 - Controller 的 [TestStaticPairRecovery](../internal/controller/udp_loop_test.go) 用 envtest 1.37.0、真实 Claim 准入与 RBAC、模拟 LB 和 HTTPS 网关验证 Local Service 的同号双协议。UDP 删除丢回包后离线重启，重读同一份格式 1 的 Secret，核清后释放原 UDP Claim。重建 UDP 再撤 TCP，留下的协议保持 Claim、映射及实际版本和提交时间。最后撤净。旧版 Controller 不识别含 UDP 的日志，回退前须在当前版本核清 UDP 责任。
 - 复测按 [M3.1 的本地准备](m3.md#m31-隔离控制面)设置 KUBEBUILDER_ASSETS，运行 `go test -race -count=1 -tags=integration ./internal/controller -run '^TestStaticPairRecovery$'`。本轮使用相邻 LB 仓库 `ac1a564` 的 config/claims 和 config/examples，核对与 `9094364` 相同。
-- 插件 0.7.0 候选用临时 SQLite 和模拟 PF 做[本地回归](../../opnsense-external-nat/tests/README.md)。候选保持 Unsupported，不能用于 Controller 联写。隔离来宾须先核实真实 PF 文本、实际新流和构建资格。原 M2、M3 测试仍用于 TCP 对照。
+- 插件 0.7.0 候选用临时 SQLite 和模拟 PF 做[本地回归](../../opnsense-external-nat/tests/README.md)。候选保持 Unsupported，不能用于 Controller 联写。隔离来宾核实真实 PF 文本、实际新流和构建资格后，另用[最终实验包](../../opnsense-external-nat/docs/m4a1-device.md)联验。原 M2、M3 测试仍用于 TCP 对照。
 
 ## M3 历史基线
 

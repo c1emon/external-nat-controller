@@ -89,7 +89,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -mod=readonly \
 | 创建 svc-b.yaml，核实新 UID 和两族归属 | `./probe b` | 四组各 3/3，仅 B 标记，NodePort 31548 |
 | 删除 B 的 Service | 核实 LB 列表为空 | 无残留，未使用 Claim |
 
-这轮只验证 LB。M4A 还需建立隔离 WAN 到网关再到后端的链路，核对 PF、协议和独立撤销。不能将上述 24 次回显计入 NAT 联验。
+这轮只验证 LB，不能将上述 24 次回显计入 NAT 联验。后续 [M4A.1d](m4a1.md) 使用独立内层项目和临时 K3s 复验 IPv4 TCP、UDP 的 PF、Claim 与独立撤销。临时项目使用上述 IPv4 网段，复测前确认无重叠实验。
 
 ## 收尾与交接
 

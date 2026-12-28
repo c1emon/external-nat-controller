@@ -1,0 +1,279 @@
+{
+  "scenario": "dynamic-ipv4-ambiguity",
+  "description": "同一条 IPv4 动态声明的完整本地授权允许专用私网地址 A（10.40.0.2）和 B（10.40.0.3）。起初仅 A 合规且已开放。",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "capabilities"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "13",
+          "pluginVersion": "example",
+          "compatibility": "Full",
+          "permissions": [
+            "Read",
+            "Write"
+          ],
+          "profiles": [
+            {
+              "family": "IPv4",
+              "mode": "DNAT",
+              "protocol": "TCP",
+              "addressType": "Dynamic",
+              "multipleExternalEntries": []
+            }
+          ],
+          "limits": {
+            "maxMappings": 64,
+            "maxEndpoints": 100,
+            "maxBatch": 8,
+            "maxRequestBytes": 16384
+          },
+          "platformVersion": "example"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "observe"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "13",
+          "changeToken": "s13",
+          "coverage": {
+            "declarations": true,
+            "runtime": true,
+            "risks": true,
+            "reasons": []
+          },
+          "mappings": [
+            {
+              "mapping": {
+                "mappingId": "m-v4",
+                "family": "IPv4",
+                "interface": "wan",
+                "mode": "DNAT",
+                "protocol": "TCP",
+                "addressType": "Dynamic",
+                "externalPort": 8443,
+                "targetAddress": "10.92.0.40",
+                "targetPort": 443
+              },
+              "mappingVersion": "11",
+              "baseRevision": "10",
+              "phase": "Active",
+              "reasons": [],
+              "endpoints": [
+                {
+                  "address": "10.40.0.2",
+                  "category": "Private",
+                  "endpointVersion": "12",
+                  "commit": {
+                    "result": "Succeeded",
+                    "appliedAt": "2026-12-25T10:02:00Z"
+                  },
+                  "runtime": {
+                    "result": "Match",
+                    "checkedAt": "2026-12-25T10:02:00Z"
+                  },
+                  "reasons": []
+                }
+              ],
+              "deviations": []
+            }
+          ],
+          "risks": [],
+          "protection": {
+            "complete": true,
+            "emergencyDisabled": false,
+            "retiring": false,
+            "incidents": []
+          }
+        }
+      }
+    },
+    {
+      "event": "ambiguous",
+      "detail": "10:03:00Z 可信采样确认 A、B 同时合规。立即撤销 A 并核清，不开放 B。"
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "observe"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "15",
+          "changeToken": "s15",
+          "coverage": {
+            "declarations": true,
+            "runtime": true,
+            "risks": true,
+            "reasons": []
+          },
+          "mappings": [
+            {
+              "mapping": {
+                "mappingId": "m-v4",
+                "family": "IPv4",
+                "interface": "wan",
+                "mode": "DNAT",
+                "protocol": "TCP",
+                "addressType": "Dynamic",
+                "externalPort": 8443,
+                "targetAddress": "10.92.0.40",
+                "targetPort": 443
+              },
+              "mappingVersion": "11",
+              "baseRevision": "10",
+              "phase": "Active",
+              "reasons": [
+                "AddressAmbiguous"
+              ],
+              "endpoints": [],
+              "deviations": []
+            }
+          ],
+          "risks": [],
+          "protection": {
+            "complete": true,
+            "emergencyDisabled": false,
+            "retiring": false,
+            "incidents": []
+          }
+        }
+      }
+    },
+    {
+      "event": "unique",
+      "detail": "10:04:00Z 可信采样确认仅剩 A，从零开始默认 60 秒稳定期。第 59 秒观察，仍无实际入口。"
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "observe"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "15",
+          "changeToken": "s16",
+          "coverage": {
+            "declarations": true,
+            "runtime": true,
+            "risks": true,
+            "reasons": []
+          },
+          "mappings": [
+            {
+              "mapping": {
+                "mappingId": "m-v4",
+                "family": "IPv4",
+                "interface": "wan",
+                "mode": "DNAT",
+                "protocol": "TCP",
+                "addressType": "Dynamic",
+                "externalPort": 8443,
+                "targetAddress": "10.92.0.40",
+                "targetPort": 443
+              },
+              "mappingVersion": "11",
+              "baseRevision": "10",
+              "phase": "Active",
+              "reasons": [
+                "Stabilizing"
+              ],
+              "endpoints": [],
+              "deviations": []
+            }
+          ],
+          "risks": [],
+          "protection": {
+            "complete": true,
+            "emergencyDisabled": false,
+            "retiring": false,
+            "incidents": []
+          }
+        }
+      }
+    },
+    {
+      "event": "stable",
+      "detail": "10:05:00Z A 已连续唯一合规满 60 秒。重新核实地址、授权、冲突和额度后，以新实际版本开放 A 并核实运行态。"
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "observe"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "17",
+          "changeToken": "s17",
+          "coverage": {
+            "declarations": true,
+            "runtime": true,
+            "risks": true,
+            "reasons": []
+          },
+          "mappings": [
+            {
+              "mapping": {
+                "mappingId": "m-v4",
+                "family": "IPv4",
+                "interface": "wan",
+                "mode": "DNAT",
+                "protocol": "TCP",
+                "addressType": "Dynamic",
+                "externalPort": 8443,
+                "targetAddress": "10.92.0.40",
+                "targetPort": 443
+              },
+              "mappingVersion": "11",
+              "baseRevision": "10",
+              "phase": "Active",
+              "reasons": [],
+              "endpoints": [
+                {
+                  "address": "10.40.0.2",
+                  "category": "Private",
+                  "endpointVersion": "16",
+                  "commit": {
+                    "result": "Succeeded",
+                    "appliedAt": "2026-12-25T10:05:00Z"
+                  },
+                  "runtime": {
+                    "result": "Match",
+                    "checkedAt": "2026-12-25T10:05:00Z"
+                  },
+                  "reasons": []
+                }
+              ],
+              "deviations": []
+            }
+          ],
+          "risks": [],
+          "protection": {
+            "complete": true,
+            "emergencyDisabled": false,
+            "retiring": false,
+            "incidents": []
+          }
+        }
+      }
+    }
+  ]
+}

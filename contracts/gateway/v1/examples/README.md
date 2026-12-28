@@ -20,7 +20,8 @@
 - [static-multiple-entries](static-multiple-entries.json)　仅 Combined。设备探针故意提交占用同一外部三元组的 m-0 和 m-1，两者先被排除。其余五项逆序提交，回执按 ID 关联。逻辑额度 4、实际额度 3，m-d 等待，m-e 未接纳。撤 m-c 后独立重算，m-d 首次开放，再单独撤 m-d，保留 m-a 和 m-b 的版本和成功时间，最后撤净。
 - [static-sharing-profiles](static-sharing-profiles.json)　IPv4 TCP 仅 Addresses，IPv4 UDP 仅 Ports。IPv6 TCP 同时声明两项，保留已生效的同址双端口，拒绝混合扩展。IPv6 UDP 默认单入口。设备探针同时验证已占用的外部三元组不能复用。两种纯共享各撤一项再撤净。上述冲突探针只验证设备仲裁，正常 Controller 先排除业务冲突。
 - [discovery](discovery.json)　授权接口枚举和按族过滤，不暴露排除项
-- [dynamic-follow](dynamic-follow.json)　零地址接纳、离线首次开放、多址、旧址退出与同址重现
+- [dynamic-follow](dynamic-follow.json)　IPv6 Dynamic 仅启用 Addresses。零地址接纳，离线首次开放，实际上限从 1 调至 2 后重算，旧址退出与同址重现。未变地址保留版本和成功时间。
+- [dynamic-ipv4-ambiguity](dynamic-ipv4-ambiguity.json)　同一条完整本地授权允许专用私网地址 A、B。可信采样确认两址同时合规后立即撤销 A，核清后声明仍为 Active，原因为 AddressAmbiguous，无实际入口和 waiting。仅剩 A 后从零等待默认 60 秒，期间原因为 Stabilizing。满期复核后以新 endpointVersion 和 appliedAt 开放 A，mappingVersion 和 baseRevision 保持不变。事件和时间只用于离线回放。
 - [autonomous-retry](autonomous-retry.json)　普通失败核清后插件独立重试，同一逻辑版本
 - [stopped-restore](stopped-restore.json)　错误目标撤净后仍可追溯，显式 Restore
 - [stopped-resume](stopped-resume.json)　最后一条删除后网关事件独立存在

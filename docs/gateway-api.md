@@ -42,6 +42,8 @@
 - 地址为 `{address,category,state}`。category 取 GlobalUnicast / Private / Shared / ULA，state 取 Available / Stabilizing。仅列允许披露的可用地址及待稳定候选，不列排除项、设备名或内核字段。可用性只代表地址条件，仍须核实具体映射。Controller 据此规划、显示和核对静态成员，动态声明不附地址快照。查询不启动稳定计时。
 - check 请求 `{expectedRevision,candidates:[Mapping]}`，非空，同批 ID 唯一。响应 `results:[{mappingId,decision,reason}]`，Allow / Deny / Unknown，允许时 reason 为 null。仅判断本地授权及支持范围，不占位、不仲裁、不保证提交成功。动态无地址时仍核实逻辑条件和同一授权组的地址范围是否存在可能交集。已知无交集拒绝，资格可证但等待地址允许，授权不可读为 Unknown。apply 再核实。
 
+**发现与选址分开。** `interfaces` 对同一接口、族的获准候选按 IP 去重。某址已满足静态地址条件时可显示 Available，不因动态等待降级。动态候选只在地址本身已稳定时满足动态发现条件，仅有待稳定地址时返回 NotReady 和 AddressStabilizing。接口就绪不保证任何一条动态映射已满足授权、唯一性或恢复后的重新计时要求。示例见[发现](../contracts/gateway/v1/examples/discovery.json)，逐映射规则见[动态地址发现](external-addresses.md#动态地址发现)。
+
 ### 兼容性与操作范围
 
 先通过已认证的 `capabilities` 核实兼容性。下表是 Controller 可调用的最大范围，每次调用还须满足相应权限、[退避](#错误与退避)和业务保护条件。权限、能力组合或预检通过都不能扩大兼容范围。仅有 `Read` 权限时，即使是 CleanupOnly 也不得发送纯删除，须保留清理责任。
@@ -79,6 +81,18 @@ Mapping 的必填字段如下。可选 `metadata` 只含可选 owner、descripti
 Firewall 仅适用于合规公网 IPv6。除 metadata 外均不可变。静态每 IP 一条声明，动态每个授权业务组合一条声明，允许零到多个实际入口。只有 Controller 可新增逻辑声明。接纳后持续有效，无 TTL、心跳续约或断联撤销。设备管理地址类型、范围、多入口能力、稳定期和巡检参数。既不传设备策略，也不传匹配方式、原生规则或执行命令。
 
 ## observe
+
+**Dynamic 的等待和退出。** 按[动态跟随](../contracts/gateway/v1/examples/dynamic-follow.json)和[IPv4 歧义](../contracts/gateway/v1/examples/dynamic-ipv4-ambiguity.json)区分以下事实。沿用 v1-d2 的可扩展原因码，线上请求和观察中的 Dynamic Mapping 均省略 `externalAddress`，不能传空串或 null。
+
+| 当前事实 | 声明及实际结果 |
+| --- | --- |
+| 合法声明已接纳，接口正常但暂无合规地址 | Active，WaitingForAddress。已接纳不代表已开放 |
+| 该映射可信确认有多个合规 IPv4 | 立即撤旧，核清后 Active，AddressAmbiguous。恢复唯一后重新计时 |
+| 仅等待稳定 | Active，Stabilizing。以上三类纯等待均不生成占位 endpointVersion 或逐址 waiting |
+| IPv6 部分退出或部分等待 | 其他合规入口保持 Active。同次观察可同时列出已尝试的 endpoints 与其他地址的 waiting |
+| 确认断链或底层改绑 | 受影响的可运行声明 Paused，撤旧并核实，按新事实重新稳定。Stopped 和 Deleting 优先 |
+
+以上空集结论以相应范围核清为前提。撤销尚未核清时保留相关入口、版本和风险。采集不可信不证明失址、歧义或撤净。不得据此新增、恢复或释放保护。
 
 返回 `{changeToken,coverage,mappings,risks,protection}`，按共同版本获取完整视图。coverage 含布尔值 declarations、runtime、risks 和 reasons 字符串数组，分别标记声明与提交、运行、在途与可恢复影响的读取范围及限制原因。protection.complete 单独描述保护信息。仅相应范围完整且无相关未决风险时才能解释缺项。部分失败保留已知事实，范围可分时逐项标出 Unknown 或风险，不能界定时扩大到整个受影响范围。
 

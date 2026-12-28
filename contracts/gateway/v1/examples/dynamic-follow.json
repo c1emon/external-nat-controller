@@ -4,6 +4,38 @@
   "steps": [
     {
       "request": {
+        "method": "GET",
+        "path": "capabilities"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "apiVersion": "v1",
+          "revision": "10",
+          "pluginVersion": "example",
+          "platformVersion": "example",
+          "compatibility": "Full",
+          "permissions": ["Read", "Write"],
+          "profiles": [
+            {
+              "family": "IPv6",
+              "mode": "DNAT",
+              "protocol": "TCP",
+              "addressType": "Dynamic",
+              "multipleExternalEntries": ["Addresses"]
+            }
+          ],
+          "limits": {
+            "maxMappings": 64,
+            "maxEndpoints": 1,
+            "maxBatch": 8,
+            "maxRequestBytes": 16384
+          }
+        }
+      }
+    },
+    {
+      "request": {
         "method": "POST",
         "path": "check",
         "body": {
@@ -210,7 +242,7 @@
     },
     {
       "event": "capacity",
-      "detail": "设备释放可用实际额度，重新核实并开放等待中的地址"
+      "detail": "管理员将 maxEndpoints 从 1 调高至 2，配置版本推进至 14。插件独立重新核实并开放等待中的地址。"
     },
     {
       "request": {
@@ -221,8 +253,8 @@
         "status": 200,
         "body": {
           "apiVersion": "v1",
-          "revision": "15",
-          "changeToken": "s15",
+          "revision": "16",
+          "changeToken": "s16",
           "coverage": {
             "declarations": true,
             "runtime": true,
@@ -264,7 +296,7 @@
                 {
                   "address": "2001:db8:2::2",
                   "category": "GlobalUnicast",
-                  "endpointVersion": "14",
+                  "endpointVersion": "15",
                   "commit": {
                     "result": "Succeeded",
                     "appliedAt": "2026-12-25T10:03:00Z"
@@ -302,8 +334,8 @@
         "status": 200,
         "body": {
           "apiVersion": "v1",
-          "revision": "17",
-          "changeToken": "s17",
+          "revision": "18",
+          "changeToken": "s18",
           "coverage": {
             "declarations": true,
             "runtime": true,
@@ -331,7 +363,7 @@
                 {
                   "address": "2001:db8:2::2",
                   "category": "GlobalUnicast",
-                  "endpointVersion": "14",
+                  "endpointVersion": "15",
                   "commit": {
                     "result": "Succeeded",
                     "appliedAt": "2026-12-25T10:03:00Z"
@@ -369,8 +401,8 @@
         "status": 200,
         "body": {
           "apiVersion": "v1",
-          "revision": "19",
-          "changeToken": "s19",
+          "revision": "20",
+          "changeToken": "s20",
           "coverage": {
             "declarations": true,
             "runtime": true,
@@ -398,7 +430,7 @@
                 {
                   "address": "2001:db8:2::1",
                   "category": "GlobalUnicast",
-                  "endpointVersion": "18",
+                  "endpointVersion": "19",
                   "commit": {
                     "result": "Succeeded",
                     "appliedAt": "2026-12-25T10:06:00Z"
@@ -412,7 +444,7 @@
                 {
                   "address": "2001:db8:2::2",
                   "category": "GlobalUnicast",
-                  "endpointVersion": "14",
+                  "endpointVersion": "15",
                   "commit": {
                     "result": "Succeeded",
                     "appliedAt": "2026-12-25T10:03:00Z"

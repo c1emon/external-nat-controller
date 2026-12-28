@@ -180,9 +180,7 @@ func TestIPv6ReferenceScope(t *testing.T) {
 	r := dualSlots()
 	r.App.Spec.Mappings[0].Families = []api.Family{"IPv6"}
 	has := func(move bool) bool {
-		x := *r.App
-		x.Spec.Mappings = possibleGroups(x, *r.Gateway, *r.Service, r.Policy)
-		return references(x, r.Gateway.Spec, r.Policy, move, map[api.GroupName]bool{"six": true})
+		return r.References(move, map[api.GroupName]bool{"six": true})
 	}
 	if !has(false) {
 		t.Fatal("resolved DNAT group unprotected")
@@ -197,8 +195,9 @@ func TestDualExplicitReferencesWithoutService(t *testing.T) {
 	r := dualSlots()
 	g := &r.App.Spec.Mappings[0]
 	g.IPs = []api.Name{"fd92::40", "10.92.0.40"}
+	r.Service = nil
 	has := func(group api.GroupName) bool {
-		return references(*r.App, r.Gateway.Spec, r.Policy, false, map[api.GroupName]bool{group: true})
+		return r.References(false, map[api.GroupName]bool{group: true})
 	}
 	if !has("six") || !has("public") {
 		t.Fatal("missing Service lost an explicit DNAT group reference")

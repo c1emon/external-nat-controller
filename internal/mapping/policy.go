@@ -245,13 +245,17 @@ const (
 )
 
 func (a Access) Match(rules []api.Policy) Match {
+	return a.match(rules, "")
+}
+
+func (a Access) match(rules []api.Policy, f api.Family) Match {
 	for _, r := range rules {
 		if !matches(r.AllowedNamespaces, a.Namespace) || !matches(r.AllowedModes, a.Mode) || !matches(r.AllowedProtocols, a.Protocol) || a.Mode != "Firewall" && !matches(r.AllowedExternalIPGroups, a.Group) || !allows(r.AllowedExternalPorts, a.External) || !allows(r.AllowedServicePorts, a.Service) {
 			continue
 		}
 		for _, v := range r.AllowedVIPCIDRs {
 			p, e := netip.ParsePrefix(string(v))
-			if v == "*" || e == nil && (!a.VIP.IsValid() || p.Contains(a.VIP)) {
+			if v == "*" || e == nil && (f == "" || family(p.Addr()) == f) && (!a.VIP.IsValid() || p.Contains(a.VIP)) {
 				if !a.VIP.IsValid() || a.Namespace == "" || a.Mode == "" || a.Mode == "DNAT" && a.Group == "" || a.Protocol == "" || a.Service == 0 || a.External == 0 {
 					return Possible
 				}

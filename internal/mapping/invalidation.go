@@ -22,7 +22,7 @@ func (in Input) invalid(r Request, old Prior) string {
 	// ServiceUnknown follows successful validation of the current spec.
 	// Only withdraw if every group independently excludes this old slot.
 	if r.Reason == "ServiceUnknown" && !slices.ContainsFunc(r.App.Spec.Mappings, func(g api.MappingGroup) bool {
-		return couldCover(r, g, old)
+		return parseSelectors(g, r.Policy, nil).couldCover(r, old)
 	}) {
 		return "Replaced"
 	}
@@ -81,7 +81,6 @@ func (in Input) invalid(r Request, old Prior) string {
 	if r.Reason != "" || len(r.Choices) == 0 {
 		return ""
 	}
-	uncertain := false
 	for _, c := range r.Choices {
 		for _, v := range c.Options {
 			if v.Mapping.MappingID == m.MappingID {
@@ -90,51 +89,48 @@ func (in Input) invalid(r Request, old Prior) string {
 		}
 		switch c.Reason {
 		case "", "PortCountMismatch", "Denied":
-		default:
-			if (c.Family == "" || c.Family == m.Family) && (c.Protocol == "" || c.Protocol == m.Protocol) {
-				uncertain = uncertain || couldCover(r, r.App.Spec.Mappings[c.Index], old)
-			}
+			continue
 		}
-	}
-	if uncertain {
-		return ""
+		// Use private selectors, not the redacted dimensions published
+		// to the caller. An unresolved sibling must not retain this slot.
+		if c.scope != nil {
+			if c.scope.covers(old) {
+				return ""
+			}
+			continue
+		}
+		d := parseSelectors(r.App.Spec.Mappings[c.Index], r.Policy, r.Service)
+		if (c.Protocol == "" || c.Protocol == m.Protocol) && d.couldCover(r, old) {
+			return ""
+		}
 	}
 	return "Replaced"
 }
 
-func couldCover(r Request, g api.MappingGroup, old Prior) bool {
+func (d selectors) couldCover(r Request, old Prior) bool {
 	m := old.Mapping
-	if len(g.Protocols) > 0 && !slices.Contains(g.Protocols, api.Protocol(m.Protocol)) {
+	if d.mismatchedPorts() || !d.includesProtocol(m.Protocol) || d.raw.ExternalPorts == nil && m.ExternalPort != m.TargetPort {
 		return false
 	}
-	if g.ServicePorts != nil {
-		if n, v, _ := Ports(g.ServicePorts.String()); n == 1 && v != m.TargetPort {
-			return false
-		}
+	var spec api.NATGatewaySpec
+	if r.Gateway != nil {
+		spec = r.Gateway.Spec
 	}
-	if g.ExternalPorts != nil {
-		if n, v, _ := Ports(g.ExternalPorts.String()); n == 1 && v != m.ExternalPort {
-			return false
-		}
-	} else if m.ExternalPort != m.TargetPort {
-		return false
-	}
-	if r.Gateway != nil && old.Group != "" {
-		if ref := groupRef(g, api.Family(m.Family)); ref != nil && *ref != old.Group {
-			return false
-		}
-		group := Group(r.Gateway.Spec, g, api.Family(m.Family))
-		if group.Name != "" && group.Name != old.Group {
-			return false
-		}
-	}
-	target, _ := netip.ParseAddr(m.TargetAddress)
-	for family, vip := range PossibleTargets(g, r.Policy) {
-		if string(family) == m.Family && (!vip.IsValid() || vip == target) {
+	for f, vip := range d.targets() {
+		if d.target(r.App.Namespace, spec, f, vip, m.Protocol).covers(old) {
 			return true
 		}
 	}
 	return false
+}
+
+func (t selectedTarget) covers(old Prior) bool {
+	m, a := old.Mapping, t.dnat
+	target, _ := netip.ParseAddr(m.TargetAddress)
+	return string(t.family) == m.Family && (!a.VIP.IsValid() || a.VIP == target) &&
+		a.Protocol == m.Protocol && (a.Service == 0 || a.Service == m.TargetPort) &&
+		(a.External == 0 || a.External == m.ExternalPort) &&
+		(a.Group == "" || old.Group == "" || a.Group == string(old.Group))
 }
 
 // Invalid also applies to protected candidates without device priority.

@@ -3,7 +3,6 @@ package mapping
 import (
 	"slices"
 
-	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/gateway"
 )
 
@@ -83,35 +82,22 @@ func (in Input) uncertainConflict(v Candidate) bool {
 			return true
 		}
 		for _, g := range r.App.Spec.Mappings {
-			if len(g.Protocols) > 0 && !slices.Contains(g.Protocols, api.Protocol(m.Protocol)) {
+			d := parseSelectors(g, r.Policy, nil)
+			if !d.includesProtocol(m.Protocol) || d.mismatchedPorts() {
 				continue
 			}
-			group := Group(in.Gateway.Spec, g, api.Family(m.Family))
-			if group.Name == "" {
-				continue
-			}
-			a := Access{Namespace: r.App.Namespace, Protocol: m.Protocol, Mode: "DNAT", Group: string(group.Name)}
-			if g.ServicePorts != nil {
-				if n, p, _ := Ports(g.ServicePorts.String()); n == 1 {
-					a.Service = p
-				}
-			}
-			if g.ExternalPorts == nil {
-				a.External = a.Service
-			} else if n, p, _ := Ports(g.ExternalPorts.String()); n == 1 {
-				a.External = p
-			}
-			external := (a.External == 0 || a.External == m.ExternalPort) && hasAddress(group.Addresses, m.ExternalAddress)
-			target := gateway.ParseAddress(m.TargetAddress)
-			for family, vip := range PossibleTargets(g, r.Policy) {
-				if string(family) != m.Family || vip.IsValid() && EntryMode(in.Gateway.Spec, vip) != a.Mode {
+			for f, vip := range d.targets() {
+				if string(f) != m.Family {
 					continue
 				}
-				a.VIP = vip
-				if a.Match(in.Gateway.Spec.Policies) == Excluded {
+				t := d.target(r.App.Namespace, in.Gateway.Spec, f, vip, m.Protocol)
+				access := t.permissions(in.Gateway.Spec, vip)
+				if t.group.Name == "" || vip.IsValid() && access.mode != "DNAT" || access.dnat == Excluded {
 					continue
 				}
-				if external || (a.Service == 0 || a.Service == m.TargetPort) && (!vip.IsValid() || vip == target) {
+				a := t.dnat
+				external := (a.External == 0 || a.External == m.ExternalPort) && hasAddress(t.group.Addresses, m.ExternalAddress)
+				if external || (a.Service == 0 || a.Service == m.TargetPort) && (!vip.IsValid() || vip == gateway.ParseAddress(m.TargetAddress)) {
 					return true
 				}
 			}

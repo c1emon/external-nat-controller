@@ -131,8 +131,16 @@ func lbClaimsDir(t *testing.T) string {
 
 func localAPIAt(t *testing.T, advertiseAddress string, claims bool) (*rest.Config, client.Client) {
 	t.Helper()
+	return fixtureAPI(t, advertiseAddress, claims, "")
+}
+
+func fixtureAPI(t *testing.T, advertiseAddress string, claims bool, serviceCIDRs string) (*rest.Config, client.Client) {
+	t.Helper()
 	local := false
 	env := &envtest.Environment{UseExistingCluster: &local, CRDDirectoryPaths: []string{"../../charts/external-nat-controller/crds"}, ErrorIfCRDPathMissing: true}
+	if serviceCIDRs != "" {
+		env.ControlPlane.GetAPIServer().Configure().Set("service-cluster-ip-range", serviceCIDRs)
+	}
 	if claims {
 		env.CRDDirectoryPaths = append(env.CRDDirectoryPaths, filepath.Join(lbClaimsDir(t), "crd"))
 	}

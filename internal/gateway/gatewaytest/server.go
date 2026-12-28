@@ -1,4 +1,4 @@
-// Package gatewaytest models the observable static IPv4 subset of v1.
+// Package gatewaytest models static DNAT with a single endpoint per mapping.
 package gatewaytest
 
 import (
@@ -22,6 +22,7 @@ const maxMappings = 64
 
 type Device struct {
 	profiles                []g.Profile
+	addresses               map[string]g.Address
 	incidents               []g.Incident
 	dropResume              bool
 	mu                      sync.Mutex
@@ -36,11 +37,36 @@ func New() *Device {
 	return NewWithProtocols("TCP")
 }
 func NewWithProtocols(protocols ...string) *Device {
-	d := &Device{revision: 10, declarations: map[string]g.Declaration{}, denied: map[uint16]bool{}}
-	for _, protocol := range protocols {
-		d.profiles = append(d.profiles, g.Profile{Family: "IPv4", Mode: "DNAT", Protocol: protocol, AddressType: "Static"})
+	return NewStatic([]string{"203.0.113.10"}, protocols...)
+}
+
+// NewStatic models a WAN with one address per family for each listed protocol.
+func NewStatic(addresses []string, protocols ...string) *Device {
+	d := &Device{revision: 10, declarations: map[string]g.Declaration{}, denied: map[uint16]bool{}, addresses: map[string]g.Address{}}
+	for _, ip := range addresses {
+		family := "IPv4"
+		if netip.MustParseAddr(ip).Is6() {
+			family = "IPv6"
+		}
+		d.addresses[family] = g.Address{Address: ip, Category: addressCategory(ip), State: "Available"}
+		for _, protocol := range protocols {
+			d.profiles = append(d.profiles, g.Profile{Family: family, Mode: "DNAT", Protocol: protocol, AddressType: "Static"})
+		}
 	}
 	return d
+}
+
+func addressCategory(ip string) string {
+	addr := netip.MustParseAddr(ip)
+	switch {
+	case netip.MustParsePrefix("100.64.0.0/10").Contains(addr):
+		return "Shared"
+	case addr.Is6() && addr.IsPrivate():
+		return "ULA"
+	case addr.IsPrivate():
+		return "Private"
+	}
+	return "GlobalUnicast"
 }
 func (d *Device) Calls() []string { d.mu.Lock(); defer d.mu.Unlock(); return slices.Clone(d.calls) }
 func (d *Device) Deny(port uint16) {
@@ -155,7 +181,12 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		out := g.Interfaces{Header: d.header()}
 		for _, q := range in.Queries {
-			out.Interfaces = append(out.Interfaces, g.Snapshot{Query: q, State: "Ready", Addresses: []g.Address{{Address: "203.0.113.10", State: "Available", Category: "GlobalUnicast"}}, ObservedAt: ptr(time.Now().UTC())})
+			address, ok := d.addresses[q.Family]
+			if !ok {
+				fail(403, "LocalDenied")
+				return
+			}
+			out.Interfaces = append(out.Interfaces, g.Snapshot{Query: q, State: "Ready", Addresses: []g.Address{address}, ObservedAt: ptr(time.Now().UTC())})
 		}
 		send(200, out)
 	case "check":
@@ -264,7 +295,7 @@ func (d *Device) apply(in g.ApplyRequest) g.Receipt {
 	return out
 }
 
-// This fixture advertises only static IPv4 and no endpoint sharing.
+// This fixture advertises only static DNAT and no endpoint sharing.
 // Compare eligible newcomers before mutating state, after explicit deletes.
 func (d *Device) conflicts(batch []g.Upsert) map[string]string {
 	rejected := map[string]string{}
@@ -361,13 +392,7 @@ func (d *Device) create(base string, u g.Upsert) g.Result {
 	}
 	v := d.next()
 	now := time.Now().UTC()
-	category := "GlobalUnicast"
-	if addr := netip.MustParseAddr(m.ExternalAddress); netip.MustParsePrefix("100.64.0.0/10").Contains(addr) {
-		category = "Shared"
-	} else if addr.IsPrivate() {
-		category = "Private"
-	}
-	ep := g.Endpoint{Address: m.ExternalAddress, Category: category, EndpointVersion: d.next(),
+	ep := g.Endpoint{Address: m.ExternalAddress, Category: addressCategory(m.ExternalAddress), EndpointVersion: d.next(),
 		Commit: g.Commit{Result: "Succeeded", AppliedAt: &now}, Runtime: g.Runtime{Result: "Match", CheckedAt: &now}}
 	d.declarations[m.MappingID] = g.Declaration{Mapping: m, MappingVersion: v, BaseRevision: base, Phase: "Active", Endpoints: []g.Endpoint{ep}}
 	d.next()

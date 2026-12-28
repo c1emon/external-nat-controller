@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	check "external-nat.clemon.icu/controller/internal/admission"
 	"external-nat.clemon.icu/controller/internal/mapping"
 )
@@ -14,8 +15,26 @@ func (c *cycle) publishPlans(ctx context.Context, onPlans func(string, []mapping
 	if !c.dependenciesCurrent(ctx, c.batch, c.input, c.snap, c.usable) || !c.refs.current(ctx, c.Engine, c.batch.Gateway) {
 		return errSync
 	}
+	// Keep request ordering: a failed status write must stop preparation
+	// of subsequent requests. Only display reads share this snapshot.
+	reads := statusReads{snap: c.snap}
 	for _, r := range c.input.Requests {
-		if err := c.publishRequest(ctx, r, plans); err != nil {
+		done, err := c.prepareRequest(ctx, &r, plans, reads.forget)
+		if err != nil {
+			return err
+		}
+		if done {
+			continue
+		}
+		var status api.NATMappingStatus
+		if c.writeEnabled {
+			facts := reads.collect(ctx, c.Engine, r, plans, c.db)
+			status = projectStatus(r, plans, c.db, c.input.Facts, c.snap.Current, facts)
+			c.publicReviews(&status, r)
+		} else {
+			status = mapping.Public(r, plans)
+		}
+		if err := c.publishStatus(ctx, r.App, status); err != nil {
 			return err
 		}
 	}
@@ -25,31 +44,30 @@ func (c *cycle) publishPlans(ctx context.Context, onPlans func(string, []mapping
 	return nil
 }
 
-func (c *cycle) publishRequest(ctx context.Context, r mapping.Request, plans []mapping.Plan) error {
+// Deletion may finish the request without a normal status publication.
+func (c *cycle) prepareRequest(ctx context.Context, r *mapping.Request, plans []mapping.Plan, forget func(mapping.Candidate)) (done bool, err error) {
 	a := r.App
 	if c.writer != nil && a.DeletionTimestamp != nil && a.Status.StartedUID == "" && hasNATFinalizer(a) {
-		return c.abort(ctx, a, c.db)
+		return true, c.abort(ctx, a, c.db)
 	}
 	if !c.writeEnabled {
-		return c.publishStatus(ctx, a, mapping.Public(r, plans))
+		return false, nil
 	}
 	if c.batch.Gateway != nil && c.snap.Current {
-		if err := c.prepareAdditions(ctx, &r, plans); err != nil {
-			return err
+		if err := c.prepareAdditions(ctx, r, plans, forget); err != nil {
+			return false, err
 		}
 	}
 	if a.DeletionTimestamp != nil && a.Status.StartedUID != "" {
 		rec := c.db[string(a.UID)]
 		if rec == nil || len(rec.Entries) == 0 {
-			return c.complete(ctx, a, c.db)
+			return true, c.complete(ctx, a, c.db)
 		}
 	}
-	status := c.results(ctx, r, plans, c.db, c.input.Facts, c.snap.Current)
-	c.publicReviews(&status, r)
-	return c.publishStatus(ctx, a, status)
+	return false, nil
 }
 
-func (c *cycle) prepareAdditions(ctx context.Context, r *mapping.Request, plans []mapping.Plan) error {
+func (c *cycle) prepareAdditions(ctx context.Context, r *mapping.Request, plans []mapping.Plan, forget func(mapping.Candidate)) error {
 	for _, p := range plans {
 		if p.Action != mapping.Add || p.Owner.MappingUID != string(r.App.UID) {
 			continue
@@ -62,6 +80,9 @@ func (c *cycle) prepareAdditions(ctx context.Context, r *mapping.Request, plans 
 		if err := c.start(ctx, r.App, c.batch.Gateway, c.db, size); err != nil {
 			return err
 		}
+		// A fresh check can see a changed receipt even when Claim identity
+		// and generation are unchanged. Never reuse a pre-check observation.
+		forget(p.Candidate)
 		if err := c.preparePlan(ctx, r.App, p); err != nil {
 			return err
 		}

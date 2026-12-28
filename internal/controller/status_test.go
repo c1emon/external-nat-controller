@@ -16,6 +16,16 @@ type statusSink struct {
 	client.Client
 	err error
 }
+
+// Single-request fixtures start their own read-only publication.
+func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping.Plan, db inventory, f mapping.Facts, current bool) api.NATMappingStatus {
+	var reads statusReads
+	if e.Store != nil {
+		reads.snap = e.Read(ctx)
+	}
+	return projectStatus(r, plans, db, f, current, reads.collect(ctx, e, r, plans, db))
+}
+
 type statusUpdate struct {
 	client.SubResourceWriter
 	err error
@@ -198,6 +208,26 @@ func TestMissingVIPCleanupScope(t *testing.T) {
 	r.Service.UID = "s"
 	r.Gateway.Spec.Policies = nil
 	check("WaitingVIP")
+}
+
+func TestMissingVIPCleanupFollowsPlan(t *testing.T) {
+	c, r, v := existingMapping()
+	v.Cleaning = true
+	r.Service.Status.LoadBalancer.Ingress = nil
+	r.App.Spec.Mappings[0].IPs = []api.Name{"192.0.2.2", "192.0.2.1"}
+	r.Resolve()
+	c.input.Requests[0] = r
+	plans := c.input.Plans()
+	slices.Reverse(plans)
+	// The two VIPs share a group, protocol and family. Even with the first
+	// choice filtered out, only the second has a matching responsibility.
+	for _, reordered := range [][]mapping.Plan{plans, plans[:1]} {
+		status := projectStatus(r, reordered, c.db, c.input.Facts, true, nil)
+		if len(status.Decisions) != min(2, len(reordered)) || status.Decisions[0].Reason != "Cleaning" ||
+			len(status.Decisions) > 1 && status.Decisions[1].Reason != "WaitingVIP" || len(status.Mappings) != 0 {
+			t.Fatalf("cleanup followed output position: %v", status.Decisions)
+		}
+	}
 }
 
 func TestCleaningDoesNotReplaceIndependentResult(t *testing.T) {

@@ -21,8 +21,7 @@ func (a *planner) collectCandidates() {
 func (a *planner) planChoice(r Request, choice Choice) Plan {
 	p := a.in.base(r)
 	p.Index = choice.Index
-	p.decisionFamily = choice.Family
-	p.decisionProtocol = choice.Protocol
+	p.choice = choice
 	c, why := a.selectCandidate(r, choice, &p)
 	// Preserve one locally authorized existing identity for publication
 	// only. Keep the failure so it cannot qualify or contend.

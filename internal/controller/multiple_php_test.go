@@ -28,23 +28,43 @@ func multiplePHP(t *testing.T) (gateway.Config, gateway.Credentials, func() []ga
 	var mu sync.Mutex
 	var writes []gateway.Receipt
 	cfg, auth := gatewaytest.TLS(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != gateway.Root+"apply" {
-			peer.ServeHTTP(w, r)
-			return
-		}
 		rec := httptest.NewRecorder()
 		peer.ServeHTTP(rec, r)
-		var out gateway.Receipt
-		if rec.Code != http.StatusOK || gateway.Decode(rec.Body.Bytes(), &out, false) != nil || out.Revision == nil || len(out.Risks) != 0 {
-			t.Error("missing clean Apply receipt")
-		} else {
+		body := rec.Body.Bytes()
+		// Keep the 4i shrink diagnostics in the test log. Include independent
+		// observer reads, without dumping wire bodies or claimant identities.
+		switch strings.TrimPrefix(r.URL.Path, gateway.Root) {
+		case "capabilities":
+			var out gateway.Capabilities
+			if gateway.Decode(body, &out, false) == nil && out.Revision != nil {
+				t.Logf("capabilities revision=%s", *out.Revision)
+			}
+		case "status":
+			var out gateway.Status
+			if gateway.Decode(body, &out, false) == nil && out.Revision != nil {
+				t.Logf("status revision=%s health=%s protected=%t", *out.Revision, out.Health, gatewayProtectionActive(out.Protection))
+			}
+		case "observe":
+			var out gateway.Observation
+			if gateway.Decode(body, &out, false) == nil && out.Revision != nil {
+				scope := out.Coverage
+				t.Logf("observe revision=%s declarations=%t runtime=%t risks=%t protected=%t mappings=%d unresolved=%d",
+					*out.Revision, scope.Declarations, scope.Runtime, scope.Risks, gatewayProtectionActive(out.Protection), len(out.Mappings), len(out.Risks))
+			}
+		case "apply":
+			var out gateway.Receipt
+			if rec.Code != http.StatusOK || gateway.Decode(body, &out, false) != nil || out.Revision == nil || len(out.Risks) != 0 {
+				t.Error("missing clean Apply receipt")
+				break
+			}
+			t.Logf("apply revision=%s operations=%d", *out.Revision, len(out.Results))
 			mu.Lock()
 			writes = append(writes, out)
 			mu.Unlock()
 		}
 		w.Header().Set("Content-Type", rec.Header().Get("Content-Type"))
 		w.WriteHeader(rec.Code)
-		_, _ = w.Write(rec.Body.Bytes())
+		_, _ = w.Write(body)
 	}))
 	return cfg, auth, func() []gateway.Receipt {
 		mu.Lock()
@@ -149,8 +169,15 @@ func TestMultipleEntriesPHP(t *testing.T) {
 	previous := map[string]gateway.Declaration{}
 	check := func(active int, waiting bool) {
 		t.Helper()
+		lastReason := ""
 		eventually(t, "status after allocation", func() bool {
 			must(t, c.Get(ctx, key, a))
+			for _, decision := range a.Status.Decisions {
+				if (decision.Reason == "ProtectionUnknown" || decision.Reason == "GatewayUnknown") && decision.Reason != lastReason {
+					lastReason = decision.Reason
+					t.Logf("target=%d observed interim reason=%s", active, lastReason)
+				}
+			}
 			if a.Status.ObservedGeneration != a.Generation || len(a.Status.Mappings) != len(accepted) {
 				return false
 			}
@@ -195,6 +222,7 @@ func TestMultipleEntriesPHP(t *testing.T) {
 		if o.Revision == nil || !clearView(o) || !gatewayProtectionActive(o.Protection) || len(o.Mappings) != len(accepted) {
 			t.Fatal("incomplete device view")
 		}
+		t.Logf("settled revision=%s target=%d state=%s", *o.Revision, active, a.Status.Summary.State)
 		live := 0
 		for _, d := range o.Mappings {
 			m := d.Mapping

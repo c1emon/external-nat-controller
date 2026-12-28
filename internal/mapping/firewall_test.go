@@ -132,6 +132,59 @@ func TestFirewallMixedChoices(t *testing.T) {
 	}
 }
 
+func TestFirewallMixedChoiceRetainsPrior(t *testing.T) {
+	for _, mode := range []string{"Firewall", "DNAT"} {
+		t.Run(mode, func(t *testing.T) {
+			r := firewallRequest()
+			g := &r.App.Spec.Mappings[0]
+			g.Families, g.Protocols = []api.Family{"IPv6", "IPv4"}, []api.Protocol{"TCP"}
+			r.Service.Status.LoadBalancer.Ingress = append(r.Service.Status.LoadBalancer.Ingress,
+				core.LoadBalancerIngress{IP: "fd92::40"}, core.LoadBalancerIngress{IP: "10.92.0.40"})
+			r.Resolve()
+			old, next := r.Choices[0].Options[0], r.Choices[0].Options[1]
+			if old.Mapping.Mode != mode {
+				old, next = next, old
+			}
+			v4 := r.Choices[1].Options[0]
+			profile := func(c Candidate) gateway.Profile {
+				m := c.Mapping
+				return gateway.Profile{Family: m.Family, Mode: m.Mode, Protocol: m.Protocol, AddressType: m.AddressType}
+			}
+			id := old.Mapping.MappingID
+			f := Facts{Revision: "11", Decisions: map[string]string{next.Mapping.MappingID: "Allow", v4.Mapping.MappingID: "Allow"},
+				Capabilities: gateway.Capabilities{Compatibility: "Full", Profiles: []gateway.Profile{profile(next), profile(v4)}}}
+			in := Input{Current: true, Gateway: r.Gateway, Requests: []Request{r}, Old: []Prior{prior(old)}, Facts: f}
+			for _, why := range []string{"UnsupportedProfile", "Denied"} {
+				if why == "Denied" {
+					in.Facts.Capabilities.Profiles = append(in.Facts.Capabilities.Profiles, profile(old))
+					in.Facts.Decisions[id] = "Deny"
+				}
+				plans := in.Plans()
+				if p := plans[1]; plans[0].Action != Keep || p.Action != Wait || p.Selected || p.Candidate != old || p.Reason != why {
+					t.Errorf("%s lost original identity or authorized a second VIP: %s %s", why, p.Action, p.Reason)
+				}
+				if plans[2].Action != Add || plans[2].Candidate != v4 {
+					t.Fatal("blocked the independent IPv4 choice")
+				}
+			}
+			in.Old[0].Cleaning = true
+			if p := in.Plans()[1]; p.Action != Wait || p.Selected || p.Reason != "CleanupPending" || !slices.Contains(p.Depends, id) {
+				t.Error("replacement did not wait for cleanup")
+			}
+			in.Old = nil
+			if p := in.Plans()[0]; p.Action != Add || p.Candidate != next {
+				t.Fatal("replacement blocked after cleanup")
+			}
+			g.Families, g.IPs = nil, []api.Name{api.Name(old.Mapping.TargetAddress), api.Name(next.Mapping.TargetAddress)}
+			r.Resolve()
+			in.Requests[0], in.Old = r, []Prior{prior(old)}
+			if p := in.Plans()[2]; p.Action != Add || p.Candidate != next {
+				t.Fatal("separate explicit IPs treated as alternatives")
+			}
+		})
+	}
+}
+
 func TestFirewallFrozenAndUnknown(t *testing.T) {
 	r := firewallRequest()
 	v := r.Choices[0].Options[0]

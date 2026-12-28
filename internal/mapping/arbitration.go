@@ -66,6 +66,36 @@ func (a *planner) selectCandidate(r Request, choice Choice, p *Plan) (Candidate,
 		return Candidate{}, "UnsupportedProfile"
 	}
 	c, why := choice.Select(decisions)
+	// A family choice grants one VIP. Losing a profile or a device check
+	// does not retire its existing declaration, even when another VIP has
+	// a different external address and would pass both collision checks.
+	if why == "" && !a.old[c.Mapping.MappingID] {
+		var retained Candidate
+		for _, o := range choice.Options {
+			id := o.Mapping.MappingID
+			if !a.old[id] {
+				continue
+			}
+			if a.cleaning[id] {
+				p.Depends = append(p.Depends, id)
+				return c, "CleanupPending"
+			}
+			if retained.Mapping.MappingID != "" {
+				return Candidate{}, "AmbiguousVIP"
+			}
+			retained = o
+		}
+		if id := retained.Mapping.MappingID; id != "" {
+			switch {
+			case a.in.Facts.CheckBlock(retained.Mapping) == "UnsupportedProfile":
+				return retained, "UnsupportedProfile"
+			case a.in.Facts.Decisions[id] == "Deny":
+				return retained, "Denied"
+			default:
+				return Candidate{}, "Conflict"
+			}
+		}
+	}
 	if why == "Denied" && len(p.Depends) > 0 {
 		why = "Conflict"
 	}

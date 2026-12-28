@@ -29,7 +29,18 @@ type dualKey struct{ family, protocol string }
 // Exercise both the in-memory gateway and the opt-in PHP peer with the same
 // manager, admission, receipts, loss of a committed reply and stored journal.
 func runDualStack(t *testing.T, peer http.Handler) {
+	runDualScenario(t, peer, nil)
+}
+
+// A peer that can change its simulated WAN facts also exercises a mode
+// switch with no IPv6 WAN ownership during the Firewall phase.
+func runDualScenario(t *testing.T, peer http.Handler, facts func(string)) {
 	ctx := t.Context()
+	v6 := "fd92::40"
+	if facts != nil {
+		v6 = "2606:4700:1::40"
+	}
+	cidr := api.Name(v6 + "/128")
 	cfg, c := fixtureAPI(t, "", true, "10.96.0.0/16,fd96::/112")
 	cfg.QPS, cfg.Burst = 500, 500
 	seedSnapshot(t, c, true)
@@ -74,15 +85,18 @@ func runDualStack(t *testing.T, peer http.Handler) {
 		{Name: "public4", Family: "IPv4", Addresses: []api.Name{"10.40.0.2"}},
 		{Name: "public6", Family: "IPv6", Addresses: []api.Name{"fd40:0:0::2"}},
 	}
-	g.Spec.IPv6 = &api.IPv6Config{Rules: []api.IPv6Rule{{CIDRs: []api.Name{"fd92::40/128"}, Mode: "DNAT"}}}
+	g.Spec.IPv6 = &api.IPv6Config{Rules: []api.IPv6Rule{{CIDRs: []api.Name{cidr}, Mode: "DNAT"}}}
+	if facts != nil {
+		g.Spec.Policies[0].AllowedModes = []string{"DNAT", "Firewall"}
+	}
 	g.Spec.Policies[0].AllowedExternalIPGroups = []string{"public4", "public6"}
 	g.Spec.Policies[0].AllowedProtocols = []string{"TCP", "UDP"}
-	g.Spec.Policies[0].AllowedVIPCIDRs = []api.Name{"10.92.0.40/32", "fd92::40/128"}
+	g.Spec.Policies[0].AllowedVIPCIDRs = []api.Name{"10.92.0.40/32", cidr}
 	start := func() func() {
 		return startLabManager(t, cfg, manager, Options{Namespace: "default", Controller: fixtureController, ClaimAccess: true, writeGateway: g.Name})
 	}
 	stop := start()
-	policy := "defaultFamilies: [IPv4, IPv6]\nvipReservation:\n  default: Cooperative\n  deployments:\n    - class: " + fixtureLBClass + "\n      allowedVIPCIDRs: [10.92.0.40/32, 'fd92::40/128']\n      watchNamespaces: [default]"
+	policy := "defaultFamilies: [IPv4, IPv6]\nvipReservation:\n  default: Cooperative\n  deployments:\n    - class: " + fixtureLBClass + "\n      allowedVIPCIDRs: [10.92.0.40/32, '" + string(cidr) + "']\n      watchNamespaces: [default]"
 	must(t, c.Create(ctx, &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: PolicyName, Namespace: "default"}, Data: map[string]string{"policy.yaml": policy}}))
 	class := fixtureLBClass
 	dual := core.IPFamilyPolicyRequireDualStack
@@ -93,7 +107,7 @@ func runDualStack(t *testing.T, peer http.Handler) {
 	if len(svc.Spec.ClusterIPs) != 2 {
 		t.Fatal("expected dual-stack Service allocation")
 	}
-	svc.Status.LoadBalancer.Ingress = []core.LoadBalancerIngress{{IP: "fd92::40"}, {IP: "10.92.0.40"}}
+	svc.Status.LoadBalancer.Ingress = []core.LoadBalancerIngress{{IP: v6}, {IP: "10.92.0.40"}}
 	must(t, c.Status().Update(ctx, svc))
 	checkPairAdmission(t, manager, c, svc)
 	must(t, c.Create(ctx, g))
@@ -120,7 +134,7 @@ func runDualStack(t *testing.T, peer http.Handler) {
 			return true
 		})
 	}
-	vip := map[string]string{"IPv4": "10.92.0.40", "IPv6": "fd92::40"}
+	vip := map[string]string{"IPv4": "10.92.0.40", "IPv6": v6}
 	wan := map[string]string{"IPv4": "10.40.0.2", "IPv6": "fd40::2"}
 	claim := func(k dualKey, intent string) *VIPReservationClaim {
 		var x *VIPReservationClaim
@@ -154,6 +168,7 @@ func runDualStack(t *testing.T, peer http.Handler) {
 		}
 	}
 	live := map[dualKey]api.MappingResult{}
+	switching := false
 	release := func(keys ...dualKey) {
 		for _, k := range keys {
 			x := claim(k, "Release")
@@ -163,7 +178,11 @@ func runDualStack(t *testing.T, peer http.Handler) {
 			}
 			writeReceipt(t, lb, x, "Released", x.Spec.RequestID, x.Generation)
 			eventually(t, "finalized", func() bool {
-				return errors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(x), &VIPReservationClaim{}))
+				var next VIPReservationClaim
+				err := c.Get(ctx, client.ObjectKeyFromObject(x), &next)
+				// A replacement Reserve can appear between two GETs. Its
+				// protection and Service identity are checked again by grant.
+				return errors.IsNotFound(err) || switching && err == nil && next.UID != x.UID && next.Spec.Intent == "Reserve"
 			})
 			delete(live, k)
 			delete(saved, k)
@@ -197,7 +216,11 @@ func runDualStack(t *testing.T, peer http.Handler) {
 		for _, m := range a.Status.Mappings {
 			k := dualKey{m.Family, m.Protocol}
 			ep := m.Endpoints[0]
-			if seen[k] || saved[k] == nil || m.TargetAddress != vip[k.family] || ep.Address != wan[k.family] || m.Mode != "DNAT" || m.TargetPort != 56301 || m.ExternalPort != 56301 || m.MappingID == "" || ep.LastAppliedAt == "" {
+			mode, source, external := "DNAT", "Static", wan[k.family]
+			if k.family == "IPv6" && g.Spec.IPv6.Rules[0].Mode == "Firewall" {
+				mode, source, external = "Firewall", "Direct", v6
+			}
+			if seen[k] || saved[k] == nil || m.TargetAddress != vip[k.family] || ep.Address != external || m.Mode != mode || (m.Group == "") != (mode == "Firewall") || m.TargetPort != 56301 || m.ExternalPort != 56301 || m.MappingID == "" || ep.LastAppliedAt == "" {
 				t.Fatal("unexpected result", k)
 			}
 			seen[k] = true
@@ -205,8 +228,8 @@ func runDualStack(t *testing.T, peer http.Handler) {
 			item := d.Mapping
 			if !gateway.ValidVersion(m.MappingVersion) || !gateway.ValidVersion(ep.EndpointVersion) ||
 				d.Phase != "Active" || d.MappingVersion != m.MappingVersion || item.Interface != "wan" ||
-				item.Family != m.Family || item.Protocol != m.Protocol || item.Mode != "DNAT" || item.AddressType != "Static" ||
-				item.ExternalAddress != wan[k.family] || item.TargetAddress != vip[k.family] || item.ExternalPort != 56301 || item.TargetPort != 56301 ||
+				item.Family != m.Family || item.Protocol != m.Protocol || item.Mode != mode || item.AddressType != source ||
+				item.ExternalAddress != external || item.TargetAddress != vip[k.family] || item.ExternalPort != 56301 || item.TargetPort != 56301 ||
 				len(d.Endpoints) != 1 || d.Endpoints[0].Address != ep.Address || d.Endpoints[0].EndpointVersion != ep.EndpointVersion ||
 				d.Endpoints[0].Runtime.Result != "Match" || d.Endpoints[0].Commit.Result != "Succeeded" {
 				t.Fatal("device and status disagree", k)
@@ -225,12 +248,43 @@ func runDualStack(t *testing.T, peer http.Handler) {
 	t4, u4, t6, u6 := dualKey{"IPv4", "TCP"}, dualKey{"IPv4", "UDP"}, dualKey{"IPv6", "TCP"}, dualKey{"IPv6", "UDP"}
 	grant(t4, u4, t6, u6)
 	active()
+	mode := func(next string) {
+		eventually(t, "switch IPv6 to "+next, func() bool {
+			must(t, c.Get(ctx, client.ObjectKey{Name: g.Name}, g))
+			g.Spec.IPv6.Rules[0].Mode = next
+			err := c.Update(ctx, g)
+			if errors.IsConflict(err) {
+				return false
+			}
+			must(t, err)
+			return true
+		})
+	}
+	initial := live[u6]
+	if facts != nil {
+		before := saved[u6].UID
+		switching = true
+		mode("Firewall")
+		release(t6, u6)
+		facts("direct6")
+		grant(t6, u6)
+		active()
+		if live[u6].MappingID == initial.MappingID || saved[u6].UID == before || writes.Load() != 8 {
+			t.Fatal("Direct inherited the previous DNAT identity or Claim")
+		}
+	}
+	expected := writes.Load() + 1
 	old := live[u6]
 	oldUID := saved[u6].UID
 	lose.Store(true)
-	change(group("IPv4"), group("IPv6", "TCP"))
+	if facts == nil {
+		change(group("IPv4"), group("IPv6", "TCP"))
+	} else {
+		facts("up")
+		mode("DNAT")
+	}
 	eventually(t, "lost delete", func() bool {
-		return offline.Load() && blocked.Load() > 0 && writes.Load() == 5 && c.Get(ctx, client.ObjectKey{Name: g.Name}, g) == nil && g.Status.PendingRound == "" && time.Until(until(g.Status.AllUntil)) > 300*time.Millisecond
+		return offline.Load() && blocked.Load() > 0 && writes.Load() == expected && c.Get(ctx, client.ObjectKey{Name: g.Name}, g) == nil && g.Status.PendingRound == "" && time.Until(until(g.Status.AllUntil)) > 300*time.Millisecond
 	})
 	stop()
 	receipt := <-lost
@@ -238,8 +292,13 @@ func runDualStack(t *testing.T, peer http.Handler) {
 		t.Fatal("missing delete receipt")
 	}
 	deleted := receipt.Results[0]
+	lostKey := u6
+	if facts != nil && deleted.MappingID == live[t6].MappingID {
+		lostKey = t6
+		old, oldUID = live[t6], saved[t6].UID
+	}
 	if deleted.Operation != "Delete" || deleted.MappingID != old.MappingID || deleted.MappingVersion == nil || *deleted.MappingVersion != old.MappingVersion || deleted.Outcome != "Deleted" || !slices.Contains(deleted.Effects, "WithdrawalVerified") {
-		t.Fatal("lost reply did not confirm IPv6 UDP withdrawal")
+		t.Fatal("lost reply did not confirm IPv6 withdrawal")
 	}
 	before := blocked.Load()
 	start()
@@ -249,25 +308,37 @@ func runDualStack(t *testing.T, peer http.Handler) {
 	j, err := decode(&secret)
 	must(t, err)
 	v := j.Entries[old.MappingID]
-	held := claim(u6, "Reserve")
+	held := claim(lostKey, "Reserve")
 	if len(j.Entries) != 4 || v == nil || v.Op == nil || v.Op.Kind != "Delete" || !v.Op.Pending || v.Withdrawn ||
-		held.UID != oldUID || !held.Spec.equal(saved[u6].Spec) || !claimConfirmed(held, "Reserved") || !v.matchesClaim(held) {
+		held.UID != oldUID || !held.Spec.equal(saved[lostKey].Spec) || !claimConfirmed(held, "Reserved") || !v.matchesClaim(held) {
 		t.Fatal("lost mixed journal or protection")
 	}
 	offline.Store(false)
-	release(u6)
-	active()
-	if writes.Load() != 5 {
-		t.Fatal("replayed withdrawal")
-	}
-	change(group("IPv4"))
-	release(t6)
-	active()
-	change(api.MappingGroup{IPs: []api.Name{"fd92:0::40", "10.92.0.40"}, ServicePorts: &port})
-	grant(u6, t6)
-	active()
-	if saved[u6].UID == oldUID || live[u6].MappingID != old.MappingID || gateway.Compare(live[u6].MappingVersion, old.MappingVersion) <= 0 || gateway.Compare(live[u6].Endpoints[0].EndpointVersion, old.Endpoints[0].EndpointVersion) <= 0 {
-		t.Fatal("UDP recreation identity")
+	wantWrites := int32(12)
+	if facts != nil {
+		release(t6, u6)
+		grant(t6, u6)
+		active()
+		if saved[lostKey].UID == oldUID || live[u6].MappingID != initial.MappingID || gateway.Compare(live[u6].MappingVersion, initial.MappingVersion) <= 0 || writes.Load() != 12 {
+			t.Fatal("DNAT was not recreated exactly once with new protection")
+		}
+		wantWrites = 16
+		switching = false
+	} else {
+		release(u6)
+		active()
+		if writes.Load() != 5 {
+			t.Fatal("replayed withdrawal")
+		}
+		change(group("IPv4"))
+		release(t6)
+		active()
+		change(api.MappingGroup{IPs: []api.Name{"fd92:0::40", "10.92.0.40"}, ServicePorts: &port})
+		grant(u6, t6)
+		active()
+		if saved[u6].UID == oldUID || live[u6].MappingID != old.MappingID || gateway.Compare(live[u6].MappingVersion, old.MappingVersion) <= 0 || gateway.Compare(live[u6].Endpoints[0].EndpointVersion, old.Endpoints[0].EndpointVersion) <= 0 {
+			t.Fatal("UDP recreation identity")
+		}
 	}
 	change(group("IPv6"))
 	release(t4, u4)
@@ -281,7 +352,7 @@ func runDualStack(t *testing.T, peer http.Handler) {
 	must(t, err)
 	var claims VIPReservationClaimList
 	must(t, c.List(ctx, &claims))
-	if writes.Load() != 12 || len(claims.Items) != 0 || len(o.Mappings) != 0 || o.Revision == nil || !clearView(o) || !gatewayProtectionActive(o.Protection) {
+	if writes.Load() != wantWrites || len(claims.Items) != 0 || len(o.Mappings) != 0 || o.Revision == nil || !clearView(o) || !gatewayProtectionActive(o.Protection) {
 		t.Fatal("unexpected residue", writes.Load())
 	}
 }

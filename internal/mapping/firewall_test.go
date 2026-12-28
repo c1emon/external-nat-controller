@@ -218,6 +218,63 @@ func TestFirewallFrozenAndUnknown(t *testing.T) {
 	}
 }
 
+func TestFirewallSwitchDoesNotTranslate8443To443(t *testing.T) {
+	r := firewallRequest()
+	service, external := intstr.FromInt(443), intstr.FromInt(8443)
+	g := &r.App.Spec.Mappings[0]
+	g.ServicePorts, g.ExternalPorts, g.Protocols = &service, &external, []api.Protocol{"TCP"}
+	r.Service.Spec.Ports[0].Port = 443
+	rule := &r.Gateway.Spec.IPv6.Rules[1]
+	rule.Mode = "DNAT"
+	r.Resolve()
+	old := r.Choices[0].Options[0]
+	q, _ := InterfaceQuery(old.Mapping)
+	in := Input{Gateway: r.Gateway, Current: true, Requests: []Request{r}, Old: []Prior{prior(old)}, Facts: Facts{
+		Revision: "10", Decisions: map[string]string{old.Mapping.MappingID: "Allow"},
+		Interfaces: map[gateway.Query]gateway.Snapshot{q: {Query: q, State: "Ready", Addresses: []gateway.Address{{Address: old.Mapping.ExternalAddress, State: "Available"}}}},
+		Capabilities: gateway.Capabilities{Compatibility: "Full", Profiles: []gateway.Profile{
+			{Family: "IPv6", Mode: "DNAT", Protocol: "TCP", AddressType: "Static"},
+			{Family: "IPv6", Mode: "Firewall", Protocol: "TCP", AddressType: "Direct"},
+		}},
+	}}
+	if p := in.Plans()[1]; p.Reason != "Existing" || !p.Selected || p.Mapping.Mode != "DNAT" || p.Mapping.ExternalPort != 8443 || p.Mapping.TargetPort != 443 {
+		t.Fatal("expected an accepted DNAT mapping from 8443 to 443")
+	}
+	checkBlocked := func(reason string) []Plan {
+		t.Helper()
+		in.Requests[0].Resolve()
+		plans := in.Plans()
+		if len(plans) != len(in.Old)+1 {
+			t.Fatal("expected one decision for the current request")
+		}
+		if p := plans[len(in.Old)]; p.Action != Wait || p.Selected || p.Reason != reason {
+			t.Fatalf("wanted %s without a new mapping, got %s %s", reason, p.Action, p.Reason)
+		}
+		if reason == "FirewallPortMismatch" && len(in.Requests[0].Choices[0].Options) != 0 {
+			t.Fatal("port mismatch produced a device check candidate")
+		}
+		return plans
+	}
+	rule.Mode = "Firewall"
+	if p := checkBlocked("FirewallPortMismatch")[0]; p.Action != Cleanup || p.Reason != "ModeChanged" || p.Candidate != old {
+		t.Fatal("switch did not revoke the original DNAT mapping")
+	}
+	in.Old = nil
+	checkBlocked("FirewallPortMismatch")
+
+	g.ExternalPorts = nil
+	r.Gateway.Spec.Policies[0].AllowedModes = []string{"DNAT"}
+	checkBlocked("Denied")
+	r.Gateway.Spec.Policies[0].AllowedModes = []string{"Firewall"}
+	checkBlocked("Unknown") // The old DNAT Allow cannot authorize Direct.
+	direct := in.Requests[0].Choices[0].Options[0].Mapping
+	in.Facts.Decisions[direct.MappingID] = "Allow"
+	if p := in.Plans()[0]; p.Action != Add || !p.Selected || p.Mapping != direct || direct.AddressType != "Direct" ||
+		direct.Mode != "Firewall" || direct.ExternalAddress != old.Mapping.TargetAddress || direct.ExternalPort != 443 || direct.TargetPort != 443 {
+		t.Fatal("corrected and independently approved request did not select Direct on VIP port 443")
+	}
+}
+
 func TestFirewallModeSwitchRequiresCleanup(t *testing.T) {
 	for _, reverse := range []bool{false, true} {
 		r := firewallRequest()

@@ -29,6 +29,7 @@ type labCase struct {
 	checkpointTimeout time.Duration
 	serviceReady      func(*core.Service) bool
 	wan6, vip6        string
+	firewall          bool
 }
 
 type pairLab struct {
@@ -88,10 +89,13 @@ func (l *pairLab) connect() (gateway.Config, gateway.Credentials) {
 	return l.connectDevice(l.dir, b)
 }
 
-func (l *pairLab) declaration(k dualKey, id string) gateway.Mapping {
+func (l *pairLab) declaration(k dualKey, id string, direct6 bool) gateway.Mapping {
 	m := gateway.Mapping{MappingID: id, Interface: "wan", Family: k.family, Mode: "DNAT", Protocol: k.protocol, AddressType: "Static", ExternalAddress: wan, ExternalPort: pairPort, TargetAddress: pairVIP, TargetPort: pairPort}
 	if k.family == "IPv6" {
 		m.ExternalAddress, m.TargetAddress = l.wan6, l.vip6
+		if direct6 {
+			m.Mode, m.AddressType, m.ExternalAddress = "Firewall", "Direct", l.vip6
+		}
 	}
 	return m
 }
@@ -113,21 +117,32 @@ func (l *pairLab) preflight() {
 	}
 	for _, family := range families {
 		for _, proto := range []string{"TCP", "UDP"} {
-			m := l.declaration(dualKey{family, proto}, "probe-"+family+"-"+proto)
+			k := dualKey{family, proto}
+			m := l.declaration(k, "probe-"+family+"-"+proto, false)
 			req.Choices = append(req.Choices, mapping.Choice{Options: []mapping.Candidate{{Mapping: m}}})
+			if l.firewall && family == "IPv6" {
+				direct := l.declaration(k, "probe-direct-"+proto, true)
+				req.Choices = append(req.Choices, mapping.Choice{Options: []mapping.Candidate{{Mapping: direct}}})
+			}
 		}
 	}
 	f := probe(l.ctx, l.device, []mapping.Request{req})
 	cap := f.Capabilities
-	n := uint64(len(req.Choices))
+	// Both IPv6 modes need authorization but share each protocol's slot.
+	n := uint64(2 * len(families))
 	if f.Reason != "" || cap.PluginVersion != l.plugin || cap.PlatformVersion != "26.7" || cap.Compatibility != "Full" ||
 		!slices.Equal(cap.Permissions, []string{"Read", "Write"}) || len(cap.Profiles) != len(req.Choices) || cap.Limits.MaxMappings != n || cap.Limits.MaxEndpoints != n {
 		l.Fatal("unqualified lab gateway", f.Reason, cap.Compatibility, f.Status.Health)
 	}
+	for _, p := range cap.Profiles {
+		if p.MultipleExternalEntries == nil || len(p.MultipleExternalEntries) != 0 {
+			l.Fatal("expected explicit single-entry profile", p.Family, p.Mode, p.Protocol)
+		}
+	}
 	for _, c := range req.Choices {
 		m := c.Options[0].Mapping
 		if f.CheckBlock(m) != "" || f.Decisions[m.MappingID] != "Allow" {
-			l.Fatal("missing isolated address or authorization", m.Family, m.Protocol)
+			l.Fatal("missing isolated address or authorization", m.Family, m.Mode, m.Protocol)
 		}
 	}
 	l.empty()
@@ -228,16 +243,26 @@ func (l *pairLab) applyPair(g *api.NATGateway, name string) {
 }
 
 func (l *pairLab) outage(g *api.NATGateway, restart func(), first map[dualKey]pairEndpoint, pending dualKey, groups ...api.MappingGroup) {
+	restore := l.offlineChange(g, restart, first, func() { l.selectGroups(groups...) }, pending)
+	l.released(restore, first[pending])
+}
+
+func (l *pairLab) offlineChange(g *api.NATGateway, restart func(), first map[dualKey]pairEndpoint, change func(), pending ...dualKey) func() {
 	t, c := l.T, l.k
 	ca := &core.ConfigMap{ObjectMeta: labObject(string(g.Spec.CARef))}
 	must(t, c.Get(l.ctx, client.ObjectKeyFromObject(ca), ca))
 	must(t, c.Delete(l.ctx, ca, client.Preconditions{UID: &ca.UID, ResourceVersion: &ca.ResourceVersion}))
 	l.offline()
-	l.selectGroups(groups...)
-	l.wait("UDP cleanup persisted", func() bool {
+	change()
+	l.wait("offline cleanup persisted", func() bool {
 		r := l.record(l.app)
-		v := r.Entries[first[pending].id]
-		return v != nil && v.Cleaning && !v.Withdrawn
+		for _, key := range pending {
+			v := r.Entries[first[key].id]
+			if v == nil || !v.Cleaning || v.Withdrawn {
+				return false
+			}
+		}
+		return true
 	})
 	before := l.writerID()
 
@@ -247,10 +272,10 @@ func (l *pairLab) outage(g *api.NATGateway, restart func(), first map[dualKey]pa
 	restart()
 	l.wait("new writer", func() bool { current := l.writerID(); return current != "" && current != before })
 	l.offline()
-	l.checkOffline(first, pending)
+	l.checkOffline(first, pending...)
 	l.checkpoint("offline")
-	l.checkOffline(first, pending)
-	l.released(func() { l.create(&core.ConfigMap{ObjectMeta: labObject(ca.Name), Data: ca.Data}) }, first[pending])
+	l.checkOffline(first, pending...)
+	return func() { l.create(&core.ConfigMap{ObjectMeta: labObject(ca.Name), Data: ca.Data}) }
 }
 
 func (l *pairLab) removePair(last ...pairEndpoint) {
@@ -304,9 +329,17 @@ func (l *pairLab) selectGroups(groups ...api.MappingGroup) {
 	})
 }
 
-// Both protocols may be withdrawn together. Start one watch before the
-// change and collect both receipts even if the first Claim is already gone.
-func (l *pairLab) released(change func(), targets ...pairEndpoint) {
+func (l *pairLab) released(change func(), targets ...pairEndpoint) map[string]string {
+	withdrawn := l.releaseReceipts(change, targets...)
+	for _, old := range targets {
+		l.gone(&old.claim)
+	}
+	return withdrawn
+}
+
+// Start one watch before the change. Mode switches may reuse a Claim name
+// before the next GET. Callers must check disappearance or replacement UID.
+func (l *pairLab) releaseReceipts(change func(), targets ...pairEndpoint) map[string]string {
 	ctx, cancel := context.WithTimeout(l.ctx, 2*time.Minute)
 	defer cancel()
 	w, err := l.wc.Watch(ctx, &VIPReservationClaimList{})
@@ -314,6 +347,7 @@ func (l *pairLab) released(change func(), targets ...pairEndpoint) {
 	defer w.Stop()
 
 	pending := make(map[string]pairEndpoint)
+	withdrawn := make(map[string]string)
 	for _, old := range targets {
 		pending[old.claim.Name] = old
 		l.witness.expect(old)
@@ -355,15 +389,18 @@ func (l *pairLab) released(change func(), targets ...pairEndpoint) {
 			}
 			l.Log(x.Spec.VIP, x.Spec.Protocol, "withdrawn before Release at device revision", revision, "Released at generation", x.Generation, "resourceVersion", x.ResourceVersion)
 
+			withdrawn[x.Name] = revision
 			delete(pending, x.Name)
 		}
 	}
-	for _, old := range targets {
-		l.gone(&old.claim)
-	}
+	return withdrawn
 }
 
 func (l *pairLab) active(keys ...dualKey) map[dualKey]pairEndpoint {
+	return l.activeMode(false, keys...)
+}
+
+func (l *pairLab) activeMode(direct6 bool, keys ...dualKey) map[dualKey]pairEndpoint {
 	var app api.NATMapping
 	l.wait("expected active endpoints", func() bool {
 		app = api.NATMapping{}
@@ -375,7 +412,7 @@ func (l *pairLab) active(keys ...dualKey) map[dualKey]pairEndpoint {
 			return false
 		}
 		for _, m := range app.Status.Mappings {
-			if len(m.Endpoints) != 1 {
+			if len(m.Endpoints) != 1 || m.Mode != l.declaration(dualKey{m.Family, m.Protocol}, m.MappingID, direct6).Mode {
 				return false
 			}
 			ep := m.Endpoints[0]
@@ -394,9 +431,9 @@ func (l *pairLab) active(keys ...dualKey) map[dualKey]pairEndpoint {
 		v := r.Entries[m.MappingID]
 		ep := m.Endpoints[0]
 		k := dualKey{m.Family, m.Protocol}
-		want := l.declaration(k, m.MappingID)
+		want := l.declaration(k, m.MappingID, direct6)
 		if !slices.Contains(keys, k) || v == nil || v.Op == nil || v.Op.Pending || v.Op.Outcome != "Accepted" || v.risky() || v.Cleaning || v.Version != m.MappingVersion ||
-			!gateway.ValidVersion(m.MappingVersion) || !gateway.ValidVersion(ep.EndpointVersion) || m.Mode != "DNAT" || m.TargetAddress != want.TargetAddress || m.TargetPort != pairPort || m.ExternalPort != pairPort || ep.Address != want.ExternalAddress || v.Owner.ServiceUID != string(l.svc.UID) {
+			!gateway.ValidVersion(m.MappingVersion) || !gateway.ValidVersion(ep.EndpointVersion) || m.Mode != want.Mode || m.Group != v.Group || m.TargetAddress != want.TargetAddress || m.TargetPort != pairPort || m.ExternalPort != pairPort || ep.Address != want.ExternalAddress || v.Owner.ServiceUID != string(l.svc.UID) {
 			l.Fatal("unexpected accepted mapping", k)
 		}
 		journal := v.Mapping
@@ -414,7 +451,7 @@ func (l *pairLab) active(keys ...dualKey) map[dualKey]pairEndpoint {
 	if len(result) != len(keys) {
 		l.Fatal("duplicate endpoint")
 	}
-	l.verifyDevice(result)
+	l.verifyDevice(result, direct6)
 	return result
 }
 
@@ -424,7 +461,7 @@ func (l *pairLab) unchanged(old, now pairEndpoint) {
 	}
 }
 
-func (l *pairLab) verifyDevice(pair map[dualKey]pairEndpoint) {
+func (l *pairLab) verifyDevice(pair map[dualKey]pairEndpoint, direct6 bool) {
 	o, err := l.observe(l.ctx)
 	must(l.T, err)
 	if !clearView(o) || !gatewayProtectionActive(o.Protection) || len(o.Mappings) != len(pair) || o.Revision == nil {
@@ -434,7 +471,7 @@ func (l *pairLab) verifyDevice(pair map[dualKey]pairEndpoint) {
 	for _, d := range o.Mappings {
 		key := dualKey{d.Mapping.Family, d.Mapping.Protocol}
 		p, ok := pair[key]
-		want := l.declaration(key, p.id)
+		want := l.declaration(key, p.id, direct6)
 		d.Mapping.Metadata = nil
 		if !ok || seen[key] || d.Mapping != want || d.Phase != "Active" || d.BaseRevision != p.base || d.MappingVersion != p.version || len(d.Endpoints) != 1 || len(d.Deviations) != 0 {
 			l.Fatal("wrong declaration")
@@ -445,11 +482,11 @@ func (l *pairLab) verifyDevice(pair map[dualKey]pairEndpoint) {
 			e.Runtime.Result != "Match" || e.Runtime.CheckedAt == nil {
 			l.Fatal("wrong endpoint")
 		}
-		l.Log(key.family, key.protocol, "protected, device revision", *o.Revision, "mapping", p.version, "endpoint", p.endpoint)
+		l.Log(key.family, key.protocol, want.Mode, "protected, device revision", *o.Revision, "base", p.base, "mapping", p.version, "endpoint", p.endpoint)
 	}
 }
 
-func (l *pairLab) checkOffline(pair map[dualKey]pairEndpoint, pending dualKey) {
+func (l *pairLab) checkOffline(pair map[dualKey]pairEndpoint, pending ...dualKey) {
 	r := l.record(l.app)
 	if len(r.Entries) != len(pair) {
 		l.Fatal("offline journal size")
@@ -458,10 +495,11 @@ func (l *pairLab) checkOffline(pair map[dualKey]pairEndpoint, pending dualKey) {
 		v := r.Entries[old.id]
 		var x VIPReservationClaim
 		must(l.T, l.k.Get(l.ctx, client.ObjectKeyFromObject(&old.claim), &x))
-		if r.UID != old.journalUID || v == nil || v.Base != old.base || v.Withdrawn || v.Cleaning != (key == pending) || v.Version != old.version || x.UID != old.claim.UID ||
+		cleaning := slices.Contains(pending, key)
+		if r.UID != old.journalUID || v == nil || v.Base != old.base || v.Withdrawn || v.Cleaning != cleaning || v.ModeChanged != (l.firewall && cleaning) || v.Version != old.version || x.UID != old.claim.UID ||
 			!x.Spec.equal(old.claim.Spec) || !v.matchesClaim(&x) || !claimConfirmed(&x, "Reserved") {
 			l.Fatal("offline protection lost", key)
 		}
 	}
-	l.verifyDevice(pair)
+	l.verifyDevice(pair, false)
 }

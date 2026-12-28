@@ -60,15 +60,22 @@ func possibleGroups(x api.NATMapping, g api.NATGateway, s core.Service, p *mappi
 			copy.Spec.Mappings = []api.MappingGroup{part}
 			r := mapping.Request{App: &copy, Gateway: &g, Service: &s, Policy: p}
 			r.Resolve()
-			if len(r.Choices) == 0 {
-				out = append(out, part)
-				return
-			}
+			possible := len(r.Choices) == 0
 			for _, c := range r.Choices {
-				if c.Reason != "Denied" && c.Reason != "PortCountMismatch" {
-					out = append(out, part)
-					return
+				if c.Reason == "Denied" || c.Reason == "PortCountMismatch" {
+					continue
 				}
+				possible = true
+				// All authorized alternatives within a family use the
+				// same DNAT group. One known VIP proves that reference.
+				if len(part.IPs) == 0 && len(c.Options) != 0 && c.Options[0].Mapping.Family == "IPv6" {
+					part.Families = nil
+					part.IPs = []api.Name{api.Name(c.Options[0].Mapping.TargetAddress)}
+					break
+				}
+			}
+			if possible {
+				out = append(out, part)
 			}
 		}
 		if len(v.IPs) != 0 {

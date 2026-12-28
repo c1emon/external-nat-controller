@@ -22,6 +22,10 @@ func (in Input) invalid(r Request, old Prior) string {
 	m := old.Mapping
 	g := in.Gateway
 	if g != nil {
+		vip, _ := netip.ParseAddr(m.TargetAddress)
+		if EntryMode(g.Spec, vip) != m.Mode {
+			return "ModeChanged"
+		}
 		group := ""
 		for _, id := range g.Status.ExternalIPGroups {
 			if id.GroupID == old.Owner.GroupID {
@@ -36,13 +40,12 @@ func (in Input) invalid(r Request, old Prior) string {
 			}
 			return "GroupRemoved"
 		}
-		vip, _ := netip.ParseAddr(m.TargetAddress)
 		a := Access{r.App.Namespace, m.Protocol, m.Mode, group, vip, m.ExternalPort, m.TargetPort}
 		if a.Match(g.Spec.Policies) != Allowed {
 			return "Revoked"
 		}
 		for _, v := range g.Spec.ExternalIPGroups {
-			if string(v.Name) == group && v.Mode != "Dynamic" && !slices.Contains(v.Addresses, api.Name(m.ExternalAddress)) {
+			if string(v.Name) == group && v.Mode != "Dynamic" && !hasAddress(v.Addresses, m.ExternalAddress) {
 				return "MemberRemoved"
 			}
 		}
@@ -57,7 +60,7 @@ func (in Input) invalid(r Request, old Prior) string {
 		}
 		found := false
 		for _, ip := range svc.Status.LoadBalancer.Ingress {
-			if ip.IP == m.TargetAddress {
+			if sameAddress(ip.IP, m.TargetAddress) {
 				found = true
 			}
 		}
@@ -81,7 +84,7 @@ func (in Input) invalid(r Request, old Prior) string {
 		switch c.Reason {
 		case "", "PortCountMismatch", "Denied":
 		default:
-			uncertain = uncertain || couldCover(r, c.Index, old)
+			uncertain = uncertain || couldCover(r, c, old)
 		}
 	}
 	if uncertain {
@@ -90,20 +93,19 @@ func (in Input) invalid(r Request, old Prior) string {
 	return "Replaced"
 }
 
-func couldCover(r Request, index int, old Prior) bool {
-	g := r.App.Spec.Mappings[index]
+func couldCover(r Request, c Choice, old Prior) bool {
+	g := r.App.Spec.Mappings[c.Index]
 	m := old.Mapping
+	if c.Family != "" && c.Family != m.Family || c.Protocol != "" && c.Protocol != m.Protocol {
+		return false
+	}
 	if len(g.Protocols) > 0 && !slices.Contains(g.Protocols, api.Protocol(m.Protocol)) {
 		return false
 	}
-	if len(g.IPs) > 0 && !slices.Contains(g.IPs, api.Name(m.TargetAddress)) {
+	if len(g.IPs) > 0 && !hasAddress(g.IPs, m.TargetAddress) {
 		return false
 	}
-	families := g.Families
-	if len(families) == 0 && len(g.IPs) == 0 && r.Policy != nil {
-		families = r.Policy.Families
-	}
-	if len(families) > 0 && !slices.Contains(families, "IPv4") {
+	if !selectedFamily(g, r.Policy, api.Family(m.Family)) {
 		return false
 	}
 	if g.ServicePorts != nil {
@@ -119,7 +121,10 @@ func couldCover(r Request, index int, old Prior) bool {
 		return false
 	}
 	if r.Gateway != nil && old.Group != "" {
-		group := Group(r.Gateway.Spec, g, "IPv4")
+		if ref := groupRef(g, api.Family(m.Family)); ref != nil && *ref != old.Group {
+			return false
+		}
+		group := Group(r.Gateway.Spec, g, api.Family(m.Family))
 		if group.Name != "" && group.Name != old.Group {
 			return false
 		}

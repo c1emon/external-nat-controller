@@ -38,9 +38,19 @@ func (p Profile) Matches(m Mapping) bool {
 func (c Capabilities) Supports(m Mapping) bool {
 	return slices.ContainsFunc(c.Profiles, func(p Profile) bool { return p.Matches(m) })
 }
-func ip(s, family string) bool {
+
+// ParseAddress accepts ordinary IPv4 and IPv6 literals. Mapped addresses
+// and scoped IPv6 addresses cannot identify independent NAT endpoints.
+func ParseAddress(s string) netip.Addr {
 	a, e := netip.ParseAddr(s)
-	return e == nil && a.Zone() == "" && !a.Is4In6() && a.Is4() == (family == "IPv4")
+	if e != nil || a.Zone() != "" || a.Is4In6() {
+		return netip.Addr{}
+	}
+	return a
+}
+func ip(s, family string) bool {
+	a := ParseAddress(s)
+	return a.IsValid() && a.Is4() == (family == "IPv4")
 }
 func profile(f, m, p, a string) bool {
 	return one(f, "IPv4", "IPv6") && one(p, "TCP", "UDP") && (m == "DNAT" && one(a, "Static", "Dynamic") || m == "Firewall" && f == "IPv6" && a == "Direct")

@@ -282,14 +282,18 @@ func nonNull(x any) bool {
 	return true
 }
 
-func Group(s api.NATGatewaySpec, g api.MappingGroup, f api.Family) api.ExternalIPGroup {
-	var explicit *api.GroupName
+func groupRef(g api.MappingGroup, f api.Family) *api.GroupName {
 	if r := g.ExternalIPGroupRefs; r != nil {
-		explicit = r.IPv4
 		if f == "IPv6" {
-			explicit = r.IPv6
+			return r.IPv6
 		}
+		return r.IPv4
 	}
+	return nil
+}
+
+func Group(s api.NATGatewaySpec, g api.MappingGroup, f api.Family) api.ExternalIPGroup {
+	explicit := groupRef(g, f)
 	var out api.ExternalIPGroup
 	for _, v := range s.ExternalIPGroups {
 		if v.Family != f {

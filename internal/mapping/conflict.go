@@ -8,11 +8,11 @@ import (
 )
 
 func collision(a, b gateway.Mapping) bool {
-	return a.Protocol == b.Protocol && (a.ExternalAddress == b.ExternalAddress && a.ExternalPort == b.ExternalPort || a.TargetAddress == b.TargetAddress && a.TargetPort == b.TargetPort)
+	return a.Protocol == b.Protocol && (a.ExternalPort == b.ExternalPort && sameAddress(a.ExternalAddress, b.ExternalAddress) || a.TargetPort == b.TargetPort && sameAddress(a.TargetAddress, b.TargetAddress))
 }
 
 func sameTarget(a, b gateway.Mapping) bool {
-	return a.TargetAddress == b.TargetAddress && a.TargetPort == b.TargetPort && a.Protocol == b.Protocol
+	return a.TargetPort == b.TargetPort && a.Protocol == b.Protocol && sameAddress(a.TargetAddress, b.TargetAddress)
 }
 
 func shareSupported(a, b Candidate, c gateway.Capabilities) bool {
@@ -21,7 +21,7 @@ func shareSupported(a, b Candidate, c gateway.Capabilities) bool {
 		return false
 	}
 	kind := "Combined"
-	if x.ExternalAddress == y.ExternalAddress {
+	if sameAddress(x.ExternalAddress, y.ExternalAddress) {
 		if x.ExternalPort == y.ExternalPort {
 			return false
 		}
@@ -42,8 +42,8 @@ func deviationConflict(d gateway.Deviation, m gateway.Mapping) bool {
 	if d.Withdrawal == "Verified" || d.Protocol != nil && *d.Protocol != m.Protocol {
 		return false
 	}
-	return (d.Address == nil || *d.Address == m.ExternalAddress) && (d.ExternalPort == nil || *d.ExternalPort == m.ExternalPort) ||
-		(d.TargetAddress == nil || *d.TargetAddress == m.TargetAddress) && (d.TargetPort == nil || *d.TargetPort == m.TargetPort)
+	return (d.Address == nil || sameAddress(*d.Address, m.ExternalAddress)) && (d.ExternalPort == nil || *d.ExternalPort == m.ExternalPort) ||
+		(d.TargetAddress == nil || sameAddress(*d.TargetAddress, m.TargetAddress)) && (d.TargetPort == nil || *d.TargetPort == m.TargetPort)
 }
 
 func (in Input) uncertainConflict(v Candidate) bool {
@@ -86,10 +86,10 @@ func (in Input) uncertainConflict(v Candidate) bool {
 			if len(g.Protocols) > 0 && !slices.Contains(g.Protocols, api.Protocol(m.Protocol)) {
 				continue
 			}
-			if len(g.Families) > 0 && !slices.Contains(g.Families, "IPv4") {
+			if !selectedFamily(g, r.Policy, api.Family(m.Family)) {
 				continue
 			}
-			group := Group(in.Gateway.Spec, g, "IPv4")
+			group := Group(in.Gateway.Spec, g, api.Family(m.Family))
 			if group.Name == "" {
 				continue
 			}
@@ -107,10 +107,10 @@ func (in Input) uncertainConflict(v Candidate) bool {
 			if a.Match(in.Gateway.Spec.Policies) == Excluded {
 				continue
 			}
-			if (a.Service == 0 || a.Service == m.TargetPort) && (len(g.IPs) == 0 || slices.Contains(g.IPs, api.Name(m.TargetAddress))) {
+			if (a.Service == 0 || a.Service == m.TargetPort) && (len(g.IPs) == 0 || hasAddress(g.IPs, m.TargetAddress)) {
 				return true
 			}
-			if (a.External == 0 || a.External == m.ExternalPort) && slices.Contains(group.Addresses, api.Name(m.ExternalAddress)) {
+			if (a.External == 0 || a.External == m.ExternalPort) && hasAddress(group.Addresses, m.ExternalAddress) {
 				return true
 			}
 		}

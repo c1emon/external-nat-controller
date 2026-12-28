@@ -144,6 +144,9 @@ func TestCleanupPublication(t *testing.T) {
 					}
 				} else {
 					want := api.Decision{Index: 0, Reason: "Cleaning", Eligible: "False"}
+					if tc == "deleting" || tc == "removed" {
+						want.Family = "IPv4" // explicit IP
+					}
 					if tc == "deleting" {
 						want.Protocol = "TCP"
 					}
@@ -225,7 +228,7 @@ func TestCleaningDoesNotReplaceIndependentResult(t *testing.T) {
 	r.Gateway.Spec.Policies[0].AllowedVIPCIDRs = []api.Name{"192.0.2.2/32"}
 	r.Resolve()
 	s = status()
-	if len(s.Mappings) > 0 || !slices.Equal(s.Decisions, []api.Decision{{Index: 1, Protocol: "TCP", Reason: "Cleaning", Eligible: "False"}}) {
+	if len(s.Mappings) > 0 || !slices.Equal(s.Decisions, []api.Decision{{Index: 1, Family: "IPv4", Protocol: "TCP", Reason: "Cleaning", Eligible: "False"}}) {
 		t.Fatalf("unexpected disclosure during deletion: %v", s.Decisions)
 	}
 }

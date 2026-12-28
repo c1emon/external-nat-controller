@@ -204,7 +204,7 @@ func references(x api.NATMapping, s api.NATGatewaySpec, p *mapping.Policy, move 
 					}
 					a.Mode = "DNAT"
 				}
-				if !a.VIP.IsValid() && !move {
+				if !move && mapping.EntryMode(s, a.VIP) != "DNAT" {
 					continue
 				}
 			}

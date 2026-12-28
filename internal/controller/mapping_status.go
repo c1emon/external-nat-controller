@@ -85,7 +85,7 @@ func inactiveStatus(r mapping.Request, reason string, rec *record) api.NATMappin
 	if r.Reason == "" && (reason == "Withdrawn" || reason == "Cleaning") {
 		for _, ch := range r.Choices {
 			if cleaningChoice(r, ch, rec) {
-				s.Decisions = append(s.Decisions, api.Decision{Index: int32(ch.Index), Protocol: ch.Protocol, Reason: "Cleaning", Eligible: "False"})
+				s.Decisions = append(s.Decisions, api.Decision{Index: int32(ch.Index), Family: ch.Family, Protocol: ch.Protocol, Reason: "Cleaning", Eligible: "False"})
 			}
 		}
 	}
@@ -187,7 +187,7 @@ func (e *Engine) results(ctx context.Context, r mapping.Request, plans []mapping
 				continue
 			}
 			decision.Reason = "LocalDenied"
-		case "Conflict", "Withdrawn", "Duplicate", "UnsupportedProfile":
+		case "Conflict", "Withdrawn", "Duplicate", "UnsupportedProfile", "UnsupportedFeature", "NoMatchingMode":
 			decision.Eligible = "False"
 			continue
 		}

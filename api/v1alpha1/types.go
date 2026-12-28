@@ -165,6 +165,7 @@ type ActionEntry struct {
 }
 
 type Decision struct {
+	Family          string `json:"family,omitempty"`
 	Protocol        string `json:"protocol,omitempty"`
 	ReservationMode string `json:"reservationMode,omitempty"`
 	DesiredMode     string `json:"desiredMode,omitempty"`

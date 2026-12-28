@@ -21,6 +21,7 @@ func (a *planner) collectCandidates() {
 func (a *planner) planChoice(r Request, choice Choice) Plan {
 	p := a.in.base(r)
 	p.Index = choice.Index
+	p.decisionFamily = choice.Family
 	p.decisionProtocol = choice.Protocol
 	// A choice varies only the target VIP. Missing support is local to
 	// this profile and never revokes an existing declaration.
@@ -104,7 +105,7 @@ func (a *planner) heldConflict(p *Plan) string {
 	// collisions with the selected candidate block it here.
 	priorDeps := len(p.Depends)
 	for _, h := range a.held {
-		if !a.cleaning[h.Mapping.MappingID] || h.Owner.MappingUID != c.Owner.MappingUID || h.Mapping.Protocol != c.Mapping.Protocol {
+		if !a.cleaning[h.Mapping.MappingID] || h.Owner.MappingUID != c.Owner.MappingUID || h.Mapping.Protocol != c.Mapping.Protocol || h.Mapping.Family != c.Mapping.Family {
 			continue
 		}
 		if collision(h.Mapping, c.Mapping) || h.Mapping.ExternalPort == c.Mapping.ExternalPort && h.Mapping.TargetPort == c.Mapping.TargetPort {

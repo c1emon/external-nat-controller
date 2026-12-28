@@ -17,8 +17,10 @@ type Candidate struct {
 	Group       api.GroupName
 }
 type Choice struct {
-	Index    int
-	Protocol string // Public when requested explicitly or locally authorized.
+	Index int
+	// Only explicit selectors and locally authorized candidates are public.
+	Family   string
+	Protocol string
 	Options  []Candidate
 	Reason   string
 	Count    int
@@ -35,7 +37,7 @@ type missingVIP struct {
 
 func (c Choice) MissingTarget(g *api.NATGateway, old Candidate) bool {
 	x := c.missing
-	if x == nil || g == nil || x.owner != old.Owner || x.externalAddress != old.Mapping.ExternalAddress || string(g.Spec.Interface) != old.Mapping.Interface {
+	if x == nil || g == nil || x.owner != old.Owner || !sameAddress(x.externalAddress, old.Mapping.ExternalAddress) || string(g.Spec.Interface) != old.Mapping.Interface {
 		return false
 	}
 	a, m := x.access, old.Mapping
@@ -44,7 +46,7 @@ func (c Choice) MissingTarget(g *api.NATGateway, old Candidate) bool {
 		return false
 	}
 	a.VIP = vip
-	return a.Match(g.Spec.Policies) == Allowed
+	return EntryMode(g.Spec, vip) == m.Mode && a.Match(g.Spec.Policies) == Allowed
 }
 
 type Request struct {
@@ -99,8 +101,8 @@ func (r *Request) Resolve() {
 	budget := MaxChoices
 	errors := map[portErrorKey]bool{}
 	for _, entry := range r.Service.Status.LoadBalancer.Ingress {
-		ip, err := netip.ParseAddr(entry.IP)
-		if err != nil || !ip.Is4() {
+		ip := gateway.ParseAddress(entry.IP)
+		if !ip.IsValid() {
 			continue
 		}
 		for _, port := range entry.Ports {
@@ -171,13 +173,16 @@ func (r *Request) Resolve() {
 				add("MissingPort")
 				continue
 			}
-			one := func(ip netip.Addr) {
+			one := func(f api.Family, ip netip.Addr) {
 				if budget < 0 {
 					return
 				}
-				c := r.resolveIPv4(g, ip, port, external, string(proto), errors, &budget)
+				c := r.resolveTarget(g, f, ip, port, external, string(proto), errors, &budget)
 				c.Index = i
 				c.Protocol = explicit
+				if len(g.Families)+len(g.IPs) > 0 || len(c.Options) > 0 {
+					c.Family = string(f)
+				}
 				if len(c.Options) > 0 {
 					c.Protocol = string(proto)
 				}
@@ -185,12 +190,8 @@ func (r *Request) Resolve() {
 			}
 			if len(g.IPs) > 0 {
 				for _, v := range g.IPs {
-					ip, _ := netip.ParseAddr(string(v))
-					if ip.Is4() {
-						one(ip)
-					} else {
-						add("UnsupportedFeature")
-					}
+					ip := gateway.ParseAddress(string(v))
+					one(family(ip), ip)
 				}
 				continue
 			}
@@ -203,11 +204,7 @@ func (r *Request) Resolve() {
 				families = r.Policy.Families
 			}
 			for _, f := range families {
-				if f == "IPv4" {
-					one(netip.Addr{})
-				} else {
-					add("UnsupportedFeature")
-				}
+				one(f, netip.Addr{})
 			}
 		}
 		if budget < 0 {
@@ -218,15 +215,14 @@ func (r *Request) Resolve() {
 		}
 	}
 }
-func (r Request) resolveIPv4(g api.MappingGroup, want netip.Addr, port, external uint16, protocol string, portErrors map[portErrorKey]bool, budget *int) Choice {
+func (r Request) resolveTarget(g api.MappingGroup, f api.Family, want netip.Addr, port, external uint16, protocol string, portErrors map[portErrorKey]bool, budget *int) Choice {
 	c := Choice{Count: 1, Reason: "WaitingVIP"}
 	gw, svc := r.Gateway, r.Service
-	group := Group(gw.Spec, g, "IPv4")
-	if group.Name == "" {
-		c.Reason = "WaitingGroup"
-		return c
-	}
+	group := Group(gw.Spec, g, f)
 	a := Access{Namespace: r.App.Namespace, Group: string(group.Name), Protocol: protocol, Mode: "DNAT", Service: port, External: external}
+	if ref := groupRef(g, f); ref != nil {
+		a.Group = string(*ref)
+	}
 	owner := Owner{MappingUID: string(r.App.UID), GatewayUID: string(gw.UID), ServiceUID: string(svc.UID)}
 	if svc.Spec.LoadBalancerClass != nil {
 		owner.Class = *svc.Spec.LoadBalancerClass
@@ -239,14 +235,33 @@ func (r Request) resolveIPv4(g api.MappingGroup, want netip.Addr, port, external
 	reservation := r.Policy.ReservationMode(owner.Class)
 	seen := map[netip.Addr]bool{}
 	for _, in := range svc.Status.LoadBalancer.Ingress {
-		ip, e := netip.ParseAddr(in.IP)
-		if e != nil || !ip.Is4() || want.IsValid() && want != ip || seen[ip] {
+		ip := gateway.ParseAddress(in.IP)
+		if !ip.IsValid() || family(ip) != f || want.IsValid() && want != ip || seen[ip] {
 			continue
 		}
 		seen[ip] = true
 		a.VIP = ip
-		if a.Match(gw.Spec.Policies) != Allowed {
-			c.Reason = "Denied"
+		// A denied candidate must not disclose VIP-derived mode details.
+		if mode := EntryMode(gw.Spec, ip); mode != "DNAT" {
+			firewall := a
+			firewall.Mode, firewall.Group = "Firewall", ""
+			switch {
+			case mode == "Firewall" && firewall.Match(gw.Spec.Policies) == Allowed:
+				c.Reason = "UnsupportedFeature"
+			case mode == "" && (a.Match(gw.Spec.Policies) == Allowed || firewall.Match(gw.Spec.Policies) == Allowed):
+				c.Reason = "NoMatchingMode"
+			case c.Reason == "WaitingVIP":
+				c.Reason = "Denied"
+			}
+			continue
+		}
+		if access := a.Match(gw.Spec.Policies); access != Allowed || group.Name == "" {
+			if access != Excluded && group.Name == "" {
+				c.Reason = "WaitingGroup"
+			}
+			if c.Reason == "WaitingVIP" {
+				c.Reason = "Denied"
+			}
 			continue
 		}
 		if group.Mode == "Dynamic" || len(group.Addresses) != 1 {
@@ -258,7 +273,7 @@ func (r Request) resolveIPv4(g api.MappingGroup, want netip.Addr, port, external
 		if *budget < 0 {
 			return Choice{Reason: "CapacityExceeded"}
 		}
-		item, err := Identify(owner, gateway.Mapping{Interface: string(gw.Spec.Interface), Family: "IPv4", Mode: "DNAT", Protocol: protocol, AddressType: "Static", ExternalAddress: string(group.Addresses[0]), ExternalPort: external, TargetAddress: ip.String(), TargetPort: port})
+		item, err := Identify(owner, gateway.Mapping{Interface: string(gw.Spec.Interface), Family: string(f), Mode: "DNAT", Protocol: protocol, AddressType: "Static", ExternalAddress: string(group.Addresses[0]), ExternalPort: external, TargetAddress: ip.String(), TargetPort: port})
 		if err != nil {
 			c.Reason = "IdentityUnknown"
 			return c

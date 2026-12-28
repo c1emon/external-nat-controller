@@ -40,7 +40,7 @@ func (c *cycle) publicReviews(s *api.NATMappingStatus, q mapping.Request) {
 		m := v.Mapping
 		ip, err := netip.ParseAddr(m.TargetAddress)
 		access := mapping.Access{Namespace: q.App.Namespace, Mode: m.Mode, Protocol: m.Protocol, Group: string(v.Group), VIP: ip, External: m.ExternalPort, Service: m.TargetPort}
-		if err != nil || access.Match(g.Spec.Policies) != mapping.Allowed {
+		if err != nil || mapping.EntryMode(g.Spec, ip) != m.Mode || access.Match(g.Spec.Policies) != mapping.Allowed {
 			continue
 		}
 		s.CleanupReviews = append(s.CleanupReviews, api.CleanupReview{

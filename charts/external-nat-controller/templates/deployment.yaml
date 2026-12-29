@@ -1,0 +1,73 @@
+{{- if .Values.webhook.url }}
+{{- if ne .Values.gateway "" }}
+{{- fail "set --gateway on the VM and leave the Chart gateway empty" }}
+{{- end }}
+{{- else }}
+{{- $gateway := .Values.gateway }}
+{{- if or (not (kindIs "string" $gateway)) (gt (len $gateway) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $gateway)) }}
+{{- fail "gateway must explicitly name one NATGateway (DNS subdomain)" }}
+{{- end }}
+{{- if not (has (toString .Values.replicaCount) (list "1" "2")) }}
+{{- fail "replicaCount must be 1 or 2" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: external-nat-controller
+  namespace: {{ .Release.Namespace | quote }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: external-nat-controller
+      app.kubernetes.io/instance: {{ .Release.Name | quote }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: external-nat-controller
+        app.kubernetes.io/instance: {{ .Release.Name | quote }}
+    spec:
+      serviceAccountName: external-nat-controller
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: controller
+          image: {{ printf "%s:%s" (required "missing image.repository" .Values.image.repository) (required "missing image.tag" .Values.image.tag | toString) | quote }}
+          command: ["/controller"]
+          args:
+            - {{ printf "--namespace=%s" .Release.Namespace | quote }}
+            - {{ printf "--gateway=%s" $gateway | quote }}
+            - {{ printf "--controller-user=%s" (include "nat.user" .) | quote }}
+            - --claim-access={{ .Values.claimAccess }}
+            - --cert-dir=/etc/external-nat/tls
+          ports:
+            - name: webhook
+              containerPort: 9443
+            - name: health
+              containerPort: 8081
+          readinessProbe:
+            timeoutSeconds: 6
+            httpGet:
+              path: /readyz
+              port: 8081
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tls
+              mountPath: /etc/external-nat/tls
+              readOnly: true
+      volumes:
+        - name: tls
+          secret:
+            secretName: external-nat-webhook-tls
+            defaultMode: 0440
+{{- end }}

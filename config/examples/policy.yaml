@@ -1,0 +1,2 @@
+# Initial policy only. No VIP class is authorized until explicitly configured.
+defaultFamilies: [IPv4]

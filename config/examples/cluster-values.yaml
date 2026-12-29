@@ -1,0 +1,4 @@
+# Replace with the exact NATGateway name. This selects a real device.
+gateway: edge
+# Uses the chart defaults: two replicas, cert-manager, no Claim access.
+# Set image.tag to the build you have installed. Review policy before use.

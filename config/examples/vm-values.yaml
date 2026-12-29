@@ -1,0 +1,6 @@
+# Must match CONTROLLER_USER in the systemd environment and kubeconfig.
+controllerUser: external-nat-vm
+webhook:
+  # Replace with an HTTPS origin reachable by the API server.
+  url: https://admission.example.test:9443
+# Select the gateway in controller.env on each VM, not in these values.

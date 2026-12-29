@@ -191,6 +191,15 @@ Manager 测试从 `NewManager → Wire → Run` 进入，通过取消上下文�
 
 Service、cert-manager 与可选 Claim 权限在此阶段验证模板渲染。未通过真实集群 Service、VM 网络、签发器或真实设备验证，保留至 M5A。参见[准入状态](operations.md#准入状态和故障处置)和[轮换手册](webhook-tls.md)。
 
+## C7.4 本地验证结果
+
+使用本机 Helm 和 Kubernetes 1.37.0 envtest。运行 Go 单测、竞态单测、vet、构建和安装、准入、证书相关的定向竞态集成测试。范围见[安装手册](install.md)。
+
+- 集群内和 VM 示例均通过 lint。比较完整清单、拆分清单与同版 Chart 含 CRD 的渲染对象，确认只有三个自有 CRD。缺少显式网关时渲染失败，保留上次文件。检查单副本、默认双副本、两种身份、Claim 开关、自备证书、只读目录及就绪探针。
+- 在隔离 API Server 上应用、更新、删除并重建渲染资源。已有源策略、快照、NATMapping 和代表未决日志的占位 Secret 的 UID 与资源版本不变。此项未启动业务调谐，也未执行真实 Helm release 生命周期或跨版本 CRD 迁移。
+- 构建 Linux amd64 和 arm64 静态程序。仅在本地 Linux arm64 容器验证镜像入口、UID/GID 65532、CA 包和断网只读条件下的帮助命令。VM 单元通过本地参数检查和临时根目录下的 systemd-analyze 静态检查，未引导 VM。
+- 未执行全量 integration、实际部署、私钥分发、CA 外部连接或实机验证。双架构发行制品及真实安装、升级和恢复仍待后续验收。
+
 ## 目标网关接入
 
 

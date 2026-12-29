@@ -1,4 +1,13 @@
 {{- define "nat.user" -}}
+{{- if hasKey .Values "policy" -}}
+{{- fail "remove policy from Chart values and manage the external-nat-policy ConfigMap separately" -}}
+{{- end -}}
+{{- if not (and (kindIs "string" .Values.webhook.url) (kindIs "string" .Values.controllerUser)) -}}
+{{- fail "webhook.url and controllerUser must be strings" -}}
+{{- end -}}
+{{- if and (not .Values.webhook.url) .Values.controllerUser -}}
+{{- fail "controllerUser is only configurable with webhook.url" -}}
+{{- end -}}
 {{- if not (and (kindIs "bool" .Values.claimAccess) (kindIs "bool" .Values.webhook.certManager.enabled)) -}}
 {{- fail "claimAccess and webhook.certManager.enabled must be booleans" -}}
 {{- end -}}
@@ -9,8 +18,13 @@
 {{- if or (eq $user "system:anonymous") (ne $user (trim $user)) -}}
 {{- fail "invalid controllerUser" -}}
 {{- end -}}
-{{- if and (or .Values.claimAccess (hasPrefix "system:serviceaccount:" $user)) (not (regexMatch "^system:serviceaccount:[a-z0-9][-a-z0-9]*:[a-z0-9][-a-z0-9.]*$" $user)) -}}
+{{- if or .Values.claimAccess (hasPrefix "system:serviceaccount:" $user) -}}
+{{- $parts := splitList ":" $user -}}
+{{- $label := "[a-z0-9]([-a-z0-9]*[a-z0-9])?" -}}
+{{- $pattern := printf "^system:serviceaccount:%s:%s([.]%s)*$" $label $label $label -}}
+{{- if or (not (regexMatch $pattern $user)) (gt (len (index $parts 2)) 63) (gt (len (index $parts 3)) 253) -}}
 {{- fail "expected a ServiceAccount username" -}}
+{{- end -}}
 {{- end -}}
 {{- $user -}}
 {{- end -}}

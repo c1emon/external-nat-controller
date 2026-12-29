@@ -1,0 +1,29 @@
+[Unit]
+Description=External NAT Controller
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=external-nat
+Group=external-nat
+EnvironmentFile=/etc/external-nat/controller.env
+Environment=KUBECONFIG=/etc/external-nat/kubeconfig
+ExecStart=/usr/local/bin/controller \
+    --namespace=${NAMESPACE} \
+    --gateway=${GATEWAY} \
+    --controller-user=${CONTROLLER_USER} \
+    --claim-access=${CLAIM_ACCESS} \
+    --cert-dir=/etc/external-nat/tls \
+    --health-address=127.0.0.1:8081
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=90s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

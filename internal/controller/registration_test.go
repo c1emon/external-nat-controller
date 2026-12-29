@@ -29,7 +29,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 )
 
-func renderRegistration(t *testing.T, args ...string) []*unstructured.Unstructured {
+type chartObjects []*unstructured.Unstructured
+
+func renderRegistration(t *testing.T, args ...string) chartObjects {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), "helm", append([]string{"template", "nat", "../../charts/external-nat-controller", "--namespace", "default"}, args...)...)
 	data, err := cmd.Output()
@@ -37,16 +39,23 @@ func renderRegistration(t *testing.T, args ...string) []*unstructured.Unstructur
 		t.Fatalf("helm template: %.500s", e.Stderr)
 	}
 	must(t, err)
+	return decodeChart(t, data)
+}
+
+func decodeChart(t *testing.T, data []byte) chartObjects {
+	t.Helper()
 	decoder := yaml.NewYAMLOrJSONDecoder(bytes.NewReader(data), 4096)
-	var objects []*unstructured.Unstructured
+	var objects chartObjects
 	for {
-		obj := new(unstructured.Unstructured)
-		if err := decoder.Decode(obj); err == io.EOF {
+		var obj map[string]any
+		if err := decoder.Decode(&obj); err == io.EOF {
 			return objects
 		} else {
 			must(t, err)
 		}
-		objects = append(objects, obj)
+		if obj != nil {
+			objects = append(objects, &unstructured.Unstructured{Object: obj})
+		}
 	}
 }
 
@@ -165,62 +174,65 @@ func TestRegistrationPermissionsAndExemptions(t *testing.T) {
 	must(t, user.Update(ctx, mark))
 }
 
-func TestRegistrationRendering(t *testing.T) {
-	find := func(objects []*unstructured.Unstructured, kind, name string) *unstructured.Unstructured {
-		t.Helper()
-		for _, o := range objects {
-			if o.GetKind() == kind && o.GetName() == name {
-				return o
-			}
+func (objects chartObjects) find(t *testing.T, kind, name string) *unstructured.Unstructured {
+	t.Helper()
+	for _, o := range objects {
+		if o.GetKind() == kind && o.GetName() == name {
+			return o
 		}
-		t.Fatalf("missing %s %s", kind, name)
-		return nil
 	}
-	defaults := renderRegistration(t)
-	numeric := renderRegistration(t, "--namespace", "123")
-	if find(numeric, "Service", "external-nat-webhook").GetNamespace() != "123" {
+	t.Fatalf("missing %s %s", kind, name)
+	return nil
+}
+
+func TestRegistrationRendering(t *testing.T) {
+	defaults := renderRegistration(t, "--set-string", "gateway=edge")
+	numeric := renderRegistration(t, "--set-string", "gateway=edge", "--namespace", "123")
+	if numeric.find(t, "Service", "external-nat-webhook").GetNamespace() != "123" {
 		t.Fatal("namespace must remain a string")
 	}
-	find(defaults, "ServiceAccount", "external-nat-controller")
-	svc := find(defaults, "Service", "external-nat-webhook")
+	defaults.find(t, "ServiceAccount", "external-nat-controller")
+	svc := defaults.find(t, "Service", "external-nat-webhook")
 	if publish, _, _ := unstructured.NestedBool(svc.Object, "spec", "publishNotReadyAddresses"); !publish {
 		t.Fatal("webhook Service depends on readiness")
 	}
-	cert := find(defaults, "Certificate", "external-nat-webhook-tls")
+	cert := defaults.find(t, "Certificate", "external-nat-webhook-tls")
 	if dns, _, _ := unstructured.NestedStringSlice(cert.Object, "spec", "dnsNames"); len(dns) != 1 || dns[0] != "external-nat-webhook.default.svc" {
 		t.Fatal("incorrect Service DNS")
 	}
-	hook := find(defaults, "ValidatingWebhookConfiguration", "external-nat-webhook")
+	hook := defaults.find(t, "ValidatingWebhookConfiguration", "external-nat-webhook")
 	var cfg registration.ValidatingWebhookConfiguration
 	must(t, runtime.DefaultUnstructuredConverter.FromUnstructured(hook.Object, &cfg))
 	ref := cfg.Webhooks[0].ClientConfig.Service
 	if ref == nil || ref.Name != svc.GetName() || ref.Namespace != svc.GetNamespace() || *ref.Path != "/validate" || cfg.Annotations["cert-manager.io/inject-ca-from"] != "default/"+cert.GetName() {
 		t.Fatal("Service or CA mismatch")
 	}
-	claims := renderRegistration(t, "--set", "claimAccess=true")
-	find(claims, "ClusterRole", "external-nat-claim-consumer")
-	find(claims, "ClusterRoleBinding", "external-nat-claim-consumer")
 	vm := renderRegistration(t, "--set", "controllerUser=nat-vm,webhook.url=https://nat.example.org:9443")
-	cert = find(vm, "Certificate", "external-nat-webhook-tls")
+	cert = vm.find(t, "Certificate", "external-nat-webhook-tls")
 	if dns, _, _ := unstructured.NestedStringSlice(cert.Object, "spec", "dnsNames"); len(dns) != 1 || dns[0] != "nat.example.org" {
 		t.Fatal("incorrect VM SAN")
 	}
-	binding := find(vm, "ClusterRoleBinding", "external-nat-controller")
-	subjects, _, _ := unstructured.NestedSlice(binding.Object, "subjects")
-	if len(subjects) != 1 || subjects[0].(map[string]any)["kind"] != "User" || subjects[0].(map[string]any)["name"] != "nat-vm" {
-		t.Fatal("VM identity mismatch")
-	}
 	for _, flags := range []string{
-		"controllerUser=nat-vm,claimAccess=true",
+		"", "gateway=*", "gateway=edge,replicaCount=0", "gateway=edge,replicaCount=3",
+		"gateway=edge,controllerUser=nat-vm",
+		"gateway=edge,controllerUser=nat-vm,webhook.url=https://nat.example.org",
+		"gateway=edge,policy.defaultFamilies[0]=IPv4",
+		"webhook.url=https://nat.example.org,controllerUser=system:serviceaccount:nat-:agent,claimAccess=true",
+		"webhook.url=https://nat.example.org,controllerUser=system:serviceaccount:nat:bad..name,claimAccess=true",
+		"webhook.url=https://nat.example.org,controllerUser=nat-vm,claimAccess=true",
 		"webhook.url=https://nat.example.org",
 		"controllerUser=nat-vm,webhook.url=http://nat.example.org",
 		"controllerUser=nat-vm,webhook.url=https://nat.example.org:0",
 		"controllerUser=nat-vm,webhook.url=https://nat.example.org:65536",
-		"webhook.certManager.enabled=false",
-		"webhook.caBundle=untrusted",
-		"webhook.certManager.enabled=false,webhook.caBundle=invalid",
+		"gateway=edge,webhook.certManager.enabled=false",
+		"gateway=edge,webhook.caBundle=untrusted",
+		"gateway=edge,webhook.certManager.enabled=false,webhook.caBundle=invalid",
 	} {
-		if err := exec.CommandContext(t.Context(), "helm", "template", "nat", "../../charts/external-nat-controller", "--set", flags).Run(); err == nil {
+		args := []string{"template", "nat", "../../charts/external-nat-controller"}
+		if flags != "" {
+			args = append(args, "--set", flags)
+		}
+		if err := exec.CommandContext(t.Context(), "helm", args...).Run(); err == nil {
 			t.Errorf("accepted invalid options %q", flags)
 		}
 	}

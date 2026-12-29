@@ -2,7 +2,7 @@
 
 [需求总览](requirements.md) · [验收场景](acceptance.md)
 
-**实现范围。** 下文保留完整部署和运维方案。首版仅联合交付单网关 OPNsense 与 Controller，部署方式、主备和 CLI 范围见 [C7.1 交付设计](c7-design.md)。C7.3 已提供三个 NAT CRD、准入注册、证书和 RBAC 模板。当前 Chart 尚缺 Deployment、策略和配套安装流程，直接安装可能令受保护操作无法执行。完整安装与升级留给 C7.4，CLI 留给 C7.5。
+**实现范围。** 下文保留完整部署和运维方案。首版仅联合交付单网关 OPNsense 与 Controller，部署方式、主备和 CLI 范围见 [C7.1 交付设计](c7-design.md)。C7.4 已提供[安装、升级与重装流程](install.md)，包括集群内和 VM 配置。当前仅完成本地验证，CLI 留给 C7.5。
 
 ## 控制器部署方式
 
@@ -35,9 +35,9 @@ VM 通过 `KUBECONFIG` 指向目标集群配置，按实际认证用户名设置
 
 ## 集群内安装与发布
 
-**集群内部署方案包含 Helm Chart 和原生 Kubernetes YAML。** 仓库只维护一套 Chart 模板。每次发布从同版本 Chart 按默认配置渲染原生 YAML，供 `kubectl apply` 或 GitOps 使用。需要自定义配置时，可通过 Helm values 调整。
+**集群内部署方案包含 Helm Chart 和原生 Kubernetes YAML。** 仓库只维护一套 Chart 模板。每次发布从同版本 Chart 按显式选择的网关和同版默认值渲染原生 YAML，供 `kubectl apply` 或 GitOps 使用。需要自定义配置时，可通过 Helm values 调整。
 
-按[新版接入设计](claim-design.md)，主 Chart 的 `crds/` 目录统一维护 `NATGateway`、`NATMapping` 和 `NATGatewayAction` 三个自有 CRD。每次发布从该目录生成独立的 `crds.yaml`。RBAC、策略 ConfigMap、Deployment、准入 Service 和 `ValidatingWebhookConfiguration` 由 Chart 模板渲染。协作所需的 Claim CRD、准入策略和 Binding 由 LB 提供，集群管理员统一维护。先完成[切换核查](claim-design.md#切换与待协调)，NAT 不覆盖或卸载共享资源。
+按[新版接入设计](claim-design.md)，主 Chart 的 `crds/` 目录统一维护 `NATGateway`、`NATMapping` 和 `NATGatewayAction` 三个自有 CRD。每次发布从该目录生成独立的 `crds.yaml`。源策略 ConfigMap 由管理员独立维护，快照仅在全新环境创建一次。RBAC、Deployment、准入 Service 和 `ValidatingWebhookConfiguration` 由 Chart 模板渲染。协作所需的 Claim CRD、准入策略和 Binding 由 LB 提供，集群管理员统一维护。先完成[切换核查](claim-design.md#切换与待协调)，NAT 不覆盖或卸载共享资源。
 
 - **Helm 首次安装**时，由主 Chart [自动安装缺失的 CRD](https://helm.sh/docs/chart_best_practices/custom_resource_definitions/)，跳过已有的 CRD。
 - **原生 YAML 首次安装**时，使用含 CRD 的完整清单，按 CRD、等待 Established、其余资源的顺序应用。也可先用同版 `crds.yaml` 单独安装 CRD。
@@ -45,11 +45,11 @@ VM 通过 `KUBECONFIG` 指向目标集群配置，按实际认证用户名设置
 
 ## 集群外 VM 安装与运行
 
-集群外 VM 部署提供以下内容。
+按[集群侧步骤](install.md)和 [VM 安装说明](../deploy/vm/README.md)配置以下内容。
 
 - 控制器二进制。
 - 配置示例，演示如何指定 kubeconfig 文件路径和目标集群中的控制器命名空间。实际凭据由管理员提供。
-- Kubernetes 资源清单，复用同版本的 `crds.yaml`，从主 Chart 渲染策略 ConfigMap、必要的 RBAC 资源及指向 VM 的准入配置。权限绑定应与 kubeconfig 使用的身份匹配。VM 部署清单不创建 Deployment。
+- Kubernetes 资源清单，复用同版本的 `crds.yaml`，从主 Chart 渲染必要的 RBAC 资源及指向 VM 的准入配置。权限绑定应与 kubeconfig 使用的身份匹配。VM 部署清单不创建 Deployment。
 - systemd 服务示例，演示如何加载配置、启用开机自启和异常退出后自动重启。
 
 ## 网关准入校验

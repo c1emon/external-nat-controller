@@ -1,5 +1,12 @@
-# Empty creates external-nat-controller in the release namespace. For a VM,
-# specify the actual kubeconfig username (including the full SA prefix).
+# Required for the Deployment. A VM selects its gateway at process startup.
+gateway: ""
+replicaCount: 2
+image:
+  repository: ghcr.io/c1emon/external-nat-controller
+  tag: dev
+
+# VM only. Specify the actual kubeconfig username (including the full SA
+# prefix). In-cluster installs use the dedicated release-namespace SA.
 controllerUser: ""
 claimAccess: false
 

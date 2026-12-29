@@ -51,7 +51,7 @@ func (l *pairLab) cancelUnsubmitted(g *api.NATGateway, b *claimBarrier) {
 			}
 			var x VIPReservationClaim
 			must(l.T, l.k.Get(l.ctx, client.ObjectKey{Name: endpointName(v.Candidate)}, &x))
-			if old.id != "" && (old.id != id || old.journalUID != r.UID || x.UID != old.claim.UID || !x.Spec.equal(old.claim.Spec)) {
+			if old.id != "" && (old.id != id || old.journalUID != r.UID || x.UID != old.claim.UID || !x.Spec.Equal(old.claim.Spec)) {
 				l.Fatal("changed binding before cancellation")
 			}
 			if v.Creating || !v.matchesClaim(&x) || !claimConfirmed(&x, result) || v.Invalidated != (result == "Invalidated") {

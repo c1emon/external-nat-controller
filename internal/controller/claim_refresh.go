@@ -3,12 +3,14 @@ package controller
 import (
 	"context"
 	"log/slog"
+
+	"external-nat.clemon.icu/controller/internal/claim"
 )
 
 // One immutable read per endpoint for this scan only. Never use this
 // observation to authorize device writes, renewal, release or deletion.
 type claimObservation struct {
-	claim             *VIPReservationClaim
+	claim             *claim.VIPReservationClaim
 	takeoverAttempted bool
 }
 
@@ -63,7 +65,7 @@ func (e *Engine) refreshClaims(ctx context.Context, db inventory) error {
 
 func (e *Engine) bindClaim(ctx context.Context, r *record, v *responsibility, obs *claimObservation) error {
 	x := obs.claim
-	if !e.ownsClaim(x) || v.Requester != e.Controller || !x.hasOnlyNATFinalizer() || !e.claimReady(ctx, inventory{r.AppUID: r}) {
+	if !e.ownsClaim(x) || v.Requester != e.Controller || !onlyClaimFinalizer(x) || !e.claimReady(ctx, inventory{r.AppUID: r}) {
 		return nil
 	}
 	if v.observeClaimIdentity(x, r.Gateway) {
@@ -95,7 +97,7 @@ func (e *Engine) renewClaim(ctx context.Context, r *record, v *responsibility, r
 	x, err := e.lookupClaim(ctx, v.Candidate)
 	if err != nil || !e.ownsClaim(x) || !v.readyForRenewal() || v.Requester != e.Controller ||
 		!e.canReserve(ctx, v.Candidate, v.Service) || x.DeletionTimestamp != nil || releasing(x) ||
-		x.Annotations[termKey] != e.writer.term || !x.hasOnlyNATFinalizer() || string(x.UID) != v.ReservationUID {
+		x.Annotations[termKey] != e.writer.term || !onlyClaimFinalizer(x) || string(x.UID) != v.ReservationUID {
 		return nil
 	}
 	if x.Spec.RequestID == v.RequestID {

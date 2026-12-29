@@ -10,6 +10,7 @@ import (
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	check "external-nat.clemon.icu/controller/internal/admission"
 	"external-nat.clemon.icu/controller/internal/mapping"
+
 	v1 "k8s.io/api/admission/v1"
 	core "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -27,7 +28,7 @@ func endpointAvailable(ctx context.Context, r client.Reader, g *api.NATGateway) 
 		return false, err
 	}
 	for _, other := range list.Items {
-		if other.Name != g.Name && Endpoint(g.Spec) == Endpoint(other.Spec) {
+		if other.Name != g.Name && g.Spec.Endpoint() == other.Spec.Endpoint() {
 			return false, nil
 		}
 	}
@@ -70,7 +71,7 @@ func (e *Engine) protectAdmission(ctx context.Context, r admission.Request) bool
 		return false
 	}
 	move := del || connection(n.Spec) != connection(old.Spec)
-	if !del && Endpoint(old.Spec) != Endpoint(n.Spec) && !unique(ctx, e.Reader, &n) {
+	if !del && old.Spec.Endpoint() != n.Spec.Endpoint() && !unique(ctx, e.Reader, &n) {
 		return false
 	}
 	s := old.Status

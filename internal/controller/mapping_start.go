@@ -5,12 +5,14 @@ import (
 	"slices"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	"external-nat.clemon.icu/controller/internal/claim"
+
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const finalizer = "external-nat.clemon.icu/protection"
-const termKey = "external-nat.clemon.icu/term"
+const termKey = claim.TermAnnotation
 const releaseKey = "external-nat.clemon.icu/release"
 
 func hasNATFinalizer(a client.Object) bool { return slices.Contains(a.GetFinalizers(), finalizer) }

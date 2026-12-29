@@ -6,6 +6,7 @@ import (
 	"time"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	"external-nat.clemon.icu/controller/internal/claim"
 	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/mapping"
 
@@ -147,7 +148,7 @@ func (c *cycle) retirementDrained(ctx context.Context, g *api.NATGateway) (bool,
 		return false, nil
 	}
 	var actions api.NATGatewayActionList
-	var reservations VIPReservationClaimList
+	var reservations claim.VIPReservationClaimList
 	if !c.claimReady(ctx, c.db) {
 		return false, errSync
 	}

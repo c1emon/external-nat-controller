@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
-	"external-nat.clemon.icu/controller/internal/controller"
+
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -31,7 +31,7 @@ func gatewayAction(ctx context.Context, c client.Client, o options) (api.NATGate
 		if ip, err := netip.ParseAddr(host); (err != nil || ip.Zone() != "") && len(validation.IsDNS1123Subdomain(host)) != 0 {
 			return spec, "", problem("网关接入点无效")
 		}
-		fmt.Fprintf(&prompt, "管理接入点 %q\n", controller.Endpoint(g.Spec))
+		fmt.Fprintf(&prompt, "管理接入点 %q\n", g.Spec.Endpoint())
 	}
 	switch o.verb {
 	case "confirm-capabilities":

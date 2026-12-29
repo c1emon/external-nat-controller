@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 
+	"external-nat.clemon.icu/controller/internal/claim"
+
 	auth "k8s.io/api/authentication/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -28,7 +30,7 @@ func (o Options) verifyStartup(m ctrl.Manager) error {
 		return StartupError("invalid managed gateway or controller namespace")
 	}
 	if o.Controller == "" || strings.TrimSpace(o.Controller) != o.Controller || o.Controller == "system:anonymous" ||
-		o.ClaimAccess && !(&Store{Controller: o.Controller}).validController() {
+		o.ClaimAccess && !claim.ValidRequester(o.Controller) {
 		return StartupError("invalid controller username (Claim access requires a ServiceAccount)")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

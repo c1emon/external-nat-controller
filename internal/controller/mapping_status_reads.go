@@ -4,6 +4,7 @@ import (
 	"context"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	"external-nat.clemon.icu/controller/internal/claim"
 	"external-nat.clemon.icu/controller/internal/mapping"
 )
 
@@ -16,7 +17,7 @@ type statusReads struct {
 }
 
 type statusClaim struct {
-	claim *VIPReservationClaim
+	claim *claim.VIPReservationClaim
 	err   error
 }
 
@@ -122,7 +123,7 @@ func (s *statusReads) addition(ctx context.Context, e *Engine, r mapping.Request
 	return reservationStatus{}
 }
 
-func (s *statusReads) lookup(ctx context.Context, e *Engine, c mapping.Candidate) (*VIPReservationClaim, error) {
+func (s *statusReads) lookup(ctx context.Context, e *Engine, c mapping.Candidate) (*claim.VIPReservationClaim, error) {
 	if !e.ClaimAccess {
 		return e.lookupClaim(ctx, c)
 	}

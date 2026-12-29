@@ -5,6 +5,7 @@ import (
 	"time"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	"external-nat.clemon.icu/controller/internal/claim"
 	"external-nat.clemon.icu/controller/internal/mapping"
 
 	errors "k8s.io/apimachinery/pkg/api/errors"
@@ -17,7 +18,7 @@ func (e *Engine) canReserve(ctx context.Context, c mapping.Candidate, service cl
 }
 
 func (e *Engine) validRequester(c mapping.Candidate, service client.ObjectKey) bool {
-	return e.ClaimAccess && e.validController() && c.Owner.ServiceUID != "" && service.Name != ""
+	return e.ClaimAccess && claim.ValidRequester(e.Controller) && c.Owner.ServiceUID != "" && service.Name != ""
 }
 
 func (s Snapshot) allowsReservation(controller string, c mapping.Candidate, service client.ObjectKey) bool {
@@ -84,7 +85,7 @@ func (e *Engine) reserveEntry(ctx context.Context, db inventory, a *api.NATMappi
 	if v.Reservation == "Independent" {
 		return nil
 	}
-	if v.Requester != e.Controller || !v.claimSpec().validTarget() || v.Intent != "Reserve" {
+	if v.Requester != e.Controller || !v.claimSpec().ValidTarget() || v.Intent != "Reserve" {
 		return nil
 	}
 	if x == nil {
@@ -109,7 +110,7 @@ func (e *Engine) reserveEntry(ctx context.Context, db inventory, a *api.NATMappi
 			}
 			return nil
 		}
-		obj := &VIPReservationClaim{ObjectMeta: meta.ObjectMeta{Name: endpointName(p.Candidate), Finalizers: []string{finalizer}, Annotations: map[string]string{unstarted: "v1", termKey: e.writer.term, purpose: r.Gateway}}, Spec: v.claimSpec()}
+		obj := &claim.VIPReservationClaim{ObjectMeta: meta.ObjectMeta{Name: endpointName(p.Candidate), Finalizers: []string{finalizer}, Annotations: map[string]string{unstarted: "v1", termKey: e.writer.term, purpose: r.Gateway}}, Spec: v.claimSpec()}
 		createErr := e.Writer.Create(ctx, obj)
 		if errors.IsForbidden(createErr) || errors.IsInvalid(createErr) {
 			// A definitive admission rejection rules out a delayed create.
@@ -161,7 +162,7 @@ func (v *responsibility) pendingClaimReason() string {
 	return ""
 }
 
-func (e *Engine) claimReason(v *responsibility, x *VIPReservationClaim, write bool) string {
+func (e *Engine) claimReason(v *responsibility, x *claim.VIPReservationClaim, write bool) string {
 	if v.Reservation == "Independent" {
 		if x != nil {
 			return "ClaimConflict"
@@ -184,19 +185,22 @@ func (e *Engine) claimReason(v *responsibility, x *VIPReservationClaim, write bo
 }
 
 // Project only allowlisted public reasons after the caller verifies identity.
-func reserveReceiptReason(x *VIPReservationClaim) string {
-	switch {
-	case claimConfirmed(x, "Reserved"):
+func reserveReceiptReason(x *claim.VIPReservationClaim) string {
+	if x == nil || x.Spec.Intent != "Reserve" {
+		return "ClaimPending"
+	}
+	switch x.CurrentResult() {
+	case "Reserved":
 		return ""
-	case claimConfirmed(x, "Rejected"):
+	case "Rejected":
 		switch x.Status.Reason {
 		case "AllocationMismatch", "OutsideDeployment", "Deleting":
 			return "ClaimRejected" + x.Status.Reason
 		}
 		return "ClaimRejected"
-	case claimConfirmed(x, "Unknown"):
+	case "Unknown":
 		return "ClaimUnknown"
-	case claimConfirmed(x, "Invalidated"):
+	case "Invalidated":
 		return "ClaimInvalidated"
 	default:
 		return "ClaimPending"

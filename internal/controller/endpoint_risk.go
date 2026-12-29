@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	"external-nat.clemon.icu/controller/internal/claim"
 	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/mapping"
 )
@@ -133,7 +134,7 @@ func (e *Engine) gatewayRisksClear(ctx context.Context, blocks func(api.NATGatew
 	return true, nil
 }
 
-var endpointKey = regexp.MustCompile("^" + claimPrefix + "[0-9a-f]{56}$")
+var endpointKey = regexp.MustCompile("^" + claim.Prefix + "[0-9a-f]{56}$")
 
 func endpointFilter(name string) func(api.NATGatewayStatus) bool {
 	return func(s api.NATGatewayStatus) bool {

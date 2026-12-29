@@ -6,8 +6,9 @@ import (
 	"strings"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
-	"external-nat.clemon.icu/controller/internal/controller"
 	"external-nat.clemon.icu/controller/internal/gateway"
+	"external-nat.clemon.icu/controller/internal/journal"
+
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -35,7 +36,7 @@ func cleanupSelection(o options) ([]api.CleanupEntry, error) {
 	return entries, nil
 }
 
-func cleanupAction(ctx context.Context, c client.Client, o options) (api.NATGatewayActionSpec, string, error) {
+func (runner Runner) cleanupAction(ctx context.Context, c client.Client, o options) (api.NATGatewayActionSpec, string, error) {
 	var zero api.NATGatewayActionSpec
 	entries, err := cleanupSelection(o)
 	if err != nil {
@@ -74,9 +75,12 @@ func cleanupAction(ctx context.Context, c client.Client, o options) (api.NATGate
 			required[e.EntryID] = true
 		}
 	}
-	var details map[api.ActionID]controller.RestrictedReview
+	var details map[api.ActionID]journal.RestrictedReview
 	if len(required) > 0 {
-		details, err = controller.ReadCleanupReviews(ctx, c, o.controllerNamespace, &a, &g, required)
+		if runner.ReadCleanupReviews == nil {
+			return zero, "", problem("受限清理记录读取不可用")
+		}
+		details, err = runner.ReadCleanupReviews(ctx, c, o.controllerNamespace, &a, &g, required)
 		if err != nil {
 			return zero, "", problem("无法核实受限清理记录，请检查控制器命名空间、映射 Secret 读取权限及原记录完整性")
 		}

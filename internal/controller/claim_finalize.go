@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 
+	"external-nat.clemon.icu/controller/internal/claim"
+
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -16,7 +18,7 @@ func (e *Engine) finalizeReleasedClaims(ctx context.Context, db inventory, name 
 	if !e.watchReady() || !e.claimReady(ctx, db) {
 		return errSync
 	}
-	var list VIPReservationClaimList
+	var list claim.VIPReservationClaimList
 	if err := e.Reader.List(ctx, &list); err != nil {
 		return err
 	}
@@ -48,15 +50,15 @@ next:
 	return failure
 }
 
-func (e *Engine) finishClaim(ctx context.Context, db inventory, original *VIPReservationClaim) error {
+func (e *Engine) finishClaim(ctx context.Context, db inventory, original *claim.VIPReservationClaim) error {
 	for range 3 {
-		var x VIPReservationClaim
+		var x claim.VIPReservationClaim
 		if err := e.Reader.Get(ctx, client.ObjectKeyFromObject(original), &x); err != nil {
 			return client.IgnoreNotFound(err)
 		}
-		if x.UID != original.UID || !e.ownsClaim(&x) || x.Generation != original.Generation || !original.Spec.equal(x.Spec) ||
+		if x.UID != original.UID || !e.ownsClaim(&x) || x.Generation != original.Generation || !original.Spec.Equal(x.Spec) ||
 			x.Annotations[releaseKey] != original.Annotations[releaseKey] || x.Annotations[purpose] != original.Annotations[purpose] ||
-			!claimConfirmed(&x, "Released") || len(x.Finalizers) > 0 && !x.hasOnlyNATFinalizer() {
+			!claimConfirmed(&x, "Released") || len(x.Finalizers) > 0 && !onlyClaimFinalizer(&x) {
 			return nil
 		}
 		if e.Read(ctx).claimRequester != e.Controller || !e.claimReady(ctx, db) || !e.sameRecords(ctx, db) {

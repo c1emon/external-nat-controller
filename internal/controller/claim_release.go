@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"external-nat.clemon.icu/controller/internal/claim"
 	"external-nat.clemon.icu/controller/internal/gateway"
 )
 
@@ -25,7 +26,7 @@ const (
 type claimExit struct {
 	action   claimExitAction
 	receiver *responsibility
-	claim    *VIPReservationClaim
+	claim    *claim.VIPReservationClaim
 }
 
 func (e *Engine) decideClaimExit(ctx context.Context, db inventory, r *record, v *responsibility, peers []*responsibility, demand renewalDemand) claimExit {
@@ -55,7 +56,7 @@ func (e *Engine) decideClaimExit(ctx context.Context, db inventory, r *record, v
 
 // The last reference can disappear only after proving non-creation or
 // observing the exact Release. A pending Release takes precedence over demand.
-func (v *responsibility) lastClaimAction(x *VIPReservationClaim, gateway, term string, demand renewalDemand) claimExitAction {
+func (v *responsibility) lastClaimAction(x *claim.VIPReservationClaim, gateway, term string, demand renewalDemand) claimExitAction {
 	if x == nil {
 		if v.unboundReservation() && !v.Creating && demand == yieldReference {
 			return completeHandoff
@@ -106,7 +107,7 @@ func (e *Engine) handoffReservation(ctx context.Context, db inventory, r *record
 	if v.Reservation == "Independent" {
 		return e.dropReference(ctx, db, r, v)
 	}
-	if !e.watchReady() || !e.ClaimAccess || !e.claimReady(ctx, db) || v.Requester != e.Controller || !v.claimSpec().validTarget() || v.Intent != "Reserve" {
+	if !e.watchReady() || !e.ClaimAccess || !e.claimReady(ctx, db) || v.Requester != e.Controller || !v.claimSpec().ValidTarget() || v.Intent != "Reserve" {
 		return nil
 	}
 	if demand == carryRenewal && (!v.readyForRenewal() || current == nil || !current()) {
@@ -164,7 +165,7 @@ func (e *Engine) fenceJoins(ctx context.Context, db inventory, v *responsibility
 	return nil
 }
 
-func (e *Engine) releaseClaim(ctx context.Context, db inventory, r *record, v *responsibility, x *VIPReservationClaim) error {
+func (e *Engine) releaseClaim(ctx context.Context, db inventory, r *record, v *responsibility, x *claim.VIPReservationClaim) error {
 	if !releasing(x) {
 		x.Annotations[purpose] = r.Gateway
 		x.Annotations[releaseKey] = string(x.UID) + "/" + v.RequestID + "/" + fresh()

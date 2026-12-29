@@ -426,7 +426,7 @@ func (l *pairLab) releaseReceipts(change func(), targets ...pairEndpoint) map[st
 		if claimConfirmed(x, "Released") {
 			expected := old.claim.Spec
 			expected.Intent, expected.RequestID = "Release", x.Spec.RequestID
-			if !expected.equal(x.Spec) || x.Spec.RequestID == old.claim.Spec.RequestID || x.Generation <= old.claim.Generation {
+			if !expected.Equal(x.Spec) || x.Spec.RequestID == old.claim.Spec.RequestID || x.Generation <= old.claim.Generation {
 				l.Fatal("invalid release")
 			}
 			revision := l.witness.proof(x)
@@ -528,7 +528,7 @@ func (l *pairLab) protectedPair(direct6, waiting bool, keys ...dualKey) map[dual
 }
 
 func (l *pairLab) unchanged(old, now pairEndpoint) {
-	if old.journalUID != now.journalUID || old.claim.UID != now.claim.UID || !old.claim.Spec.equal(now.claim.Spec) || old.id != now.id || old.version != now.version || old.endpoint != now.endpoint || old.applied != now.applied || old.base != now.base {
+	if old.journalUID != now.journalUID || old.claim.UID != now.claim.UID || !old.claim.Spec.Equal(now.claim.Spec) || old.id != now.id || old.version != now.version || old.endpoint != now.endpoint || old.applied != now.applied || old.base != now.base {
 		l.Fatal("surviving protocol changed")
 	}
 }
@@ -585,7 +585,7 @@ func (l *pairLab) checkOffline(pair map[dualKey]pairEndpoint, pending ...dualKey
 		must(l.T, l.k.Get(l.ctx, client.ObjectKeyFromObject(&old.claim), &x))
 		cleaning := slices.Contains(pending, key)
 		if r.UID != old.journalUID || v == nil || v.Base != old.base || v.Withdrawn || v.Cleaning != cleaning || v.ModeChanged != (l.firewall && cleaning) || v.Version != old.version || x.UID != old.claim.UID ||
-			!x.Spec.equal(old.claim.Spec) || !v.matchesClaim(&x) || !claimConfirmed(&x, "Reserved") {
+			!x.Spec.Equal(old.claim.Spec) || !v.matchesClaim(&x) || !claimConfirmed(&x, "Reserved") {
 			l.Fatal("offline protection lost", key)
 		}
 	}

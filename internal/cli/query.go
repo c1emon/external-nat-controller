@@ -11,20 +11,13 @@ import (
 	"text/tabwriter"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
-	"external-nat.clemon.icu/controller/internal/controller"
+	"external-nat.clemon.icu/controller/internal/claim"
+
 	"k8s.io/apimachinery/pkg/api/meta"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 )
-
-func addClaims(s *runtime.Scheme) {
-	gv := schema.GroupVersion{Group: "incus-lb.clemon.icu", Version: "v1alpha1"}
-	s.AddKnownTypes(gv, &controller.VIPReservationClaim{}, &controller.VIPReservationClaimList{})
-	metav1.AddToGroupVersion(s, gv)
-}
 
 // Only projected fields enter a view. Never serialize Kubernetes objects,
 // annotations, condition messages, incident evidence or controller bindings.
@@ -51,7 +44,7 @@ func query(ctx context.Context, c client.Client, o options, out io.Writer) error
 			columns = "namespace name requestGroup group family mode address protocol externalPort targetAddress targetPort kind eligible configSynced applied runtimeVerified previouslyConfirmed lastAppliedAt lastCheckedAt reason claimState reservationMode desiredMode decisionReason status incomplete listed unexpanded lowerBound"
 		}
 	case "claim":
-		obj, list = &controller.VIPReservationClaim{}, &controller.VIPReservationClaimList{}
+		obj, list = &claim.VIPReservationClaim{}, &claim.VIPReservationClaimList{}
 		columns = "name serviceUID vip protocol servicePort intent result reason"
 	default:
 		return problem("未知资源")
@@ -66,8 +59,8 @@ func query(ctx context.Context, c client.Client, o options, out io.Writer) error
 			rows = append(rows, actionView(v, detail))
 		case *api.NATMapping:
 			rows = append(rows, mappingViews(v, detail, o.expand)...)
-		case *controller.VIPReservationClaim:
-			if !controller.ClaimBelongsTo(v, o.requester) {
+		case *claim.VIPReservationClaim:
+			if !claim.BelongsTo(v, o.requester) {
 				if detail {
 					return problem("该申请不属于当前消费者")
 				}

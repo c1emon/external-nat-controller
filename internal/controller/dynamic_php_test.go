@@ -142,7 +142,7 @@ func runDynamicPHP(t *testing.T, family api.Family) {
 	held := func() {
 		t.Helper()
 		x := claim("Reserve")
-		if x.UID != reserved.UID || !x.Spec.equal(reserved.Spec) || !claimConfirmed(x, "Reserved") {
+		if x.UID != reserved.UID || !x.Spec.Equal(reserved.Spec) || !claimConfirmed(x, "Reserved") {
 			t.Fatal("address change or outage replaced protection")
 		}
 	}

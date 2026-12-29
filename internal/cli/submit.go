@@ -11,7 +11,7 @@ import (
 	"time"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
-	"external-nat.clemon.icu/controller/internal/admission"
+
 	auth "k8s.io/api/authorization/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -51,7 +51,7 @@ func confirm(ctx context.Context, in io.Reader) bool {
 	}
 }
 
-func submit(ctx context.Context, c client.Client, o options, in io.Reader, out, stderr io.Writer) error {
+func (r Runner) submit(ctx context.Context, c client.Client, o options, in io.Reader, out, stderr io.Writer) error {
 	// Assign a unique name before the POST so even a lost reply is traceable.
 	name := o.verb + "-" + string(uuid.NewUUID())
 	if err := authorize(ctx, c, "create", ""); err != nil {
@@ -64,7 +64,7 @@ func submit(ctx context.Context, c client.Client, o options, in io.Reader, out, 
 	}
 	prepare := gatewayAction
 	if o.resource == "mapping" {
-		prepare = cleanupAction
+		prepare = r.cleanupAction
 	}
 	spec, summary, err := prepare(ctx, c, o)
 	if err != nil {
@@ -90,7 +90,7 @@ func submit(ctx context.Context, c client.Client, o options, in io.Reader, out, 
 	}
 	a := &api.NATGatewayAction{ObjectMeta: meta.ObjectMeta{Name: name}, Spec: spec}
 	raw, err := json.Marshal(a)
-	if err != nil || !admission.ActionFits(len(raw), len(spec.Entries)) {
+	if err != nil || !api.ActionFits(len(raw), len(spec.Entries)) {
 		return problem("操作结果可能超出容量，请拆批确认")
 	}
 	if ctx.Err() != nil {

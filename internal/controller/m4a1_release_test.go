@@ -122,7 +122,7 @@ func (w *releaseWitness) verify(req *http.Request) (ok bool) {
 	old := p.old
 	expected := old.claim.Spec
 	expected.Intent, expected.RequestID = "Release", x.Spec.RequestID
-	if old.claim.UID == "" || x.UID != old.claim.UID || x.Name != old.claim.Name || !expected.equal(x.Spec) ||
+	if old.claim.UID == "" || x.UID != old.claim.UID || x.Name != old.claim.Name || !expected.Equal(x.Spec) ||
 		x.Spec.RequestID == "" || x.Spec.RequestID == old.claim.Spec.RequestID {
 		return false
 	}

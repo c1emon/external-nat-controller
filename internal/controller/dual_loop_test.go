@@ -238,7 +238,7 @@ func runDualScenario(t *testing.T, peer http.Handler, facts func(string)) {
 				t.Fatal("device and status disagree", k)
 			}
 			x := claim(k, "Reserve")
-			if x.UID != saved[k].UID || !x.Spec.equal(saved[k].Spec) || !claimConfirmed(x, "Reserved") {
+			if x.UID != saved[k].UID || !x.Spec.Equal(saved[k].Spec) || !claimConfirmed(x, "Reserved") {
 				t.Fatal("protection changed", k)
 			}
 			if old, ok := live[k]; ok && (m.MappingID != old.MappingID || m.MappingVersion != old.MappingVersion || ep.EndpointVersion != old.Endpoints[0].EndpointVersion || ep.LastAppliedAt != old.Endpoints[0].LastAppliedAt) {
@@ -320,7 +320,7 @@ func runDualScenario(t *testing.T, peer http.Handler, facts func(string)) {
 		v := j.Entries[live[k].MappingID]
 		held := claim(k, "Reserve")
 		if len(j.Entries) != 4 || v == nil || v.Op == nil || v.Op.Kind != "Delete" || !v.Op.Pending || v.Withdrawn ||
-			held.UID != saved[k].UID || !held.Spec.equal(saved[k].Spec) || !claimConfirmed(held, "Reserved") || !v.matchesClaim(held) {
+			held.UID != saved[k].UID || !held.Spec.Equal(saved[k].Spec) || !claimConfirmed(held, "Reserved") || !v.matchesClaim(held) {
 			t.Fatal("lost mixed journal or protection", k)
 		}
 	}

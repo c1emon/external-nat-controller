@@ -1,6 +1,10 @@
 package controller
 
-import "time"
+import (
+	"time"
+
+	"external-nat.clemon.icu/controller/internal/claim"
+)
 
 // These transitions mutate the existing flat journal in memory. Callers
 // must persist the change before dispatching a request or using its result.
@@ -64,20 +68,20 @@ func (v *responsibility) stageRenewal() bool {
 
 // Called only after verifying ownership. Deletion may advance the object
 // generation, never the generation at which the request was submitted.
-func (v *responsibility) observeClaimIdentity(x *VIPReservationClaim, gateway string) bool {
-	if !x.hasOnlyNATFinalizer() || x.UID == "" || x.Name != endpointName(v.Candidate) {
+func (v *responsibility) observeClaimIdentity(x *claim.VIPReservationClaim, gateway string) bool {
+	if !onlyClaimFinalizer(x) || x.UID == "" || x.Name != endpointName(v.Candidate) {
 		return false
 	}
 	switch {
 	case v.Creating:
-		if !v.unboundReservation() || !v.claimSpec().equal(x.Spec) || x.Annotations[purpose] != gateway ||
+		if !v.unboundReservation() || !v.claimSpec().Equal(x.Spec) || x.Annotations[purpose] != gateway ||
 			!(x.Generation == 1 || x.Generation == 2 && x.DeletionTimestamp != nil) {
 			return false
 		}
 		v.ReservationUID, v.ReservationGeneration = string(x.UID), x.Generation
 		v.Creating, v.RequestGeneration = false, 1
 	case v.requestBound() && v.ReservationUID == string(x.UID) && x.DeletionTimestamp != nil &&
-		v.ReservationGeneration+1 == x.Generation && v.claimSpec().equal(x.Spec):
+		v.ReservationGeneration+1 == x.Generation && v.claimSpec().Equal(x.Spec):
 		v.ReservationGeneration = x.Generation
 	default:
 		return v.acceptRenewal(x)
@@ -86,15 +90,15 @@ func (v *responsibility) observeClaimIdentity(x *VIPReservationClaim, gateway st
 }
 
 // Both immediate read-back and a later leader use this exact correlation.
-func (v *responsibility) acceptRenewal(x *VIPReservationClaim) bool {
+func (v *responsibility) acceptRenewal(x *claim.VIPReservationClaim) bool {
 	if !v.renewalCorrelatable() || v.RenewID == "" ||
-		!x.hasOnlyNATFinalizer() || x.Name != endpointName(v.Candidate) || releasing(x) ||
+		!onlyClaimFinalizer(x) || x.Name != endpointName(v.Candidate) || releasing(x) ||
 		string(x.UID) != v.ReservationUID || !v.nextGeneration(x) {
 		return false
 	}
 	spec := v.claimSpec()
 	spec.RequestID = v.RenewID
-	if !spec.equal(x.Spec) {
+	if !spec.Equal(x.Spec) {
 		return false
 	}
 	*v = responsibility{

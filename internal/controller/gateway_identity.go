@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
+
 	"k8s.io/apimachinery/pkg/util/uuid"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -17,7 +18,7 @@ func connection(s api.NATGatewaySpec) string {
 	if ip, e := netip.ParseAddr(source); e == nil {
 		source = ip.String()
 	}
-	data, _ := json.Marshal([]string{s.Provider, Endpoint(s), source, strings.ToLower(strings.TrimSuffix(string(s.TLSServerName), ".")), string(s.CredentialsRef), string(s.CARef)})
+	data, _ := json.Marshal([]string{s.Provider, s.Endpoint(), source, strings.ToLower(strings.TrimSuffix(string(s.TLSServerName), ".")), string(s.CredentialsRef), string(s.CARef)})
 	return string(data)
 }
 

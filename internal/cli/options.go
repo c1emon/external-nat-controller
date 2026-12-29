@@ -8,6 +8,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"external-nat.clemon.icu/controller/internal/claim"
+
 	"github.com/spf13/pflag"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
@@ -119,7 +121,7 @@ func parse(args []string) (o options, err error) {
 	if (f.Changed("all-namespaces") || f.Changed("expand")) && (o.resource != "mapping" || o.verb != "list") {
 		return o, bad
 	}
-	if f.Changed("requester") && (o.resource != "claim" || !validRequester(o.requester)) {
+	if f.Changed("requester") && (o.resource != "claim" || !claim.ValidRequester(o.requester)) {
 		return o, bad
 	}
 	cleanup := o.resource == "mapping" && o.verb == "confirm-cleanup"
@@ -163,9 +165,4 @@ func parse(args []string) (o options, err error) {
 		return o, bad
 	}
 	return o, nil
-}
-
-func validRequester(user string) bool {
-	ns, name, ok := strings.Cut(strings.TrimPrefix(user, "system:serviceaccount:"), ":")
-	return strings.HasPrefix(user, "system:serviceaccount:") && ok && len(validation.IsDNS1123Label(ns)) == 0 && len(validation.IsDNS1123Subdomain(name)) == 0
 }

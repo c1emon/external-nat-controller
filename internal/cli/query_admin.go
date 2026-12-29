@@ -2,7 +2,7 @@ package cli
 
 import (
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
-	"external-nat.clemon.icu/controller/internal/controller"
+	"external-nat.clemon.icu/controller/internal/claim"
 )
 
 func gatewayView(g *api.NATGateway, detail bool) view {
@@ -98,15 +98,14 @@ func actionView(a *api.NATGatewayAction, detail bool) view {
 	return r
 }
 
-func claimView(c *controller.VIPReservationClaim, detail bool) view {
+func claimView(c *claim.VIPReservationClaim, detail bool) view {
 	s, p := c.Status, c.Spec
 	r := view{"name": c.Name, "vip": p.VIP, "protocol": p.Protocol, "servicePort": p.ServicePort, "intent": p.Intent, "result": "Pending"}
 	if p.ServiceRef != nil {
 		r["serviceUID"] = p.ServiceRef.UID
 	}
-	if c.UID != "" && c.Generation > 0 && s.ObservedGeneration == c.Generation && p.RequestID != "" && s.RequestID == p.RequestID && s.Result != "" &&
-		(s.Result != "Released" || p.Intent == "Release") && (s.Result != "Reserved" || p.Intent == "Reserve") {
-		r["result"], r["reason"] = reasonCode(s.Result), reasonCode(s.Reason)
+	if result := c.CurrentResult(); result != "" {
+		r["result"], r["reason"] = reasonCode(result), reasonCode(s.Reason)
 	}
 	if detail {
 		r["generation"], r["observedGeneration"], r["deleting"] = c.Generation, s.ObservedGeneration, c.DeletionTimestamp != nil

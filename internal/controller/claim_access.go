@@ -6,24 +6,17 @@ import (
 	"strings"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	"external-nat.clemon.icu/controller/internal/claim"
 	"external-nat.clemon.icu/controller/internal/mapping"
 
 	core "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
-
-func (s *Store) validController() bool {
-	sa, found := strings.CutPrefix(s.Controller, "system:serviceaccount:")
-	ns, name, ok := strings.Cut(sa, ":")
-	return found && ok &&
-		len(validation.IsDNS1123Label(ns)) == 0 && len(validation.IsDNS1123Subdomain(name)) == 0
-}
 
 // A missing marker is not an independent installation. Only the installer
 // can seed the snapshot, and only a verified drain can restore "none".
 func (s *Store) matchesClaims(requester string, p *mapping.Policy) bool {
-	if s.ClaimAccess && !s.validController() {
+	if s.ClaimAccess && !claim.ValidRequester(s.Controller) {
 		return false
 	}
 	if requester == noClaims {
@@ -128,12 +121,12 @@ func (e *Engine) claimsDrained(ctx context.Context, db inventory) (bool, error) 
 			}
 		}
 	}
-	var list VIPReservationClaimList
+	var list claim.VIPReservationClaimList
 	if err := e.Reader.List(ctx, &list); err != nil {
 		return false, err
 	}
 	for _, x := range list.Items {
-		if strings.HasPrefix(x.Name, claimPrefix) || x.Spec.Requester == e.Controller {
+		if strings.HasPrefix(x.Name, claim.Prefix) || x.Spec.Requester == e.Controller {
 			return false, nil
 		}
 	}

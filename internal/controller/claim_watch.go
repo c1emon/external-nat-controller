@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"external-nat.clemon.icu/controller/internal/claim"
+
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/watch"
@@ -26,7 +28,7 @@ func watchClaims(m ctrl.Manager, synced *atomic.Bool, user string) (<-chan event
 	ch := make(chan event.GenericEvent, 1)
 	wake := func() {
 		select {
-		case ch <- event.GenericEvent{Object: &VIPReservationClaim{}}:
+		case ch <- event.GenericEvent{Object: &claim.VIPReservationClaim{}}:
 		default:
 		}
 	}
@@ -39,12 +41,12 @@ func watchClaims(m ctrl.Manager, synced *atomic.Bool, user string) (<-chan event
 		}
 	}
 	run := func(ctx context.Context) {
-		var list VIPReservationClaimList
+		var list claim.VIPReservationClaimList
 		if err := c.List(ctx, &list); err != nil {
 			report(ctx, "list", err)
 			return
 		}
-		w, err := c.Watch(ctx, &VIPReservationClaimList{}, &client.ListOptions{Raw: &meta.ListOptions{ResourceVersion: list.ResourceVersion}})
+		w, err := c.Watch(ctx, &claim.VIPReservationClaimList{}, &client.ListOptions{Raw: &meta.ListOptions{ResourceVersion: list.ResourceVersion}})
 		if err != nil {
 			report(ctx, "watch", err)
 			return
@@ -69,7 +71,7 @@ func watchClaims(m ctrl.Manager, synced *atomic.Bool, user string) (<-chan event
 					report(ctx, "stream", apierrors.FromObject(ev.Object))
 					return
 				}
-				if x, ok := ev.Object.(*VIPReservationClaim); ok && (strings.HasPrefix(x.Name, claimPrefix) || x.Spec.Requester == user) {
+				if x, ok := ev.Object.(*claim.VIPReservationClaim); ok && (strings.HasPrefix(x.Name, claim.Prefix) || x.Spec.Requester == user) {
 					wake()
 				}
 			}

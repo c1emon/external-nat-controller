@@ -1,10 +1,12 @@
 # External NAT 接入 VIPReservationClaim
 
+**当前消费边界。** 发布构建固定 LB v0.4.0。Controller 和 CLI 共用 Claim 注册、消费者身份校验、资源名及当前代次的请求回执判断。CLI 只展示当前请求的结果，过期回执或与请求意图矛盾的结果按 Pending 展示。设备写入、续约和释放仍由 Controller 单独核对任期、日志、Finalizer 和交接证据。CLI 仅通过[只读投影](../internal/journal/review.go)获取选中的受限清理项，解码和原始日志校验仍由[控制器读取实现](../internal/controller/cli_review.go)负责。
+
 **接入基线。** NAT 从 `2fac573` 切换到 LB `08623d9` 的公开协议。复核至 `d6e442e`，Claim API、CRD 和消费者补丁未变。共享准入收紧了 LB 自有清理标记的名称要求，未改变 NAT 消费者规则。LB 新增的未决操作和 NodePort 复用核实由 LB 侧处理。验证范围见[隔离结果](acceptance.md#claim-隔离验证结果)。
 
 ## 代码入口
 
-[调谐](../internal/controller/reconcile.go)协调单网关轮次与全局收尾。[协议类型和直读](../internal/controller/claim_api.go)、[独立监听](../internal/controller/claim_watch.go)、[身份和回执](../internal/controller/claim_identity.go)提供协议基础。[访问与撤权](../internal/controller/claim_access.go)使用[持久化快照](../internal/controller/policy_snapshot.go)。
+[调谐](../internal/controller/reconcile.go)协调单网关轮次与全局收尾。[共享消费类型和注册](../internal/claim/types.go)、[身份与回执核验](../internal/claim/identity.go)、[控制器直读](../internal/controller/claim_api.go)、[独立监听](../internal/controller/claim_watch.go)、[控制器日志与 Claim 绑定](../internal/controller/claim_identity.go)分别处理共享契约及写入责任。[访问与撤权](../internal/controller/claim_access.go)使用[持久化快照](../internal/controller/policy_snapshot.go)。
 
 [申请](../internal/controller/claim_reserve.go)登记责任，[状态转换](../internal/controller/claim_state.go)集中处理原请求绑定、失效及新请求接续。换号提交后如发现新风险，仍先核清旧设备责任，再绑定已提交的原换号请求。[刷新与换号](../internal/controller/claim_refresh.go)处理失效和重试。[共享判断](../internal/controller/endpoint.go)和[风险判据](../internal/controller/endpoint_risk.go)共同约束[释放交接](../internal/controller/claim_release.go)。交接后由[全局收尾](../internal/controller/claim_finalize.go)等待 LB 回执，[映射退出](../internal/controller/mapping_exit.go)可以独立完成。
 
@@ -38,7 +40,7 @@ LB 的 08623d9 尚无本地可见的远端引用。为保持单仓独立构建�
 
 复用 `--controller-user`，协作部署要求非空且与客户端的实际 ServiceAccount 用户名、准入及绑定完全一致。主备共用，任期另计。集群外 kubeconfig 同样须使用获授权身份。首次启用协作时，NAT 在写入快照前调用 SelfSubjectReview，核实实际用户名。核验失败或用户名不符时保留原快照。API Server 通过 `request.userInfo.username` 强制验证。拒绝写入要报告，不能尝试改用管理员。切换账号、控制器命名空间或前缀之前先用原身份完成交接。
 
-管理员先配置 LB 的共享策略、Deny Binding 和独占 `ext-nat-` 前缀。变更账号须同步更新补丁的消费者列表、NAT 身份判断和 RBAC subjects。先检查策略编译和 Binding，再用已有主资源权限的测试身份 dry-run 普通申请和冒用保留前缀，确认实际由该策略拒绝越权。无权限用户的 Forbidden 不能证明准入生效。之后才授予 NAT 主资源 get/list/watch/create/update/patch/delete。启动调谐前再以实际身份复核允许、跨消费者拒绝及状态写入拒绝。NAT 不管理共享策略或 CRD，无 status 写、deletecollection 权限。示例中的第二个消费者无需一并授权。准入只检查前缀，完整摘要和 NAT 内部标记仍由 NAT 核实。集群读取可见其他消费者，路由和清理先过滤归属，不能信任任意对象的网关注解。
+管理员先配置 LB 的共享策略、Deny Binding 和独占 `ext-nat-` 前缀。变更账号须同步更新补丁的消费者列表、NAT 身份判断和 RBAC subjects。先检查策略编译和 Binding，再用已有主资源权限的测试身份 dry-run 普通申请和冒用保留前缀，确认实际由该策略拒绝越权。无权限用户的 Forbidden 不能证明准入生效。之后才授予 NAT 主资源 get/list/watch/create/update/delete。Chart 和独立授权示例均不授予 patch。启动调谐前再以实际身份复核允许、跨消费者拒绝及状态写入拒绝。NAT 不管理共享策略或 CRD，无 status 写、deletecollection 权限。示例中的第二个消费者无需一并授权。准入只检查前缀，完整摘要和 NAT 内部标记仍由 NAT 核实。集群读取可见其他消费者，路由和清理先过滤归属，不能信任任意对象的网关注解。
 
 在原 `policy.yaml` 增加以下静态清单，与模式规则一起严格解析、整体提交到[现有快照](../internal/controller/policy_snapshot.go)。示例是当前格式，旧版本会拒绝新字段。
 

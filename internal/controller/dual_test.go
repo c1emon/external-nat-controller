@@ -144,7 +144,7 @@ func TestDualStackJournalAndClaim(t *testing.T) {
 		v := &responsibility{Candidate: ch.Options[0], Service: target(q.App), Generation: 1, Policy: "1", Requester: "consumer", Intent: "Reserve", RequestID: "request"}
 		v.Reservation = "Cooperative"
 		name := endpointName(v.Candidate)
-		if !v.claimSpec().validTarget() || names[name] {
+		if !v.claimSpec().ValidTarget() || names[name] {
 			t.Fatal("claim identity", ch.Family, ch.Protocol)
 		}
 		names[name] = true
@@ -161,7 +161,7 @@ func TestDualStackJournalAndClaim(t *testing.T) {
 			for _, ip := range []string{alias, "fd92::40%wan", "::ffff:10.92.0.40"} {
 				spec := v.claimSpec()
 				spec.VIP = ip
-				if spec.validTarget() {
+				if spec.ValidTarget() {
 					t.Fatal("noncanonical claim accepted")
 				}
 			}
@@ -177,7 +177,7 @@ func TestDualStackJournalAndClaim(t *testing.T) {
 		t.Fatal("recovery failed", err)
 	}
 	for id, v := range restored.Entries {
-		if !v.claimSpec().validTarget() || !names[endpointName(v.Candidate)] || v.Mapping.MappingID != id || v.Cleaning != (v.Mapping.Family == "IPv6") || !v.Op.Pending || v.Cleaning && (v.Op.Kind != "Delete" || v.CreateOp == nil || !v.CreateOp.Pending) {
+		if !v.claimSpec().ValidTarget() || !names[endpointName(v.Candidate)] || v.Mapping.MappingID != id || v.Cleaning != (v.Mapping.Family == "IPv6") || !v.Op.Pending || v.Cleaning && (v.Op.Kind != "Delete" || v.CreateOp == nil || !v.CreateOp.Pending) {
 			t.Fatal("lost family ownership or pending write")
 		}
 	}

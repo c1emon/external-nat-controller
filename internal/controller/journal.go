@@ -8,15 +8,17 @@ import (
 	"time"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	"external-nat.clemon.icu/controller/internal/claim"
 	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/mapping"
+
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const prefix = "external-nat-mapping-"
-const purpose = "external-nat.clemon.icu/mapping"
+const purpose = claim.MappingAnnotation
 const journalFormat = 3
 
 // A retry has a new dispatch round for writer isolation but still
@@ -162,7 +164,7 @@ func (j journal) valid() bool {
 		}
 		// This is a historical election, not authority to renew. A new risk,
 		// mode change, staged renewal or deletion can still arrive afterwards.
-		if v.WaitingRenewal && (v.Reservation != "Cooperative" || v.Intent != "Reserve" || !v.claimSpec().validTarget() ||
+		if v.WaitingRenewal && (v.Reservation != "Cooperative" || v.Intent != "Reserve" || !v.claimSpec().ValidTarget() ||
 			v.Creating || !v.Invalidated || !v.Withdrawn || v.ReservationUID == "" || v.RequestGeneration <= 0 ||
 			!v.requestBound() && v.ReservationGeneration != v.RequestGeneration+1) {
 			return false

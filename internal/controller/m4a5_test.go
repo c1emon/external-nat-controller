@@ -106,7 +106,7 @@ func runDynamicLab(t *testing.T, env string, cancel *claimBarrier) {
 		must(t, l.k.Get(l.ctx, client.ObjectKeyFromObject(&old.claim), &x))
 		r := l.record(l.app)
 		v := r.Entries[old.id]
-		if x.UID != old.claim.UID || !x.Spec.equal(old.claim.Spec) || r.UID != old.journalUID || len(r.Entries) != len(active) ||
+		if x.UID != old.claim.UID || !x.Spec.Equal(old.claim.Spec) || r.UID != old.journalUID || len(r.Entries) != len(active) ||
 			v == nil || v.Version != old.version || v.Base != old.base || !v.matchesClaim(&x) || v.Withdrawn || v.RenewID != "" {
 			t.Fatal("lost invalidated protection")
 		}

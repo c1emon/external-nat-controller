@@ -8,6 +8,9 @@ import (
 	"time"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	"external-nat.clemon.icu/controller/internal/claim"
+	"external-nat.clemon.icu/controller/internal/journal"
+
 	auth "k8s.io/api/authorization/v1"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -83,11 +86,15 @@ func connect(o *options) (client.Client, error) {
 			return nil, err
 		}
 	}
-	addClaims(s)
+	claim.AddToScheme(s)
 	return client.New(cfg, client.Options{Scheme: s})
 }
 
-func Run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer, interactive bool) error {
+type Runner struct {
+	ReadCleanupReviews journal.ReadReviews
+}
+
+func (r Runner) Run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer, interactive bool) error {
 	o, err := parse(args)
 	if err != nil {
 		return err
@@ -106,5 +113,5 @@ func Run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	if o.readOnly() {
 		return diagnostic(query(ctx, c, o, out))
 	}
-	return diagnostic(submit(ctx, c, o, in, out, stderr))
+	return diagnostic(r.submit(ctx, c, o, in, out, stderr))
 }

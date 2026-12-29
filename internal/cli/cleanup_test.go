@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	"external-nat.clemon.icu/controller/internal/controller"
 	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/mapping"
 	core "k8s.io/api/core/v1"
@@ -54,6 +55,7 @@ func cleanupFixture(t *testing.T) (*api.NATMapping, *api.NATGateway, options, fu
 }
 
 func TestCleanupPublic(t *testing.T) {
+	cleanupAction := Runner{}.cleanupAction
 	a, g, o, b := cleanupFixture(t)
 	c := b().WithInterceptorFuncs(interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, k client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 		if _, ok := obj.(*core.Secret); ok {
@@ -93,6 +95,7 @@ func TestCleanupPublic(t *testing.T) {
 }
 
 func TestCleanupRestricted(t *testing.T) {
+	cleanupAction := Runner{ReadCleanupReviews: controller.ReadCleanupReviews}.cleanupAction
 	a, _, o, b := cleanupFixture(t)
 	owner := mapping.Owner{GatewayUID: "gw", MappingUID: "app", ServiceUID: "svc", GroupID: "group"}
 	m, err := mapping.Identify(owner, gateway.Mapping{Mode: "DNAT", AddressType: "Dynamic", Interface: "wan", Family: "IPv4", Protocol: "TCP", TargetAddress: "10.0.0.1", TargetPort: 8080, ExternalPort: 80, Metadata: &gateway.Metadata{Description: "private-marker"}})
@@ -119,6 +122,9 @@ func TestCleanupRestricted(t *testing.T) {
 		t.Fatal("missing record")
 	}
 	withRecord := func() client.Client { return b().WithObjects(s).Build() }
+	if _, _, err := (Runner{}).cleanupAction(t.Context(), withRecord(), o); err == nil {
+		t.Fatal("restricted review without a reader")
+	}
 	x, p, err := cleanupAction(t.Context(), withRecord(), o)
 	if err != nil || x.Entries[0].IncidentID != "current" || !strings.Contains(p, "wan") || !strings.Contains(p, "原生规则") || strings.Contains(p, "private-marker") {
 		t.Fatal(err, "restricted projection failed")

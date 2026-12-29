@@ -205,7 +205,7 @@ func TestMultipleEntriesPHP(t *testing.T) {
 			return true
 		})
 		x := claim("Reserve")
-		if x.UID != reserved.UID || !x.Spec.equal(reserved.Spec) || !claimConfirmed(x, "Reserved") {
+		if x.UID != reserved.UID || !x.Spec.Equal(reserved.Spec) || !claimConfirmed(x, "Reserved") {
 			t.Fatal("shared protection changed")
 		}
 		for _, d := range a.Status.Decisions {

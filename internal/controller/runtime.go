@@ -3,16 +3,15 @@ package controller
 import (
 	"context"
 	"errors"
-	"net"
 	"net/http"
-	"net/netip"
 	"reflect"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	"external-nat.clemon.icu/controller/internal/claim"
+
 	auth "k8s.io/api/authentication/v1"
 	coord "k8s.io/api/coordination/v1"
 	core "k8s.io/api/core/v1"
@@ -47,24 +46,12 @@ const (
 	SnapshotName = "external-nat-policy-snapshot"
 )
 
-func Endpoint(s api.NATGatewaySpec) string {
-	h := strings.ToLower(strings.TrimSuffix(string(s.Host), "."))
-	if ip, e := netip.ParseAddr(h); e == nil {
-		h = ip.Unmap().String()
-	}
-	port := 443
-	if s.Port != nil {
-		port = int(*s.Port)
-	}
-	return net.JoinHostPort(h, strconv.Itoa(port))
-}
 func NewManager(cfg *rest.Config, ns, probe string, w webhook.Server) (ctrl.Manager, error) {
 	s := runtime.NewScheme()
 	if err := auth.AddToScheme(s); err != nil {
 		return nil, err
 	}
-	s.AddKnownTypes(claimGV, &VIPReservationClaim{}, &VIPReservationClaimList{})
-	meta.AddToGroupVersion(s, claimGV)
+	claim.AddToScheme(s)
 	if err := api.AddToScheme(s); err != nil {
 		return nil, err
 	}
@@ -197,7 +184,7 @@ func setup(m ctrl.Manager, ns string, ready healthz.Checker, e *Engine, run Proc
 			}
 			return n + "/" + string(r.Name)
 		}},
-		{&api.NATGateway{}, byEndpoint, func(o client.Object) string { return Endpoint(o.(*api.NATGateway).Spec) }},
+		{&api.NATGateway{}, byEndpoint, func(o client.Object) string { return o.(*api.NATGateway).Spec.Endpoint() }},
 		{&api.NATGateway{}, bySecret, func(o client.Object) string { return string(o.(*api.NATGateway).Spec.CredentialsRef) }},
 		{&api.NATGateway{}, byCA, func(o client.Object) string { return string(o.(*api.NATGateway).Spec.CARef) }},
 	} {
@@ -230,7 +217,7 @@ func setup(m ctrl.Manager, ns string, ready healthz.Checker, e *Engine, run Proc
 			}
 		}
 		switch x := o.(type) {
-		case *VIPReservationClaim:
+		case *claim.VIPReservationClaim:
 			gateways()
 			out = append(out, reconcile.Request{NamespacedName: client.ObjectKey{Namespace: ns, Name: PolicyName}})
 		case *api.NATMapping:
@@ -239,7 +226,7 @@ func setup(m ctrl.Manager, ns string, ready healthz.Checker, e *Engine, run Proc
 			add(string(x.Spec.Gateway))
 		case *api.NATGateway:
 			add(x.Name)
-			gateways(client.MatchingFields{byEndpoint: Endpoint(x.Spec)})
+			gateways(client.MatchingFields{byEndpoint: x.Spec.Endpoint()})
 		case *core.Service:
 			mappings(client.MatchingFields{byService: client.ObjectKeyFromObject(x).String()})
 		default:

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -22,9 +23,44 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+// The standalone manifest is also the RBAC fixture installed by envtest.
+// Check both installation paths against the same complete rule.
+func checkClaimConsumer(t *testing.T, objects chartObjects, subject rbac.Subject) {
+	t.Helper()
+	const name = "external-nat-claim-consumer"
+	var role rbac.ClusterRole
+	must(t, runtime.DefaultUnstructuredConverter.FromUnstructured(objects.find(t, "ClusterRole", name).Object, &role))
+	want := []rbac.PolicyRule{{
+		APIGroups: []string{"incus-lb.clemon.icu"},
+		Resources: []string{"vipreservationclaims"},
+		Verbs:     []string{"create", "delete", "get", "list", "update", "watch"},
+	}}
+	for _, rule := range role.Rules {
+		slices.Sort(rule.Verbs)
+	}
+	if role.AggregationRule != nil || !reflect.DeepEqual(role.Rules, want) {
+		t.Fatalf("unexpected Claim consumer rules: %v", role.Rules)
+	}
+	var binding rbac.ClusterRoleBinding
+	must(t, runtime.DefaultUnstructuredConverter.FromUnstructured(objects.find(t, "ClusterRoleBinding", name).Object, &binding))
+	ref := rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "ClusterRole", Name: name}
+	if binding.RoleRef != ref || !slices.Equal(binding.Subjects, []rbac.Subject{subject}) {
+		t.Fatal("unexpected Claim consumer binding")
+	}
+}
+
 func TestInstallRendering(t *testing.T) {
 	const name = "external-nat-controller"
 	const vmURL = "webhook.url=https://nat.example.org:9443,controllerUser="
+	t.Run("standalone", func(t *testing.T) {
+		data, err := os.ReadFile("../../config/examples/claim-consumer.yaml")
+		must(t, err)
+		objects := decodeChart(t, data)
+		if len(objects) != 2 {
+			t.Fatalf("expected only Claim role and binding, got %d objects", len(objects))
+		}
+		checkClaimConsumer(t, objects, rbac.Subject{Kind: "ServiceAccount", Namespace: "external-nat-system", Name: name})
+	})
 	for _, tc := range []struct {
 		name, flags, user string
 		replicas          int32
@@ -58,8 +94,8 @@ func TestInstallRendering(t *testing.T) {
 					var role rbac.ClusterRole
 					must(t, runtime.DefaultUnstructuredConverter.FromUnstructured(obj.Object, &role))
 					for _, rule := range role.Rules {
-						if slices.Contains(rule.APIGroups, "incus-lb.clemon.icu") {
-							if !slices.Equal(rule.Resources, []string{"vipreservationclaims"}) || !slices.Contains(rule.Verbs, "create") {
+						if slices.Contains(rule.APIGroups, "incus-lb.clemon.icu") || slices.Contains(rule.APIGroups, "*") {
+							if role.Name != "external-nat-claim-consumer" || claimAccess {
 								t.Fatal("unexpected LB permissions")
 							}
 							claimAccess = true
@@ -78,8 +114,7 @@ func TestInstallRendering(t *testing.T) {
 			objects.find(t, "ClusterRoleBinding", name)
 			objects.find(t, "RoleBinding", name)
 			if tc.claims {
-				objects.find(t, "ClusterRole", "external-nat-claim-consumer")
-				objects.find(t, "ClusterRoleBinding", "external-nat-claim-consumer")
+				checkClaimConsumer(t, objects, want)
 			}
 			if tc.replicas == 0 {
 				return

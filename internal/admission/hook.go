@@ -193,19 +193,13 @@ func (h Hook) allow(ctx context.Context, r a.Request) bool {
 		if r.Operation == v1.Create && h.ManagedGateway != "" && string(obj.Spec.Gateway) != h.ManagedGateway {
 			return false
 		}
-		return ActionFits(len(r.Object.Raw), len(obj.Spec.Entries))
+		return api.ActionFits(len(r.Object.Raw), len(obj.Spec.Entries))
 	case "NATGateway":
 		if !same && (h.Protect == nil || !h.Protect(ctx, r)) {
 			return false
 		}
 	}
 	return int64(len(r.Object.Raw))+reserve <= 1<<20
-}
-
-// ActionFits reserves space for the terminal status and per-entry results.
-// Admission checks the actual encoded object even after CLI preflight.
-func ActionFits(size, entries int) bool {
-	return int64(size)+(32<<10)+int64(entries)*2048 <= 1<<20
 }
 
 func Expanded(x *api.NATMapping, g *api.NATGateway, s *core.Service, p *m.Policy) int64 {

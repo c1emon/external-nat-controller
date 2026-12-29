@@ -5,20 +5,14 @@ import (
 	"slices"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	journalview "external-nat.clemon.icu/controller/internal/journal"
+
 	core "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// RestrictedReview is the operator projection for a selected cleanup entry.
-// Do not expose the journal, operation payloads, source annotations or metadata.
-type RestrictedReview struct {
-	api.CleanupReview
-	Interface, Family, Mode, AddressType, Version, EndpointVersion string
-	History                                                        []string
-}
-
 // ReadCleanupReviews reads one journal without enumerating unrelated Secrets.
-func ReadCleanupReviews(ctx context.Context, reader client.Reader, ns string, a *api.NATMapping, g *api.NATGateway, selected map[api.ActionID]bool) (map[api.ActionID]RestrictedReview, error) {
+func ReadCleanupReviews(ctx context.Context, reader client.Reader, ns string, a *api.NATMapping, g *api.NATGateway, selected map[api.ActionID]bool) (map[api.ActionID]journalview.RestrictedReview, error) {
 	if ns == "" || a.Status.StartedUID != string(a.UID) || a.Status.StartBinding == "" {
 		return nil, errSync
 	}
@@ -30,7 +24,7 @@ func ReadCleanupReviews(ctx context.Context, reader client.Reader, ns string, a 
 	if err != nil || r.App != client.ObjectKeyFromObject(a) || r.AppUID != string(a.UID) || r.binding() != a.Status.StartBinding || r.Gateway != g.Name || r.GatewayUID != string(g.UID) {
 		return nil, errSync
 	}
-	out := make(map[api.ActionID]RestrictedReview)
+	out := make(map[api.ActionID]journalview.RestrictedReview)
 	for _, v := range r.Entries {
 		if v.Review == nil || !selected[api.ActionID(v.Review.EntryID)] {
 			continue
@@ -40,7 +34,7 @@ func ReadCleanupReviews(ctx context.Context, reader client.Reader, ns string, a 
 			return nil, errSync
 		}
 		m := v.Mapping
-		d := RestrictedReview{
+		d := journalview.RestrictedReview{
 			CleanupReview: api.CleanupReview{
 				CleanupEntry: api.CleanupEntry{EntryID: id, IncidentID: api.ActionID(v.Review.IncidentID)},
 				Protocol:     m.Protocol, Address: m.ExternalAddress, Port: int32(m.ExternalPort), Target: m.TargetAddress, TargetPort: int32(m.TargetPort),

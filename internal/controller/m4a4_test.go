@@ -75,7 +75,7 @@ func (w *renewalWitness) verify(req *http.Request) bool {
 	}
 	for _, peer := range w.siblings {
 		if next.UID == peer.claim.UID {
-			return next.Name == peer.claim.Name && next.Spec.equal(peer.claim.Spec)
+			return next.Name == peer.claim.Name && next.Spec.Equal(peer.claim.Spec)
 		}
 	}
 	if next.UID != old.claim.UID || next.Name != old.claim.Name {
@@ -86,7 +86,7 @@ func (w *renewalWitness) verify(req *http.Request) bool {
 	}
 	expected := old.claim.Spec
 	expected.RequestID = next.Spec.RequestID
-	if !expected.equal(next.Spec) || expected.RequestID == "" {
+	if !expected.Equal(next.Spec) || expected.RequestID == "" {
 		return false
 	}
 	if expected.RequestID == old.claim.Spec.RequestID {
@@ -100,11 +100,11 @@ func (w *renewalWitness) verify(req *http.Request) bool {
 	if w.l.k.Get(ctx, client.ObjectKeyFromObject(&next), &prev) != nil || prev.UID != next.UID || prev.ResourceVersion != next.ResourceVersion {
 		return false
 	}
-	if prev.Spec.equal(next.Spec) {
+	if prev.Spec.Equal(next.Spec) {
 		return w.request == expected.RequestID
 	}
 	var s core.Secret
-	if !prev.Spec.equal(old.claim.Spec) || !claimConfirmed(&prev, "Invalidated") ||
+	if !prev.Spec.Equal(old.claim.Spec) || !claimConfirmed(&prev, "Invalidated") ||
 		w.l.k.Get(ctx, old.secret, &s) != nil || string(s.UID) != old.journalUID {
 		return false
 	}
@@ -399,7 +399,7 @@ func TestM4A4(t *testing.T) {
 	l.wait("real LB Invalidated, both old entries held", func() bool {
 		var x VIPReservationClaim
 		must(t, l.k.Get(l.ctx, client.ObjectKeyFromObject(&promoted.claim), &x))
-		if x.UID != promoted.claim.UID || !x.Spec.equal(promoted.claim.Spec) {
+		if x.UID != promoted.claim.UID || !x.Spec.Equal(promoted.claim.Spec) {
 			t.Fatal("premature turnover")
 		}
 		if !claimConfirmed(&x, "Invalidated") {

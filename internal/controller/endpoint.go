@@ -1,16 +1,13 @@
 package controller
 
 import (
-	"crypto/sha256"
-	"fmt"
-
+	"external-nat.clemon.icu/controller/internal/claim"
 	"external-nat.clemon.icu/controller/internal/mapping"
 )
 
 func endpointName(c mapping.Candidate) string {
 	m := c.Mapping
-	b := sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d", m.TargetAddress, m.Protocol, m.TargetPort)))
-	return fmt.Sprintf(claimPrefix+"%x", b[:28])
+	return claim.Name(m.TargetAddress, m.Protocol, m.TargetPort)
 }
 
 func (v *responsibility) unusedIndependent(s Snapshot) bool {

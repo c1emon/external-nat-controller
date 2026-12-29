@@ -33,7 +33,7 @@ func TestOptions(t *testing.T) {
 			t.Errorf("rejected %s: %v", args, err)
 		}
 	}
-	if err := Run(t.Context(), []string{"gateway", "freeze", "edge"}, strings.NewReader("yes\n"), io.Discard, io.Discard, false); err == nil || !strings.Contains(err.Error(), "非交互") {
+	if err := (Runner{}).Run(t.Context(), []string{"gateway", "freeze", "edge"}, strings.NewReader("yes\n"), io.Discard, io.Discard, false); err == nil || !strings.Contains(err.Error(), "非交互") {
 		t.Fatal("accepted a piped confirmation")
 	}
 }
@@ -96,7 +96,7 @@ func TestSubmission(t *testing.T) {
 			}
 			o.wait = tc.name != "async"
 			var out, stderr bytes.Buffer
-			err = diagnostic(submit(t.Context(), c, o, strings.NewReader(tc.answer), &out, &stderr))
+			err = diagnostic(Runner{}.submit(t.Context(), c, o, strings.NewReader(tc.answer), &out, &stderr))
 			if c.posts != tc.posts || (err == nil) != tc.ok || strings.Contains(stderr.String(), "private") {
 				t.Fatal("incorrect submission", c.posts, err)
 			}

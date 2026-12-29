@@ -174,3 +174,15 @@ func TestGatewayAccessConfirmation(t *testing.T) {
 		t.Fatal("accepted stale confirmation")
 	}
 }
+
+func TestUnverifiedRoundAdvice(t *testing.T) {
+	g := &api.NATGateway{ObjectMeta: metav1.ObjectMeta{UID: "id", Generation: 1},
+		Status: api.NATGatewayStatus{GatewayUID: "id", ObservedGeneration: 1, Reason: "UnverifiedRound", Paused: true, PendingRound: "round"}}
+	for _, isolation := range []*api.Isolation{nil, {ConfirmedBy: "operator"}} {
+		g.Status.Isolation = isolation
+		advice, _ := gatewayView(g, true)["advice"].(string)
+		if !strings.Contains(advice, "请求已结束") || !strings.Contains(advice, "退避") {
+			t.Fatal(advice)
+		}
+	}
+}

@@ -14,7 +14,7 @@
 
 ## Controller 开发阶段
 
-按以下顺序组织工作。各阶段用本仓测试或替身验证交付结果，联合验收另记。C1 已完成[本地验证](docs/acceptance.md#c1-本地结果与-p1-对照)，C2 已完成[隔离决策验证](docs/acceptance.md#c2-本地验证结果)，C3 已完成[隔离静态闭环验证](docs/acceptance.md#c3-本地验证结果)，[C4、C5 方案与分步验收](docs/c4-c5-design.md)已完成本地验证，C6 已完成 [M4A 的 OPNsense 联合验收](docs/m4a-acceptance.md)，跨平台能力留给 M4B，C7.1 已完成设计审查，C7.2 已实现[正式入口与主备运行](docs/operations.md#c72-启动参数)，C7.3 已完成[准入、权限和证书本地验证](docs/acceptance.md#c73-本地验证结果)，C7.4 已完成[安装与升级本地验证](docs/acceptance.md#c74-本地验证结果)，C7.5 已完成[运维 CLI 本地验证](docs/acceptance.md#c75-本地验证结果)，C7.6 已完成[可观测性本地验证](docs/acceptance.md#c76-本地验证结果)，C7.7 已完成[制品与发布流程本地准备](docs/release.md)，下一阶段为 C7.8 独立复审与交接。
+按以下顺序组织工作。各阶段用本仓测试或替身验证交付结果，联合验收另记。C1 已完成[本地验证](docs/acceptance.md#c1-本地结果与-p1-对照)，C2 已完成[隔离决策验证](docs/acceptance.md#c2-本地验证结果)，C3 已完成[隔离静态闭环验证](docs/acceptance.md#c3-本地验证结果)，[C4、C5 方案与分步验收](docs/c4-c5-design.md)已完成本地验证，C6 已完成 [M4A 的 OPNsense 联合验收](docs/m4a-acceptance.md)，跨平台能力留给 M4B，C7.1 已完成设计审查，C7.2 已实现[正式入口与主备运行](docs/operations.md#c72-启动参数)，C7.3 已完成[准入、权限和证书本地验证](docs/acceptance.md#c73-本地验证结果)，C7.4 已完成[安装与升级本地验证](docs/acceptance.md#c74-本地验证结果)，C7.5 已完成[运维 CLI 本地验证](docs/acceptance.md#c75-本地验证结果)，C7.6 已完成[可观测性本地验证](docs/acceptance.md#c76-本地验证结果)，C7.7 已完成[制品与发布流程本地准备](docs/release.md)，C7.8 已完成[独立复审与本地回归](docs/acceptance.md#c78-本地验证结果)。[M5A 交接](docs/c7-design.md#c78-独立复审与交接)仍需最终候选和单独授权。
 
 | 阶段 | 开发内容 | 本仓完成判据 |
 | --- | --- | --- |

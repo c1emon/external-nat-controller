@@ -315,6 +315,14 @@ func setup(m ctrl.Manager, ns string, ready healthz.Checker, e *Engine, run Proc
 func processReady(ctx context.Context, e *Engine, b Batch, run Process) (ctrl.Result, error) {
 	var failures uint64
 	if e != nil {
+		// Preserve initial admission confirmation for cleanup after takeover.
+		// A confirmed standby need not probe the route for every queued key.
+		if e.writer != nil && !e.writer.accepting() {
+			if !e.admissionGate.confirmed.Load() {
+				e.admissionAllowed(ctx)
+			}
+			return ctrl.Result{RequeueAfter: time.Second}, nil
+		}
 		failures = e.admissionGate.failures.Load()
 		b.CleanupOnly = !e.admissionAllowed(ctx)
 		if b.CleanupOnly && !e.admissionGate.confirmed.Load() {

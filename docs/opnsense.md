@@ -4,7 +4,7 @@
 
 ## 1. 职责与设备前提
 
-首版仅纳入通过验证的 26.7 Community Edition 补丁。网关管理员独立安装、升级 os-external-nat，管理本地授权、接口、地址范围、容量及预留。Controller 仅通过原生 HTTPS 和最小权限 ACL 访问 `/api/external_nat/v1/`，不使用普通防火墙 API、全局 Apply 或设备配置写入权限。
+当前隔离实验覆盖 OPNsense 26.7 CE Nano amd64。未列出的版本允许使用，管理界面提示未测试。Controller 不按平台版本过滤，仍核实设备报告的兼容等级、权限与能力。网关管理员独立安装、升级 os-external-nat，管理本地授权、接口、地址范围、容量及预留。Controller 仅通过原生 HTTPS 和最小权限 ACL 访问 `/api/external_nat/v1/`，不使用普通防火墙 API、全局 Apply 或设备配置写入权限。
 
 设备以独立 SQLite 保存权威状态，日常只读 config.xml。rdr 和过滤尾部各一个固定调用点，专用 Anchor 为 external-nat。管理员协调首次挂载及全局维护，预留标签、地址、端口，核实其他规则和路由。插件只更改自有规则，不清空已有连接。
 

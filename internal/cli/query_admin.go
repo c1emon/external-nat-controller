@@ -53,6 +53,8 @@ func gatewayView(g *api.NATGateway, detail bool) view {
 		r["advice"] = "请等待控制器核对当前网关代次。"
 	case s.Isolation != nil && s.Isolation.ConfirmedBy == "":
 		r["advice"] = "请隔离旧主并核实在途操作，再确认隔离。"
+	case s.Reason == "UnverifiedRound":
+		r["advice"] = "请从独立设备记录核实本轮所有请求已结束及 All、Write 两类退避截止时间，再按交接手册提供轮次证据。核清前勿重发或释放 VIP。"
 	case s.Paused:
 		r["advice"] = "请逐项核查暂停事件与设备保护状态，再决定是否恢复。"
 	case s.Reason == "GatewayUnknown":

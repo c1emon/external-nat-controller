@@ -33,7 +33,7 @@ func TestRememberDeclarationSource(t *testing.T) {
 	ctx := t.Context()
 	c, q, r, id := sourceFixture(t)
 	holder := "writer"
-	lease := coord.Lease{ObjectMeta: meta.ObjectMeta{Name: "lease", Namespace: "default", UID: "uid"}, Spec: coord.LeaseSpec{HolderIdentity: &holder}}
+	lease := coord.Lease{ObjectMeta: meta.ObjectMeta{Name: "lease", Namespace: "default", UID: "uid"}, Spec: coord.LeaseSpec{HolderIdentity: &holder, LeaseDurationSeconds: new(leaseSeconds)}}
 	if err := c.Writer.Create(ctx, &lease); err != nil {
 		t.Fatal(err)
 	}

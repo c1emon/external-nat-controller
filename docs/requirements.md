@@ -83,7 +83,7 @@
 
 管理员可与控制器共用设备，但须独占预留受管范围并协调共享提交。管理员负责固件或网络变化后的隔离和复验、不可见占用、已有连接及永久丢失集群时的处置。不能保证发现不可见的并发修改、运行规则单独漂移或设备错误报告成功。实际公网可达性由部署方验证。
 
-OPNsense 仅支持通过验证的 26.7 Community Edition 补丁版本。后续 OpenWrt 插件须独立验证。网关管理员手动安装升级，按[接入要求](operations.md#接入验证)核实设备和链路，多入口默认关闭，验证后在插件本地启用。[历史实验](gateway-api-validation.md)和[Anchor 原型](opnsense-firewall-hooks.md)不代表正式插件联动验收。VyOS 仅作对照。
+OPNsense 允许安装使用未测试版本，管理页面提示运维人员自行评估，无需额外确认。平台测试范围与协议、设备能力和本地授权分别判断。后续 OpenWrt 插件须独立验证。网关管理员手动安装升级，按[接入要求](operations.md#接入验证)核实设备和链路，多入口默认关闭，验证后在插件本地启用。[历史实验](gateway-api-validation.md)和[Anchor 原型](opnsense-firewall-hooks.md)不代表正式插件联动验收。VyOS 仅作对照。
 
 不包含动态分配公网端口、多 WAN、非 Kubernetes 来源、控制器运行时动态加载插件、通用防火墙管理或同一受管范围多方写入。OPNsense 不回退到普通防火墙 API 或全局提交。[PCP 协议](pcp.md)、[Debian 实验](pcp-lab.md)和[OPNsense PCP 验证](pcp-opnsense-validation.md)仅作后续研究参考，不作为首版依赖或自动回退。
 

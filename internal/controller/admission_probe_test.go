@@ -99,6 +99,21 @@ func TestAdmissionGate(t *testing.T) {
 	tlsErr, routeErr = nil, errRouteMissing
 	run("blocked", time.Second, false)
 	routeErr = nil
+	e.writer = &writer{}
+	run("blocked", time.Second, false)
+	if !e.admissionGate.confirmed.Load() {
+		t.Fatal("standby did not establish initial admission confirmation")
+	}
+	before := e.admissionGate.failures.Load()
+	routeErr = errRouteMissing
+	run("blocked", time.Second, false)
+	if e.admissionGate.failures.Load() != before {
+		t.Fatal("confirmed standby repeated the admission probe")
+	}
+	e.writer.ctx = t.Context()
+	run("cleanup", 5*time.Second, false)
+	e.writer = nil
+	routeErr = nil
 	run("normal", 5*time.Minute, false)
 	run("normal", time.Second, true)
 	run("cleanup", 5*time.Second, false)

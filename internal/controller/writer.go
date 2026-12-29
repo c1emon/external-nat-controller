@@ -45,11 +45,16 @@ func (w *writer) renewedNow() {
 	}
 }
 
+func heldLease(l *coord.Lease, holder string) bool {
+	return l.UID != "" && l.ResourceVersion != "" && l.DeletionTimestamp == nil &&
+		l.Spec.LeaseDurationSeconds != nil && *l.Spec.LeaseDurationSeconds == leaseSeconds &&
+		l.Spec.HolderIdentity != nil && *l.Spec.HolderIdentity == holder
+}
+
 func (w *writer) elect(ctx context.Context, key client.ObjectKey) (coord.Lease, error) {
-	var observed string
+	var observed, previous string
 	var since time.Time
 	holder := fresh()
-	duration := leaseSeconds
 	for ctx.Err() == nil {
 		select {
 		case <-w.shutdown:
@@ -57,28 +62,41 @@ func (w *writer) elect(ctx context.Context, key client.ObjectKey) (coord.Lease, 
 		default:
 		}
 		var l coord.Lease
-		err := w.Reader.Get(ctx, key, &l)
+		attempt, cancel := context.WithTimeout(ctx, 2*time.Second)
+		err := w.Reader.Get(attempt, key, &l)
 		absent := errors.IsNotFound(err)
 		if err == nil && l.ResourceVersion != observed {
 			observed = l.ResourceVersion
 			since = time.Now()
 		}
 		// Legacy C3 locks have no duration and require explicit fencing.
-		if absent || err == nil && l.DeletionTimestamp == nil && l.Spec.LeaseDurationSeconds != nil && *l.Spec.LeaseDurationSeconds == duration && time.Since(since) >= time.Duration(duration)*time.Second {
+		invalid := err == nil && (l.Spec.LeaseDurationSeconds == nil || *l.Spec.LeaseDurationSeconds != leaseSeconds)
+		if absent || err == nil && !invalid && l.DeletionTimestamp == nil && time.Since(since) >= time.Duration(leaseSeconds)*time.Second {
 			if absent {
 				l = coord.Lease{ObjectMeta: meta.ObjectMeta{Name: key.Name, Namespace: key.Namespace}}
 			}
 			now := meta.NowMicro()
-			l.Spec = coord.LeaseSpec{HolderIdentity: &holder, LeaseDurationSeconds: &duration, AcquireTime: &now, RenewTime: &now}
+			uid := l.UID
+			l.Spec = coord.LeaseSpec{HolderIdentity: new(holder), LeaseDurationSeconds: new(leaseSeconds), AcquireTime: &now, RenewTime: &now}
 			if absent {
-				err = w.Writer.Create(ctx, &l)
+				err = w.Writer.Create(attempt, &l)
 			} else {
-				err = w.Writer.Update(ctx, &l)
+				err = w.Writer.Update(attempt, &l)
 			}
-			if err == nil && l.UID != "" && l.ResourceVersion != "" {
+			if err == nil && attempt.Err() == nil && heldLease(&l, holder) && (absent || uid == l.UID) {
+				cancel()
 				return l, nil
 			}
+			if err == nil {
+				err = errSync
+			}
 		}
+		reason := electionFailure(err, invalid, attempt.Err())
+		cancel()
+		if reason != "" && reason != previous && ctx.Err() == nil {
+			slog.Warn("Writer Lease election blocked", "reason", reason)
+		}
+		previous = reason
 		select {
 		case <-w.shutdown:
 			return coord.Lease{}, context.Canceled
@@ -87,6 +105,21 @@ func (w *writer) elect(ctx context.Context, key client.ObjectKey) (coord.Lease, 
 		}
 	}
 	return coord.Lease{}, ctx.Err()
+}
+
+func electionFailure(err error, invalid bool, deadline error) string {
+	switch {
+	case deadline == context.DeadlineExceeded:
+		return "Timeout"
+	case invalid:
+		return "IncompatibleLease"
+	case errors.IsForbidden(err), errors.IsUnauthorized(err):
+		return "AccessDenied"
+	case err == nil, errors.IsConflict(err), errors.IsAlreadyExists(err), errors.IsNotFound(err):
+		return ""
+	default:
+		return "LeaseUnavailable"
+	}
 }
 
 func (w *writer) Start(ctx context.Context) (result error) {
@@ -185,7 +218,7 @@ func (w *writer) verify(ctx context.Context, renew bool) bool {
 	stale := func() bool { return time.Since(w.renewed) > writerFreshness }
 	if stale() || w.Reader.Get(probe, w.key, &l) != nil || stale() ||
 		l.UID != w.lease.UID || l.ResourceVersion != w.lease.ResourceVersion ||
-		l.DeletionTimestamp != nil || l.Spec.HolderIdentity == nil || *l.Spec.HolderIdentity != *w.lease.Spec.HolderIdentity {
+		!heldLease(&l, *w.lease.Spec.HolderIdentity) {
 		if ctx.Err() == nil && w.ctx.Err() == nil {
 			w.metrics.endTerm(true)
 			w.stop()
@@ -196,7 +229,8 @@ func (w *writer) verify(ctx context.Context, renew bool) bool {
 	if renew {
 		now := meta.NowMicro()
 		l.Spec.RenewTime = &now
-		if w.Writer.Update(probe, &l) != nil {
+		if w.Writer.Update(probe, &l) != nil || probe.Err() != nil || stale() ||
+			l.UID != w.lease.UID || !heldLease(&l, *w.lease.Spec.HolderIdentity) {
 			if ctx.Err() == nil && w.ctx.Err() == nil {
 				w.metrics.endTerm(true)
 				w.stop()

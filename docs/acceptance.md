@@ -226,6 +226,15 @@ Service、cert-manager 与可选 Claim 权限在此阶段验证模板渲染。�
 - 稳定版和 RC 示例均生成两份 Controller、四份 CLI 归档、Chart、清单和 OCI 镜像。检查 Go 平台元数据、Chart 版本及渲染、Krew 清单、两架构镜像索引、非 root 用户、入口和摘要。RC 镜像用 skopeo 保持摘要复制到本地 OCI 目录。macOS arm64 手动安装和 Krew 0.5.0 离线安装同批 RC 后，kubectl ext-nat --help 输出一致。
 - 两仓工作流通过 actionlint，脚本通过 ShellCheck。摘要错误、附件变更或缺失均拒绝。离线替身验证仓库已有版本冲突、查询失败和重复执行。尚未实际运行 GitHub Actions、FreeBSD 构建、上传、公开下载或外部部署。其他目标平台的归档检查不代表原生运行验证，M5A 另行授权。
 
+## C7.8 本地验证结果
+
+2026-12-29，完成 Controller 和插件独立复审及修复。环境与范围沿用 C7.7，本阶段按改动范围定向重跑。
+
+- Go 全仓单测、竞态单测、vet、Controller 和 CLI 构建通过。单测覆盖未列入基线的平台仍按 Gateway 返回能力检查申请、UnverifiedRound 的只读中断和已确认隔离两种恢复指引。
+- integration 标签下执行 21 项顶层定向竞态测试，无顶层跳过。覆盖 Kubernetes 1.37.0 envtest 主备接管、权限与准入故障，以及本地时钟和客户端替身下的排空、限时竞争、异常持有者和租期回包。确认后的备用不再按队列项重复探测，接管仍检查失联限制。集群内和 VM 示例通过 Helm lint，渲染检查覆盖合法 IPv6 SAN 与错误 DNS、IP 和端口。发布工作流通过 actionlint。
+- 插件 b86781f 的禁网 PHP 回归 106 次、模拟浏览器 47 项通过。双栈、Firewall、重绑定、Dynamic 和多入口五项跨仓联测全部通过。测试范围提示与设备资格分离，默认 0.10.0 仍为 Unsupported。合格构建、PF 和管理页面均使用本地替身。
+- 未新增真实平台覆盖，未运行 FreeBSD 正式构建、远程工作流、M5A 或正式发布。接续条件见[交接说明](c7-design.md#c78-独立复审与交接)。
+
 ## 目标网关接入
 
 

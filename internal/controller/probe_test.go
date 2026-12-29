@@ -39,6 +39,7 @@ func TestIncidentDuringProbe(t *testing.T) {
 }
 func TestProbe(t *testing.T) {
 	for _, tc := range []struct{ old, new, reason string }{
+		{`"platformVersion":"test"`, `"platformVersion":"26.8"`, ""},
 		{"Full", "Full", ""}, {"Full", "Unsupported", "Unsupported"}, {"Full", "CleanupOnly", "CleanupOnly"}, {`"Read","Write"`, `"Read"`, "PermissionDenied"}, {`"TCP"`, `"UDP"`, ""}, {`"revision":"10"`, `"revision":null`, "GatewayUnknown"}, {`"state":"Ready"`, `"state":"Unknown"`, "GatewayUnknown"}, {"batch", "409", "GatewayUnknown"}, {"batch", "missing", ""}, {"batch", "allow", ""},
 	} {
 		t.Run(tc.new, func(t *testing.T) {
@@ -76,6 +77,9 @@ func TestProbe(t *testing.T) {
 			defer c.Close()
 			req := candidates()
 			f := probe(context.Background(), c, req)
+			if tc.new == `"platformVersion":"26.8"` && (f.Capabilities.PlatformVersion != "26.8" || !slices.Contains(d.Calls(), "check")) {
+				t.Fatal("unlisted platform must preserve the reported version and check eligible mappings")
+			}
 			if tc.new == `"UDP"` && (len(f.Decisions) != 0 || slices.Contains(d.Calls(), "check")) {
 				t.Fatal("TCP was checked without a TCP profile")
 			}

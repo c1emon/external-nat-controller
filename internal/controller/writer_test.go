@@ -202,3 +202,73 @@ func TestWriterStaleAfterGet(t *testing.T) {
 		}
 	})
 }
+
+type blockedLeaseReader struct {
+	client.Reader
+	calls int
+}
+
+func (r *blockedLeaseReader) Get(ctx context.Context, _ client.ObjectKey, _ client.Object, _ ...client.GetOption) error {
+	r.calls++
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestWriterElectionTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := new(blockedLeaseReader)
+		w := &writer{Store: &Store{Reader: r}}
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		if _, err := w.elect(ctx, client.ObjectKey{}); err != context.DeadlineExceeded || r.calls != 2 {
+			t.Fatal(err, r.calls)
+		}
+	})
+	if electionFailure(nil, true, nil) != "IncompatibleLease" ||
+		electionFailure(apierrors.NewUnauthorized("hidden"), false, nil) != "AccessDenied" ||
+		electionFailure(nil, false, nil) != "" {
+		t.Fatal("election failure classification")
+	}
+}
+
+type changedLeaseResponse struct{ client.Writer }
+
+func (r changedLeaseResponse) Create(ctx context.Context, obj client.Object, opts ...client.CreateOption) error {
+	if err := r.Writer.Create(ctx, obj, opts...); err != nil {
+		return err
+	}
+	*obj.(*coord.Lease).Spec.HolderIdentity = "unexpected"
+	return nil
+}
+
+func (r changedLeaseResponse) Update(ctx context.Context, obj client.Object, opts ...client.UpdateOption) error {
+	if err := r.Writer.Update(ctx, obj, opts...); err != nil {
+		return err
+	}
+	*obj.(*coord.Lease).Spec.LeaseDurationSeconds = 1
+	return nil
+}
+
+func TestWriterRejectsChangedLeaseResponse(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := &leaseClient{Client: fake.NewClientBuilder().Build()}
+		w := &writer{Store: &Store{Reader: c, Writer: changedLeaseResponse{c}}}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if _, err := w.elect(ctx, client.ObjectKey{Namespace: "default", Name: "other"}); err != context.DeadlineExceeded {
+			t.Fatal("accepted changed acquisition", err)
+		}
+
+		w, stop, exit := runWriter(t, c)
+		defer stop()
+		w.mu.Lock()
+		w.Writer = changedLeaseResponse{c}
+		w.mu.Unlock()
+		if w.verify(t.Context(), true) || w.accepting() {
+			t.Fatal("accepted changed renewal")
+		}
+		if err := <-exit; err == nil || c.released {
+			t.Fatal("changed renewal exited cleanly or released")
+		}
+	})
+}

@@ -5,7 +5,7 @@
 ## 准备构建和配置
 
 - 集群内复制[集群示例](../config/examples/cluster-values.yaml)为自己的 values 文件，替换 `gateway` 为唯一网关名，填写节点可获取的 `image.repository` 和唯一的 `image.tag`。默认 `dev` 仅作占位。默认两个副本，单实例设 `replicaCount: 1`。Pod 以 65532 运行，根文件系统和证书目录只读。
-- VM 使用 [VM 示例](../config/examples/vm-values.yaml)，填写实际 `controllerUser` 和 API Server 可达的 `webhook.url`（仅 HTTPS 源地址）。每台 VM 另行指定同一个网关。Chart 不创建 ServiceAccount、Service 或 Deployment。先准备好[服务文件和身份](../deploy/vm/README.md)，待集群侧资源和证书就绪后启动。
+- VM 使用 [VM 示例](../config/examples/vm-values.yaml)，填写实际 `controllerUser` 和 API Server 可达的 `webhook.url`（仅 HTTPS 源地址，使用合法 DNS 名、IPv4 或带方括号的 IPv6，不带路径）。每台 VM 另行指定同一个网关。Chart 不创建 ServiceAccount、Service 或 Deployment。先准备好[服务文件和身份](../deploy/vm/README.md)，待集群侧资源和证书就绪后启动。
 - 两种方式默认关闭 Claim。启用前完成 [LB 依赖、共享准入和身份核验](operations.md#claim-访问与初始化)，设 `claimAccess: true`，VM 同步设置环境文件。
 - 按[证书手册](webhook-tls.md)准备 cert-manager、cainjector 和已有签发者（默认同命名空间的 Issuer `external-nat-webhook-ca`）。自备证书时在 values 中设置 `webhook.certManager.enabled: false` 和 `webhook.caBundle` 的 PEM 多行文本，另行配置同命名空间的 TLS Secret `external-nat-webhook-tls` 或 VM 文件。私钥不得写入 values。使用 cert-manager 的 VM 需要分发和续签同步。
 

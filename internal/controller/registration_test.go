@@ -212,6 +212,11 @@ func TestRegistrationRendering(t *testing.T) {
 	if dns, _, _ := unstructured.NestedStringSlice(cert.Object, "spec", "dnsNames"); len(dns) != 1 || dns[0] != "nat.example.org" {
 		t.Fatal("incorrect VM SAN")
 	}
+	vm = renderRegistration(t, "--set", "controllerUser=nat-vm,webhook.url=https://[2001:db8::1]:9443")
+	cert = vm.find(t, "Certificate", "external-nat-webhook-tls")
+	if ips, _, _ := unstructured.NestedStringSlice(cert.Object, "spec", "ipAddresses"); len(ips) != 1 || ips[0] != "2001:db8::1" {
+		t.Fatal("incorrect VM IPv6 SAN")
+	}
 	for _, flags := range []string{
 		"", "gateway=*", "gateway=edge,replicaCount=0", "gateway=edge,replicaCount=3",
 		"gateway=edge,controllerUser=nat-vm",
@@ -222,6 +227,11 @@ func TestRegistrationRendering(t *testing.T) {
 		"webhook.url=https://nat.example.org,controllerUser=nat-vm,claimAccess=true",
 		"webhook.url=https://nat.example.org",
 		"controllerUser=nat-vm,webhook.url=http://nat.example.org",
+		"controllerUser=nat-vm,webhook.url=https://bad..host:9443",
+		"controllerUser=nat-vm,webhook.url=https://-bad.example",
+		"controllerUser=nat-vm,webhook.url=https://192.0.2.256",
+		"controllerUser=nat-vm,webhook.url=https://[dead]",
+		"controllerUser=nat-vm,webhook.url=https://[1::2::3]",
 		"controllerUser=nat-vm,webhook.url=https://nat.example.org:0",
 		"controllerUser=nat-vm,webhook.url=https://nat.example.org:65536",
 		"gateway=edge,webhook.certManager.enabled=false",

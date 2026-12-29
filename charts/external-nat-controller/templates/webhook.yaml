@@ -10,6 +10,29 @@
 {{- fail "webhook.url port must be in 1..65535" -}}
 {{- end -}}
 {{- $host = (urlParse $hook.url).hostname -}}
+{{- if contains "[" $hook.url -}}
+{{- $sides := splitList "::" $host -}}
+{{- $groups := len (compact (splitList ":" $host)) -}}
+{{- if or (gt (len $sides) 2) (and (eq (len $sides) 1) (ne $groups 8)) (and (eq (len $sides) 2) (ge $groups 8)) -}}
+{{- fail "invalid webhook IPv6 address" -}}
+{{- end -}}
+{{- range $side := $sides -}}
+{{- if and $side (not (regexMatch "^[a-fA-F0-9]{1,4}(:[a-fA-F0-9]{1,4})*$" $side)) -}}
+{{- fail "invalid webhook IPv6 group" -}}
+{{- end -}}
+{{- end -}}
+{{- else -}}
+{{- if gt (len $host) 253 }}{{ fail "webhook host exceeds 253 characters" }}{{ end -}}
+{{- $ipv4 := regexMatch "^([0-9]+\\.){3}[0-9]+$" $host -}}
+{{- range $label := splitList "." $host -}}
+{{- if not (regexMatch "^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$" $label) -}}
+{{- fail "invalid webhook DNS label" -}}
+{{- end -}}
+{{- if and $ipv4 (or (gt (len $label) 3) (gt (atoi $label) 255) (regexMatch "^0[0-9]" $label)) -}}
+{{- fail "invalid webhook IPv4 address" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- else }}
 apiVersion: v1
 kind: Service

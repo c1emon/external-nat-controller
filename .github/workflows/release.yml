@@ -45,14 +45,12 @@ jobs:
           repository: c1emon/incus-lb-controller
           ref: 909436408e35e7bc29d1d951eb99ef5ca8c790e1 # v0.4.0
           path: incus-lb-controller
-          token: ${{ secrets.RELEASE_DEPENDENCIES_TOKEN }}
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: c1emon/opnsense-external-nat
-          ref: 405c57a7f9c93cc6c5d047cbb67df32cbb51d8ab
+          ref: a03864849102a6064b8d4df675a607c3b880a442
           path: opnsense-external-nat
-          token: ${{ secrets.RELEASE_DEPENDENCIES_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:

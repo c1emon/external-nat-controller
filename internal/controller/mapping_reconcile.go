@@ -116,6 +116,9 @@ func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) er
 	if len(remove) > 0 {
 		return c.send(ctx, cl, g, remove, f, check)
 	}
+	if c.batch.CleanupOnly {
+		return nil
+	}
 	if g.Status.Paused {
 		return c.resume(ctx, cl, f)
 	}
@@ -249,7 +252,7 @@ func (c *cycle) exit(ctx context.Context, f mapping.Facts) error {
 			if !v.Withdrawn || v.Review != nil && v.Review.ConfirmedBy != "" && !v.Review.Reported {
 				continue
 			}
-			if receivers == nil && v.Invalidated && !v.ModeChanged {
+			if !c.batch.CleanupOnly && receivers == nil && v.Invalidated && !v.ModeChanged {
 				receivers = c.renewalReceivers(f)
 			}
 			if c.renewalDemand(ctx, r, v, f, receivers) != yieldReference {

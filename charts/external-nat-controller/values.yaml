@@ -1,0 +1,15 @@
+# Empty creates external-nat-controller in the release namespace. For a VM,
+# specify the actual kubeconfig username (including the full SA prefix).
+controllerUser: ""
+claimAccess: false
+
+webhook:
+  # HTTPS origin only. Empty selects the dedicated in-cluster Service.
+  url: ""
+  # PEM trust bundle, e.g. --set-file webhook.caBundle=ca.pem.
+  # Disable certManager to manage trust and serving certificates yourself.
+  caBundle: ""
+  certManager:
+    enabled: true
+    issuerKind: Issuer
+    issuerName: external-nat-webhook-ca

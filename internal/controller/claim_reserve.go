@@ -98,9 +98,16 @@ func (e *Engine) reserveEntry(ctx context.Context, db inventory, a *api.NATMappi
 		if err = e.persist(ctx, r); err != nil {
 			return err
 		}
-		if !current() || !e.canReserve(ctx, v.Candidate, v.Service) || !e.writer.check(ctx) {
+		admitted := e.admissionAllowed(ctx)
+		if !admitted || !current() || !e.canReserve(ctx, v.Candidate, v.Service) || !e.writer.check(ctx) {
 			v.cancelClaimCreate(time.Time{})
-			return e.persist(ctx, r)
+			if err := e.persist(ctx, r); err != nil {
+				return err
+			}
+			if !admitted {
+				return errSync // Stop preparing other mappings in this cycle.
+			}
+			return nil
 		}
 		obj := &VIPReservationClaim{ObjectMeta: meta.ObjectMeta{Name: endpointName(p.Candidate), Finalizers: []string{finalizer}, Annotations: map[string]string{unstarted: "v1", termKey: e.writer.term, purpose: r.Gateway}}, Spec: v.claimSpec()}
 		createErr := e.Writer.Create(ctx, obj)

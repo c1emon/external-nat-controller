@@ -1,0 +1,4 @@
+apiVersion: v2
+name: external-nat-controller
+description: External NAT controller admission and access
+version: 0.1.0

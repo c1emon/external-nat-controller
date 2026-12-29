@@ -113,10 +113,11 @@ func Run(ctx context.Context, m ctrl.Manager) error {
 }
 
 type Batch struct {
-	Name     string
-	Gateway  *api.NATGateway
-	Mappings []api.NATMapping
-	Actions  []api.NATGatewayAction
+	CleanupOnly bool
+	Name        string
+	Gateway     *api.NATGateway
+	Mappings    []api.NATMapping
+	Actions     []api.NATGatewayAction
 }
 type Process func(context.Context, Batch) (time.Duration, error)
 
@@ -150,14 +151,33 @@ func setup(m ctrl.Manager, ns string, ready healthz.Checker, e *Engine, run Proc
 	})); err != nil {
 		return err
 	}
-	check := func(r *http.Request) error {
+	cacheReady := func(r *http.Request) error {
 		if !synced.Load() {
 			return errSync
 		}
-		return ready(r)
+		return nil
 	}
-	if err := m.AddReadyzCheck("dependencies", check); err != nil {
-		return err
+	if e == nil {
+		if err := m.AddReadyzCheck("dependencies", func(r *http.Request) error {
+			if err := cacheReady(r); err != nil {
+				return err
+			}
+			return ready(r)
+		}); err != nil {
+			return err
+		}
+	} else {
+		if err := m.AddReadyzCheck("cache", cacheReady); err != nil {
+			return err
+		}
+		if err := m.AddReadyzCheck("tls", e.admissionGate.tls); err != nil {
+			return err
+		}
+		if err := m.AddReadyzCheck("admission", func(r *http.Request) error {
+			return e.admissionGate.route(r.Context())
+		}); err != nil {
+			return err
+		}
 	}
 	for _, idx := range []struct {
 		obj   client.Object
@@ -263,12 +283,11 @@ func setup(m ctrl.Manager, ns string, ready healthz.Checker, e *Engine, run Proc
 	}
 	return builderCtrl.
 		Complete(reconcile.Func(func(ctx context.Context, r ctrl.Request) (ctrl.Result, error) {
-			if check(nil) != nil {
+			if cacheReady(nil) != nil || e == nil && ready(nil) != nil {
 				return ctrl.Result{RequeueAfter: time.Second}, nil
 			}
 			if r.Namespace != "" {
-				after, err := run(ctx, Batch{})
-				return ctrl.Result{RequeueAfter: after}, err
+				return processReady(ctx, e, Batch{}, run)
 			}
 			b := Batch{Name: r.Name}
 			g := new(api.NATGateway)
@@ -286,10 +305,32 @@ func setup(m ctrl.Manager, ns string, ready healthz.Checker, e *Engine, run Proc
 			}
 			b.Mappings = requests.Items
 			b.Actions = actions.Items
-			after, err := run(ctx, b)
-			if err == nil && after <= 0 && (g.Name != "" || len(b.Mappings)+len(b.Actions) > 0) {
-				after = 5 * time.Minute
-			}
-			return ctrl.Result{RequeueAfter: after}, err
+			return processReady(ctx, e, b, run)
 		}))
+}
+
+func processReady(ctx context.Context, e *Engine, b Batch, run Process) (ctrl.Result, error) {
+	var failures uint64
+	if e != nil {
+		failures = e.admissionGate.failures.Load()
+		b.CleanupOnly = !e.admissionAllowed(ctx)
+		if b.CleanupOnly && !e.admissionGate.confirmed.Load() {
+			return ctrl.Result{RequeueAfter: time.Second}, nil
+		}
+	}
+	after, err := run(ctx, b)
+	if err == nil && e != nil && failures != e.admissionGate.failures.Load() {
+		// Retry even idle keys after a failure here or at the write barrier.
+		retry := time.Second
+		if b.CleanupOnly {
+			retry = 5 * time.Second
+		}
+		if after <= 0 || after > retry {
+			after = retry
+		}
+	}
+	if err == nil && after <= 0 && (b.Gateway != nil || len(b.Mappings)+len(b.Actions) > 0) {
+		after = 5 * time.Minute
+	}
+	return ctrl.Result{RequeueAfter: after}, err
 }

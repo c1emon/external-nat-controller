@@ -32,7 +32,7 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (after time.Du
 	// Keep global policy and Claim work. Only unstarted actions can require
 	// a local rejection on an unselected gateway.
 	unselected := o.ManagedGateway != "" && b.Name != "" && b.Name != o.ManagedGateway
-	if unselected && (e.writer == nil || len(b.Actions) == 0) {
+	if unselected && (b.CleanupOnly || e.writer == nil || len(b.Actions) == 0) {
 		return 0, nil
 	}
 	var db inventory
@@ -144,7 +144,12 @@ func (c *cycle) reconcile(ctx context.Context, onPlans func(string, []mapping.Pl
 	if err := c.updateManagement(ctx); err != nil {
 		return 0, err
 	}
-	if c.writer != nil && !c.retry {
+	// Device observation may have taken several request timeouts. Recheck
+	// before processing receipts, renewals or new journal preparations.
+	if c.writeEnabled && !c.retry && !c.batch.CleanupOnly && !c.admissionAllowed(ctx) {
+		c.batch.CleanupOnly = true
+	}
+	if c.writer != nil && !c.retry && !c.batch.CleanupOnly {
 		if err := c.finishRetirement(ctx); err != nil {
 			return 0, err
 		}
@@ -153,8 +158,10 @@ func (c *cycle) reconcile(ctx context.Context, onPlans func(string, []mapping.Pl
 		if c.retry {
 			return 0, errSync
 		}
-		if err := c.cleanupActions(ctx); err != nil {
-			return 0, err
+		if !c.batch.CleanupOnly {
+			if err := c.cleanupActions(ctx); err != nil {
+				return 0, err
+			}
 		}
 		if err := c.exit(ctx, c.input.Facts); err != nil {
 			return 0, err
@@ -178,13 +185,25 @@ func (c *cycle) resolveBatch(ctx context.Context) error {
 	if err := c.resolveGateway(ctx); err != nil {
 		return err
 	}
+	// Keep detecting old terms, but never consume an isolation confirmation
+	// or any other management intent without an available admission path.
+	if !c.batch.CleanupOnly && slices.ContainsFunc(c.batch.Actions, func(a api.NATGatewayAction) bool {
+		return !completed(a.Status)
+	}) && !c.admissionAllowed(ctx) {
+		c.batch.CleanupOnly = true
+	}
+	if c.batch.CleanupOnly {
+		c.batch.Actions = nil
+	}
 	if c.writer != nil && c.batch.Gateway != nil {
 		if err := c.isolate(ctx); err != nil {
 			return err
 		}
 	}
-	if err := c.actions(ctx, c.batch.Gateway, c.batch.Actions, c.usable); err != nil {
-		return err
+	if !c.batch.CleanupOnly {
+		if err := c.actions(ctx, c.batch.Gateway, c.batch.Actions, c.usable); err != nil {
+			return err
+		}
 	}
 	for i := range c.batch.Mappings {
 		r := c.resolve(ctx, &c.batch.Mappings[i], c.input.Gateway, c.snap.Policy)
@@ -227,6 +246,11 @@ func (c *cycle) resolveGateway(ctx context.Context) error {
 	}
 	if !valid {
 		c.input.Facts.Reason = "InvalidGateway"
+		c.input.Gateway = nil
+		return nil
+	}
+	if c.batch.CleanupOnly && (!hasNATFinalizer(g) || g.Status.GatewayUID != string(g.UID) || g.Status.Connection != connection(g.Spec)) {
+		c.input.Facts.Reason = "AdmissionUnavailable"
 		c.input.Gateway = nil
 		return nil
 	}

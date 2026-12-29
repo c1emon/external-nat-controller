@@ -107,7 +107,7 @@ func (e *Engine) renewClaim(ctx context.Context, r *record, v *responsibility, r
 				return err
 			}
 		}
-		if !revalidate() {
+		if !e.admissionAllowed(ctx) || !revalidate() {
 			return errSync
 		}
 		x.Spec.RequestID = v.RenewID

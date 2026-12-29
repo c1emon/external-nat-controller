@@ -26,7 +26,7 @@
 
 ### C7.3 准入、身份和证书
 
-[当前探针](../internal/controller/engine.go)依赖非法 Mapping 的 dry-run 返回固定拒绝文案。[运行循环](../internal/controller/runtime.go)在调谐前重复检查，失联会一并停止清理。测试使用直连地址，不能证明 Service 冷启动成功。
+[准入探针](../internal/controller/admission_probe.go)使用通过原生校验的 Mapping 和结构化拒绝原因。[运行循环](../internal/controller/runtime.go)区分首次确认与运行中失联，保留有证据的清理通道。见[运维说明](operations.md#准入状态和故障处置)和[本地验收](acceptance.md#c73-本地验证结果)。测试使用直连地址，不能证明 Service 冷启动成功。
 
 | 请求 | 目标行为 |
 | --- | --- |

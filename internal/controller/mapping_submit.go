@@ -156,6 +156,11 @@ func (e *Engine) submitSet(ctx context.Context, cl *gateway.Client, g *api.NATGa
 		return err
 	}
 	valid := func() bool {
+		// A read or journal update can outlast the admission check that
+		// started this cycle. Only a pure Delete can proceed independently.
+		if batch.kind != "Delete" && !e.admissionAllowed(ctx) {
+			return false
+		}
 		var live api.NATGateway
 		if e.Reader.Get(ctx, client.ObjectKeyFromObject(g), &live) != nil ||
 			live.UID != g.UID || live.ResourceVersion != g.ResourceVersion || live.Status.PendingRound != g.Status.PendingRound ||

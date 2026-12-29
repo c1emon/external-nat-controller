@@ -8,6 +8,7 @@ import (
 	m "external-nat.clemon.icu/controller/internal/mapping"
 	v1 "k8s.io/api/admission/v1"
 	core "k8s.io/api/core/v1"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"reflect"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -16,6 +17,8 @@ import (
 )
 
 var errChanged = errors.New("dependency changed")
+
+const ProtectedFinalizer meta.CauseType = "ExternalNATProtectedFinalizer"
 
 type Hook struct {
 	ManagedGateway string
@@ -42,7 +45,16 @@ func (h Hook) Handle(ctx context.Context, r a.Request) a.Response {
 	if r.SubResource == "status" || h.allow(ctx, r) {
 		return a.Allowed("")
 	}
-	return a.Denied("invalid or protected external NAT resource")
+	resp := a.Denied("invalid or protected external NAT resource")
+	// Report the precise rejection only for dry-run creates. This never
+	// bypasses admission, even for the authenticated controller.
+	if r.Operation == v1.Create && r.Kind.Kind == "NATMapping" && r.DryRun != nil && *r.DryRun {
+		var n api.NATMapping
+		if json.Unmarshal(r.Object.Raw, &n) == nil && n.Name == r.Name && reflect.DeepEqual(n.Finalizers, []string{api.GroupVersion.Group + "/protection"}) {
+			resp.Result.Details = &meta.StatusDetails{Name: n.Name, Causes: []meta.StatusCause{{Type: ProtectedFinalizer, Field: "metadata.finalizers"}}}
+		}
+	}
+	return resp
 }
 func owned(o unstructured.Unstructured) []string {
 	var out []string
@@ -75,20 +87,23 @@ func (h Hook) allow(ctx context.Context, r a.Request) bool {
 		}
 	}
 	if !reflect.DeepEqual(owned(cur), owned(old)) {
-		if !trusted || r.Operation != v1.Update {
+		if !trusted || r.Operation != v1.Update || (kind != "NATMapping" && kind != "NATGateway") {
 			return false
 		}
+		markers := 0
 		for _, obj := range []*unstructured.Unstructured{&cur, &old} {
 			var rest []string
 			for _, f := range obj.GetFinalizers() {
 				if f != api.GroupVersion.Group+"/protection" {
 					rest = append(rest, f)
+				} else {
+					markers++
 				}
 			}
 			obj.SetFinalizers(rest)
 			obj.SetManagedFields(nil)
 		}
-		return reflect.DeepEqual(cur.Object, old.Object)
+		return markers == 1 && reflect.DeepEqual(cur.Object, old.Object)
 	}
 	if same && len(r.Object.Raw) <= len(r.OldObject.Raw) {
 		return true

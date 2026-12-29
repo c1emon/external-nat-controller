@@ -1,0 +1,105 @@
+{{- $hook := .Values.webhook -}}
+{{- $cm := $hook.certManager -}}
+{{- $host := printf "external-nat-webhook.%s.svc" .Release.Namespace -}}
+{{- if $hook.url -}}
+{{- if not (regexMatch "^https://([a-zA-Z0-9.-]+|\\[[a-fA-F0-9:]+\\])(:[0-9]+)?$" $hook.url) -}}
+{{- fail "webhook.url must be an HTTPS origin without a path" -}}
+{{- end -}}
+{{- $port := trimPrefix ":" (regexFind ":[0-9]+$" $hook.url) -}}
+{{- if and $port (or (lt (atoi $port) 1) (gt (atoi $port) 65535)) -}}
+{{- fail "webhook.url port must be in 1..65535" -}}
+{{- end -}}
+{{- $host = (urlParse $hook.url).hostname -}}
+{{- else }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: external-nat-webhook
+  namespace: {{ .Release.Namespace | quote }}
+spec:
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: external-nat-controller
+    app.kubernetes.io/instance: {{ .Release.Name | quote }}
+  ports:
+    - name: https
+      port: 443
+      targetPort: 9443
+---
+{{- end }}
+{{- if $cm.enabled }}
+{{- if $hook.caBundle }}{{ fail "disable certManager before supplying caBundle" }}{{ end }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: external-nat-webhook-tls
+  namespace: {{ .Release.Namespace | quote }}
+spec:
+  secretName: external-nat-webhook-tls
+  issuerRef:
+    kind: {{ $cm.issuerKind | quote }}
+    name: {{ required "missing issuerName" $cm.issuerName | quote }}
+  {{- if or (contains ":" $host) (regexMatch "^([0-9]+\\.){3}[0-9]+$" $host) }}
+  ipAddresses: [{{ $host | quote }}]
+  {{- else }}
+  dnsNames: [{{ $host | quote }}]
+  {{- end }}
+---
+{{- end }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: external-nat-webhook
+  {{- if $cm.enabled }}
+  annotations:
+    cert-manager.io/inject-ca-from: {{ printf "%s/external-nat-webhook-tls" .Release.Namespace | quote }}
+  {{- end }}
+webhooks:
+  - name: validate.external-nat.clemon.icu
+    admissionReviewVersions: [v1]
+    sideEffects: None
+    failurePolicy: Fail
+    timeoutSeconds: 3
+    clientConfig:
+      {{- if not $cm.enabled }}
+      {{- if not (regexMatch "^([[:space:]]*-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=[:space:]]+-----END CERTIFICATE-----[[:space:]]*)+$" $hook.caBundle) }}
+      {{- fail "webhook.caBundle must contain only PEM certificates" }}
+      {{- end }}
+      caBundle: {{ $hook.caBundle | b64enc | quote }}
+      {{- end }}
+      {{- if $hook.url }}
+      url: {{ printf "%s/validate" $hook.url | quote }}
+      {{- else }}
+      service:
+        namespace: {{ .Release.Namespace | quote }}
+        name: external-nat-webhook
+        port: 443
+        path: /validate
+      {{- end }}
+    rules:
+      - apiGroups: [external-nat.clemon.icu]
+        apiVersions: [v1alpha1]
+        resources: [natgateways, natgatewayactions]
+        operations: [CREATE, UPDATE, DELETE]
+      - apiGroups: [external-nat.clemon.icu]
+        apiVersions: [v1alpha1]
+        resources: [natmappings]
+        operations: [CREATE, UPDATE]
+    matchConditions:
+      - name: controller-finalizer
+        expression: >-
+          !(request.operation == "UPDATE" &&
+          request.resource.resource in ["natmappings", "natgateways"] &&
+          request.userInfo.username == {{ include "nat.user" . | toJson }} &&
+          object.spec == oldObject.spec &&
+          object.metadata.generation == oldObject.metadata.generation &&
+          {{- range $field := list "annotations" "labels" "ownerReferences" "generateName" }}
+          has(object.metadata.{{ $field }}) == has(oldObject.metadata.{{ $field }}) &&
+          (!has(object.metadata.{{ $field }}) || object.metadata.{{ $field }} == oldObject.metadata.{{ $field }}) &&
+          {{- end }}
+          {{- $f := "(has(object.metadata.finalizers) ? object.metadata.finalizers : [])" }}
+          {{- $old := "(has(oldObject.metadata.finalizers) ? oldObject.metadata.finalizers : [])" }}
+          {{- $key := "\"external-nat.clemon.icu/protection\"" }}
+          {{ $f }}.filter(x, x == {{ $key }}).size() +
+          {{ $old }}.filter(x, x == {{ $key }}).size() == 1 &&
+          {{ $f }}.filter(x, x != {{ $key }}) == {{ $old }}.filter(x, x != {{ $key }}))

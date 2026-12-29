@@ -3,24 +3,20 @@ package controller
 import (
 	"context"
 	"errors"
-	"net/http"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	check "external-nat.clemon.icu/controller/internal/admission"
 	"external-nat.clemon.icu/controller/internal/mapping"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/intstr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 )
 
 type Engine struct {
+	admissionGate *admissionGate
 	claimSynced   atomic.Bool
 	writer        *writer
 	serial        sync.Mutex
@@ -69,29 +65,10 @@ func Wire(m ctrl.Manager, o Options) error {
 		Reader:         e.Reader, Capacity: e.capacity, Controller: o.Controller, Protect: e.protectAdmission,
 		Policy: func(ctx context.Context) *mapping.Policy { return e.Read(ctx).Policy },
 	}})
-	started := w.StartedChecker()
-	ready := func(req *http.Request) error {
-		if err := started(req); err != nil {
-			return err
-		}
-		// Verify API server routing and fail-closed validation on the actual path.
-		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		defer cancel()
-		zero := intstr.FromInt(0)
-		probe := &api.NATMapping{
-			ObjectMeta: meta.ObjectMeta{Namespace: o.Namespace, GenerateName: "validation-probe-"},
-			Spec: api.NATMappingSpec{
-				Gateway: "probe", ServiceRef: api.ServiceReference{Name: "probe"},
-				Mappings: []api.MappingGroup{{ExternalPorts: &zero}},
-			},
-		}
-		err := e.Client.Create(ctx, probe, client.DryRunAll)
-		if err == nil || !strings.Contains(err.Error(), "invalid or protected external NAT resource") {
-			return errSync
-		}
-		return nil
-	}
-	return setup(m, o.Namespace, ready, e, func(ctx context.Context, b Batch) (time.Duration, error) {
+	e.admissionGate = &admissionGate{tls: w.StartedChecker(), route: func(ctx context.Context) error {
+		return probeAdmission(ctx, e.Client, o.Namespace)
+	}}
+	return setup(m, o.Namespace, nil, e, func(ctx context.Context, b Batch) (time.Duration, error) {
 		if e.writer != nil && !e.writer.accepting() {
 			return time.Second, nil
 		}

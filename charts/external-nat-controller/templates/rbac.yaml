@@ -1,0 +1,102 @@
+{{- if not .Values.controllerUser }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: external-nat-controller
+  namespace: {{ .Release.Namespace | quote }}
+---
+{{- end }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: external-nat-controller
+rules:
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [get, list, watch]
+  - apiGroups: [authentication.k8s.io]
+    resources: [selfsubjectreviews]
+    verbs: [create]
+  - apiGroups: [external-nat.clemon.icu]
+    resources: [natgateways, natmappings, natgatewayactions]
+    verbs: [get, list, watch]
+  - apiGroups: [external-nat.clemon.icu]
+    resources: [natgateways, natmappings]
+    verbs: [update]
+  - apiGroups: [external-nat.clemon.icu]
+    resources: [natgateways/status, natmappings/status, natgatewayactions/status]
+    verbs: [update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: external-nat-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: external-nat-controller
+subjects:
+{{ include "nat.subject" . }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: external-nat-controller
+  namespace: {{ .Release.Namespace | quote }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets, configmaps]
+    verbs: [get, list, watch]
+  # Journals have UID-derived names. RBAC cannot match a name prefix.
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create, update, delete]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [external-nat-policy-snapshot]
+    verbs: [update]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [create]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    resourceNames: [external-nat-writer]
+    verbs: [get, update, delete]
+  # API server dry-run round trip. RBAC cannot restrict create to dry-run.
+  - apiGroups: [external-nat.clemon.icu]
+    resources: [natmappings]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: external-nat-controller
+  namespace: {{ .Release.Namespace | quote }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: external-nat-controller
+subjects:
+{{ include "nat.subject" . }}
+{{- if .Values.claimAccess }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: external-nat-claim-consumer
+rules:
+  - apiGroups: [incus-lb.clemon.icu]
+    resources: [vipreservationclaims]
+    verbs: [get, list, watch, create, update, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: external-nat-claim-consumer
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: external-nat-claim-consumer
+subjects:
+{{ include "nat.subject" . }}
+{{- end }}

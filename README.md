@@ -74,4 +74,4 @@ OPNsense 首版面向经验证的 26.7 Community Edition 补丁版本。网关�
 
 如已安装 1.37.0 的 envtest 程序，将 `KUBEBUILDER_ASSETS` 设为包含 kube-apiserver、etcd 和 kubectl 的目录，`make integration` 会直接使用该目录。测试在隔离 API Server 注册 `/validate` Webhook，并使用合成凭据和本地 TLS 替身。
 
-**C7.2 的正式入口具备真实设备写入能力。** 不要直接在已有集群试运行。必须显式提供 `--gateway`、`--controller-user` 和 `--cert-dir`，见[启动与主备](docs/operations.md#c72-启动参数)。就绪检查仍使用 dry-run 验证准入路径，正式注册、最小权限和部署制品留待后续阶段。
+**C7.2 的正式入口具备真实设备写入能力。** 不要直接在已有集群试运行。必须显式提供 `--gateway`、`--controller-user` 和 `--cert-dir`，见[启动与主备](docs/operations.md#c72-启动参数)。C7.3 [准入与权限](docs/operations.md#准入状态和故障处置)测试还需本机 Helm。当前 Chart 仅供渲染和隔离验证，尚未提供完整安装制品。

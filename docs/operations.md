@@ -2,7 +2,7 @@
 
 [需求总览](requirements.md) · [验收场景](acceptance.md)
 
-**实现范围。** 下文保留完整部署和运维方案。首版仅联合交付单网关 OPNsense 与 Controller，部署方式、主备和 CLI 范围见 [C7.1 交付设计](c7-design.md)。当前仓库提供三个 NAT CRD 和可选的 Claim 消费者授权示例，完整 Chart、运维 CLI 及其查询字段尚未交付。当前接入步骤见[访问与初始化](#claim-访问与初始化)，隔离验证见[验收记录](acceptance.md#claim-隔离验证结果)。
+**实现范围。** 下文保留完整部署和运维方案。首版仅联合交付单网关 OPNsense 与 Controller，部署方式、主备和 CLI 范围见 [C7.1 交付设计](c7-design.md)。C7.3 已提供三个 NAT CRD、准入注册、证书和 RBAC 模板。当前 Chart 尚缺 Deployment、策略和配套安装流程，直接安装可能令受保护操作无法执行。完整安装与升级留给 C7.4，CLI 留给 C7.5。
 
 ## 控制器部署方式
 
@@ -15,7 +15,7 @@
 | 集群内 Deployment（默认） | 使用 Pod 的 ServiceAccount | Deployment 所在命名空间 |
 | 集群外 VM | 使用管理员提供的 kubeconfig | 显式指定目标集群中的命名空间 |
 
-两种部署方式都在目标集群的控制器命名空间读取策略 ConfigMap，维护生效快照和[每份申请唯一的映射 Secret](lifecycle.md#设备状态持久化)。切换部署时沿用原命名空间。设备认证 Secret 与映射 Secret 分开授权。业务用户无需访问两者。仅控制器维护映射 Secret，恢复管理员仅按需取得指定记录的读取权限，不能借此读取网关凭据。两种部署均验证实际管理路径、最小权限、证书信任、来源绑定和设备身份。
+两种部署方式都在目标集群的控制器命名空间读取策略 ConfigMap，维护生效快照和[每份申请唯一的映射 Secret](lifecycle.md#设备状态持久化)。切换部署时沿用原命名空间。面向运维人员时分别授权设备认证 Secret 与映射 Secret。控制器自身的权限范围见[权限边界](#controller-权限边界)。业务用户无需访问两者。仅控制器维护映射 Secret，恢复管理员仅按需取得指定记录的读取权限，不能借此读取网关凭据。两种部署均验证实际管理路径、最小权限、证书信任、来源绑定和设备身份。
 
 ### C7.2 启动参数
 
@@ -63,7 +63,23 @@ CRD Schema 处理类型、必填项、枚举、数值和长度约束。简单 CE
 | 集群内 | `clientConfig.service` 指向控制器的 HTTPS Service | TLS 证书覆盖 Service DNS 名，配置可信 CA |
 | 集群外 | `clientConfig.url` 指向控制平面可达的稳定 HTTPS 地址 | VM 进程提供同一校验端点，证书匹配该地址，多副本使用可用的统一入口 |
 
-两种方式均先准备证书、信任链和可达端点，配置 `caBundle` 或受信任的系统根。检查准入已生效后才启用映射调谐。冷启动路由、运行中失联及可独立核实的清理按 [C7.3](c7-design.md) 处理。证书由 cert-manager 或管理员提供，支持热更新，私钥不得进入发布清单。Webhook 独立于主身份提供只读校验，所有就绪副本均可响应。
+两种方式都先按[证书配置与轮换](webhook-tls.md)准备证书和信任链。Webhook 独立于主身份提供只读校验，备用副本也可响应。专用 Service 使用 `publishNotReadyAddresses: true`，使 API Server 能在就绪检查通过前连接 TLS 端点。仅向该 Service 路由准入流量。
+
+### 准入状态和故障处置
+
+分别检查 `/readyz/cache`、`/readyz/tls` 和 `/readyz/admission`。前两项检查缓存同步和本机握手，第三项从当前客户端向 API Server dry-run 创建一份带保护标记的临时 Mapping。对象通过原生校验，只有名称匹配且包含预期结构化拒绝原因的响应才能证明准入往返成功。请求被接受时先检查注册和匹配规则，其他失败检查权限、可达性及证书链。
+
+首次确认前不启动设备调谐。已经确认的进程遇到失联时保留旧责任，仅允许在原 UID、连接、任期及设备证据仍可核实时执行撤权和清理。禁止新增、恢复、新申请或续订 Claim 及消费管理操作。路由恢复后重新读取声明与设备事实。若全部实例同时重启而准入仍不可用，先修复准入。删除申请可以被受理，保护标记仍可能等待核清。
+
+[注册模板](../charts/external-nat-controller/templates/webhook.yaml)对三类资源的创建和更新以及网关和操作的删除使用 `Fail`，超时 3 秒。Mapping 删除、状态子资源不匹配规则。仅允许认证身份相符的 Controller 对 Gateway 或 Mapping 单独增删一个保护标记时跳过 Webhook。夹带声明、标签、注解、属主或其他标记变更仍须校验。
+
+### Controller 权限边界
+
+[RBAC 模板](../charts/external-nat-controller/templates/rbac.yaml)默认绑定发布命名空间内的专用 ServiceAccount。VM 用 `controllerUser` 指定与启动参数相同的用户名。配置 `claimAccess=true` 时另行渲染 Claim 消费者权限，需使用 ServiceAccount 身份。
+
+- 集群范围读取 Service 和三种 NAT 资源，更新三种状态及 Gateway、Mapping 主资源，创建 SelfSubjectReview。主资源更新权限不能仅用 RBAC 限定到 Finalizer。
+- 在控制器专用命名空间读取 Secret、ConfigMap，更新策略快照，创建、更新和删除映射 Secret。原生 RBAC 无法按动态名称前缀限制 Secret 写权限，因此同命名空间内的设备凭据及 TLS Secret 也在权限范围内。不要混放其他业务材料。
+- Lease 的读取、更新和删除限制到 `external-nat-writer`。Lease 创建和探针所需 Mapping 创建仅限本命名空间，RBAC 无法把创建限制到固定名称或仅 dry-run。限制控制器身份的使用和模拟权限。
 
 两种部署均按[状态写入权限](api.md#资源与策略契约)分别授予主资源和状态子资源权限。只允许控制器维护 `NATGateway/status`，包括验证、冻结、暂停、退避和退役结果。管理网关声明或创建操作资源的身份不因此获得状态写权限。
 
@@ -443,7 +459,7 @@ entry-02  incident-102  已拒绝，异常已过期
 
 全新部署且确认无历史责任时，在控制器命名空间仅首次创建配置快照，例如 `kubectl -n external-nat-system create configmap external-nat-policy-snapshot --from-literal=claimRequester=none`。该快照后续由控制器独占更新。已有环境先按[切换要求](claim-design.md#切换与待协调)核清旧责任，保留原快照和撤权依据，仅在核清后按原版本初始化字段。禁止用这一命令修复丢失的历史。
 
-纯独立部署默认关闭 Claim 访问。需要协作时先按 LB 同版说明验证消费者补丁、策略及 Deny Binding，再按实际身份单独应用[最小授权示例](../config/examples/claim-consumer.yaml)，启用 `--claim-access --controller-user=system:serviceaccount:external-nat-system:external-nat-controller`。所有副本共用同一身份和[策略](api.md#策略-configmap)。保持访问直至旧申请、风险和交接全部核清，确认快照 claimRequester 已回到 none 后再关闭开关并撤销专用授权。授权不包含 LB 的状态、CRD、准入和批量删除。
+纯独立部署默认关闭 Claim 访问。需要协作时先按 LB 同版说明验证消费者补丁、策略及 Deny Binding，再启用 Chart 的 `claimAccess` 或按实际身份单独应用[消费者授权示例](../config/examples/claim-consumer.yaml)，启用 `--claim-access --controller-user=system:serviceaccount:external-nat-system:external-nat-controller`。所有副本共用同一身份和[策略](api.md#策略-configmap)。保持访问直至旧申请、风险和交接全部核清，确认快照 claimRequester 已回到 none 后再关闭开关并撤销专用授权。授权不包含 LB 的状态、CRD、准入和批量删除。
 
 两种模式下，每个实例启动前均通过 `authentication.k8s.io/v1` 的 `SelfSubjectReview` 核实当前客户端用户名，限时 10 秒。部署前以实际身份执行 `kubectl auth whoami`，核对用户名与配置，确保允许创建 `selfsubjectreviews`。独立模式支持非匿名用户，启用 Claim 访问要求 ServiceAccount 身份。核验失败时进程退出，修复权限或配置后重启。首次绑定协作身份时还会重新核实。
 

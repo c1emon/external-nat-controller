@@ -59,7 +59,7 @@ func (c *cycle) prepareRequest(ctx context.Context, r *mapping.RequestPlan, forg
 	if !c.writeEnabled {
 		return false, nil
 	}
-	if c.batch.Gateway != nil && c.snap.Current {
+	if !c.batch.CleanupOnly && c.batch.Gateway != nil && c.snap.Current {
 		if err := c.prepareAdditions(ctx, r, forget); err != nil {
 			return false, err
 		}

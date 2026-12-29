@@ -20,6 +20,10 @@ func TestProtection(t *testing.T) {
 	if !h.allow(t.Context(), r) {
 		t.Fatal("narrow")
 	}
+	r.Object.Raw = []byte(`{"kind":"NATMapping","apiVersion":"external-nat.clemon.icu/v1alpha1","metadata":{"name":"app","finalizers":["external-nat.clemon.icu/protection","external-nat.clemon.icu/protection"]},"spec":{}}`)
+	if h.allow(t.Context(), r) {
+		t.Fatal("duplicate controller marker")
+	}
 	r.Object.Raw = []byte(`{"kind":"NATMapping","apiVersion":"external-nat.clemon.icu/v1alpha1","metadata":{"name":"app","finalizers":["external-nat.clemon.icu/protection"],"labels":{"extra":"x"}},"spec":{}}`)
 	if h.allow(t.Context(), r) {
 		t.Fatal("piggyback")

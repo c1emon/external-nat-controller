@@ -109,9 +109,7 @@ func exerciseManagedRuntime(t *testing.T, scenario string) {
 		if installHook {
 			must(t, opts.Install(admin))
 			eventually(t, "API server admission", func() bool {
-				probe := &api.NATMapping{ObjectMeta: meta.ObjectMeta{Name: "probe", Namespace: "default", Finalizers: []string{finalizer}}, Spec: api.NATMappingSpec{Gateway: "edge", ServiceRef: api.ServiceReference{Name: "web"}, Mappings: []api.MappingGroup{{}}}}
-				err := c.Create(ctx, probe, client.DryRunAll)
-				return err != nil && strings.Contains(err.Error(), "invalid or protected external NAT resource")
+				return probeAdmission(ctx, m.GetClient(), options.Namespace) == nil
 			})
 		}
 		return cancel, wait

@@ -65,13 +65,7 @@ func startLabManager(t *testing.T, admin, cfg *rest.Config, o Options) func() {
 	// The API server may still cache the old webhook endpoint after a
 	// restart. Require the hook's own denial, not just a listening socket.
 	eventually(t, "NAT admission through API server", func() bool {
-		port := intstr.FromInt(8443)
-		probe := &api.NATMapping{
-			ObjectMeta: meta.ObjectMeta{Name: "admission-probe", Namespace: o.Namespace, Finalizers: []string{finalizer}},
-			Spec:       api.NATMappingSpec{Gateway: "edge", ServiceRef: api.ServiceReference{Name: "web"}, Mappings: []api.MappingGroup{{ExternalPorts: &port}}},
-		}
-		err := m.GetClient().Create(run, probe, client.DryRunAll)
-		return err != nil && strings.Contains(err.Error(), "invalid or protected external NAT resource")
+		return probeAdmission(run, m.GetClient(), o.Namespace) == nil
 	})
 	return stop
 }

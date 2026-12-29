@@ -112,6 +112,11 @@ func (c *cycle) resume(ctx context.Context, cl *gateway.Client, f mapping.Facts)
 			if item.Expected != "" && gateway.Compare(f.Revision, item.Expected) <= 0 {
 				continue
 			}
+			// Clearing a local pause can enable additions even without a
+			// device request. Recheck after the paired observation.
+			if !c.admissionAllowed(ctx) || !c.writeCurrent(ctx) {
+				return errSync
+			}
 			return c.resumeReceipt(ctx, i, true)
 		}
 		if !writable(g, f, false) || f.Capabilities.Compatibility != "Full" || s.ConfirmedBy == "" || s.DeviceRetiring || *f.Status.Protection.Retiring || *f.Observation.Protection.Retiring || *f.Status.Protection.EmergencyDisabled || *f.Observation.Protection.EmergencyDisabled {
@@ -127,7 +132,7 @@ func (c *cycle) resume(ctx context.Context, cl *gateway.Client, f mapping.Facts)
 		if err := c.save(ctx, g, prev); err != nil {
 			return err
 		}
-		if !c.writeCurrent(ctx) || !c.sameRecords(ctx, c.db) {
+		if !c.admissionAllowed(ctx) || !c.writeCurrent(ctx) || !c.sameRecords(ctx, c.db) {
 			return errSync
 		}
 		c.submitted = true

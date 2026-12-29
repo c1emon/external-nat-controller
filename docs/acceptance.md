@@ -178,6 +178,19 @@ Controller 正式客户端使用本地 TLS 替身，插件在隔离 OPNsense 来
 
 Manager 测试从 `NewManager → Wire → Run` 进入，通过取消上下文模拟停机。未验证系统信号投递、真实滚动升级、Service 路由、正式 RBAC、生产恢复时间或发布制品。C7.3 继续处理准入可用性及证书。
 
+## C7.3 本地验证结果
+
+沿用 C7.2 的 Go 和 envtest 基线，使用本机 Helm 渲染 Chart。验证真实 API Server 至回环 URL 的 HTTPS 准入路径，网关仍为本机替身。
+
+| 验证范围 | 结果及限制 |
+| --- | --- |
+| [冷启动与断连](../internal/controller/admission_outage_test.go) | 直接使用渲染出的 RBAC、URL 与 CA。注册前原生校验允许 dry-run，Controller 仍不接管。注册后完成首条映射。破坏路由后拒绝创建，原 Mapping 可删除，经设备撤销并核实后移除保护标记。待处理的另一条映射在恢复后才开放 |
+| [探针](../internal/controller/admission_probe_test.go) | 检查结构化拒绝和请求名称关联。固定文案、错误原因、旧名称、请求成功和超时均不足以确认往返。另用故障注入检查提交前失联、恢复暂停及 Claim 创建受阻 |
+| [权限与豁免](../internal/controller/registration_test.go) | 使用模拟 ServiceAccount 身份。验证跨命名空间访问、无关 Lease 操作、默认 Claim 读取等被拒绝。断连时状态和纯保护标记更新仍可执行，伪造或夹带声明、标签、注解、属主和其他标记无法绕过准入 |
+| [证书轮换](../internal/controller/webhook_tls_test.go) | 本机真实 TLS 握手覆盖投影目录软链接和 VM 文件替换、初始及运行中证书错配、双 CA、错误主机名、过期证书和无重启恢复 |
+
+Service、cert-manager 与可选 Claim 权限在此阶段验证模板渲染。未通过真实集群 Service、VM 网络、签发器或真实设备验证，保留至 M5A。参见[准入状态](operations.md#准入状态和故障处置)和[轮换手册](webhook-tls.md)。
+
 ## 目标网关接入
 
 

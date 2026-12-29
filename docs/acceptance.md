@@ -110,7 +110,7 @@ Controller 正式客户端使用本地 TLS 替身，插件在隔离 OPNsense 来
 
 ## M2 静态 IPv4 隔离联验
 
-2026-12-26 通过[五阶段联验](m2.md)。使用独立 Kubernetes 控制面、单副本 Controller 与 OPNsense 26.7 CE amd64 上的 0.6.7 最终包。实测 TCP 新连接、竞争与撤销、交接和 Service 先删除时的保护。VIP 为手工预留的 VNET 端点，Service 状态由实验管理员写入。无真实 LB 分配、业务集群或生产资格结论。普通命令仍未开放设备写入。
+2026-12-26 通过[五阶段联验](m2.md)。使用独立 Kubernetes 控制面、单副本 Controller 与 OPNsense 26.7 CE amd64 上的 0.6.7 最终包。实测 TCP 新连接、竞争与撤销、交接和 Service 先删除时的保护。VIP 为手工预留的 VNET 端点，Service 状态由实验管理员写入。无真实 LB 分配、业务集群或生产资格结论。当时普通命令尚未开放设备写入。
 
 ## C4 与 C5 本地验证结果
 
@@ -132,7 +132,7 @@ Controller 正式客户端使用本地 TLS 替身，插件在隔离 OPNsense 来
 
 以下是[切换设计](claim-design.md)的目标用例。上面的 C1 至 C5、M2 历史结果未覆盖新版协议。实施时按阶段分别验证、复审和提交，暂不执行实机联验。
 
-阶段二至四依次切换依赖、申请和释放。阶段五在隔离控制面复验，默认命令仍不开放设备写权限。下表列出目标，实测范围单列。
+阶段二至四依次切换依赖、申请和释放。阶段五在隔离控制面复验，当时默认命令尚未开放设备写权限。下表列出目标，实测范围单列。
 
 | 阶段与场景 | 验证方式与通过条件 |
 | --- | --- |
@@ -164,6 +164,19 @@ Controller 正式客户端使用本地 TLS 替身，插件在隔离 OPNsense 来
 - [混合模式](../internal/controller/claim_isolation_test.go)检查 API 不可用及只剩 Release 的公开诊断。[身份快照](../internal/controller/policy_claim_test.go)检查错误账号不落盘，纠正配置后可继续。[撤权](../internal/controller/claim_access_test.go)区分已定位的独立风险、无归属和未知风险，保留端点本身的复用限制。覆盖无日志网关、进行中的探测、网关索引先清空和风险明细超限。
 - 单元测试覆盖[回执诊断](../internal/controller/claim_receipt_test.go)、[请求状态转换](../internal/controller/claim_state_test.go)和[重排分类](../internal/controller/schedule_test.go)，无需 LB 清单。隔离测试使用 [LB 原始清单路径](../internal/controller/envtest_test.go)，直接调用调谐函数的夹具使用控制器 ServiceAccount 和已提交快照，完成首次 List 后模拟监听就绪。真实 Watch 断开与重连由 Manager 闭环覆盖。
 - 两个网关的三份责任共享两个端点。连续两轮检查每轮每端点读取一次，同一端点任期接管失败每轮尝试一次。更新为 Unknown 后再次核实开放条件，必须重新直读并拒绝开放。
+
+## C7.2 本地验证结果
+
+2026-12-29 使用 Go 1.27.5、Kubernetes 1.37.0 envtest 和本机 TLS 网关替身。LB 参考仓库 `ac1a564` 的 `config/claims` 与 `v0.4.0` 一致。通过 `KUBEBUILDER_ASSETS` 指向已安装的隔离测试程序，并指定 `LB_CLAIMS_DIR`。未连接业务集群、真实 LB 或 OPNsense。
+
+| 场景 | 观察结果 |
+| --- | --- |
+| [单实例](../internal/controller/loop_test.go) | 独立及 Claim 协作均使用正式选择与身份检查，覆盖申请、设备写入、恢复及释放。Claim 状态由测试替身维护 |
+| [选主及计划停机](../internal/controller/managed_runtime_test.go) | 认证身份不符被拒绝。双实例由备用提供准入，主实例在写请求阻塞时继续续租，排空后备用接管，原写入仅一次。未选设备零请求，误投的管理操作被拒绝 |
+| 失租及恢复 | 先中断在途写入或读取，再允许替身完成。过期隔离确认被拒，当前确认也不能单独收尾。补齐独立证据后保留退避，再核实设备结果。旧 Mapping 的保护标记仍会阻止改选 |
+| [时间和错误边界](../internal/controller/writer_test.go) | 虚拟时钟及 Lease 客户端替身验证 45 秒排空上限、跨新鲜度窗口的查询、条件删除失败及 Manager 吞掉退出错误时的处理 |
+
+Manager 测试从 `NewManager → Wire → Run` 进入，通过取消上下文模拟停机。未验证系统信号投递、真实滚动升级、Service 路由、正式 RBAC、生产恢复时间或发布制品。C7.3 继续处理准入可用性及证书。
 
 ## 目标网关接入
 

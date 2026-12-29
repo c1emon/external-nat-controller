@@ -17,6 +17,22 @@
 
 两种部署方式都在目标集群的控制器命名空间读取策略 ConfigMap，维护生效快照和[每份申请唯一的映射 Secret](lifecycle.md#设备状态持久化)。切换部署时沿用原命名空间。设备认证 Secret 与映射 Secret 分开授权。业务用户无需访问两者。仅控制器维护映射 Secret，恢复管理员仅按需取得指定记录的读取权限，不能借此读取网关凭据。两种部署均验证实际管理路径、最小权限、证书信任、来源绑定和设备身份。
 
+### C7.2 启动参数
+
+在已完成 CRD、策略快照、授权、证书与准入注册的环境中，所有副本使用同一组参数。以下为集群内示例，启动后可向选定设备发送真实业务请求。
+
+```sh
+controller --namespace=external-nat-system --gateway=edge \
+  --controller-user=system:serviceaccount:external-nat-system:external-nat-controller \
+  --cert-dir=/etc/external-nat/tls
+```
+
+VM 通过 `KUBECONFIG` 指向目标集群配置，按实际认证用户名设置 `--controller-user`。证书目录包含 `tls.crt` 和 `tls.key`。默认命名空间为 `external-nat-system`，就绪监听地址 `--health-address` 默认为 `:8081`。仅按需启用 [Claim 访问](#claim-访问与初始化)。
+
+`--gateway` 必须给出一次，值为 NATGateway 的完整资源名。未创建该对象时等待，未选中的对象不触发设备读取、写入或管理操作。选择名称不代替网关 UID、接入许可和引用核验。若旧网关还有保护 Finalizer、未决轮次、隔离、退避等锁定状态或未清映射责任，改名后会阻止调谐。恢复原选择，在原配置下核清责任、引用并完成正常删除，再切换。不要手工移除保护标记或清空日志。
+
+即使旧映射已撤净，仍须处理带保护 Finalizer 的 NATMapping。准入拒绝为未选网关创建操作。对于准入生效前已存在的误投操作，主实例核实没有旧责任后，将尚未启动的操作标为 `Failed / UnmanagedGateway`，不代替旧主确认已启动操作。
+
 ## 集群内安装与发布
 
 **集群内部署方案包含 Helm Chart 和原生 Kubernetes YAML。** 仓库只维护一套 Chart 模板。每次发布从同版本 Chart 按默认配置渲染原生 YAML，供 `kubectl apply` 或 GitOps 使用。需要自定义配置时，可通过 Helm values 调整。
@@ -69,6 +85,10 @@ CRD Schema 处理类型、必填项、枚举、数值和长度约束。简单 CE
 只有主实例可以向网关发起映射创建、修改、撤销等操作或执行 `NATGatewayAction`。失去主身份的实例必须停止发起这些操作。备用实例当选后，先同步资源和持久化状态，核对原映射身份、在途请求、待清理入口、[网关退避](#网关暂停与退避)、接入许可、业务映射冻结、暂停及退役状态。结果未知的操作按原身份核对，不能因切主重复创建映射或重复执行恢复请求。
 
 普通未决操作只限制相关入口、端点及可能连带提交的范围。切主后核实已登记的业务失效，优先同步失效结果，不得重放旧的资格或成功状态。只有具体证据表明固定端口或隔离能力可能失效时，才按[网关暂停与退避](#网关暂停与退避)处理。
+
+同一命名空间内的 `external-nat-writer` 每秒续租，发送前核实所有权和 5 秒新鲜度。备用在 Lease 不存在时竞争创建，或在本地观察同一资源版本满 8 秒后条件更新。该窗口不保证业务恢复时间。
+
+收到 SIGTERM 或 SIGINT 后，主实例拒绝新轮次并继续续租，最多等待 45 秒让已接纳的调谐完成并保存结果。排空后按 UID 和资源版本条件删除 Lease，删除请求限时 3 秒。建议进程管理器至少预留 60 秒。失租立即取消任期，排空超时不会主动释放 Lease。若未能保存收尾结果，接管者仍须核实 `PendingRound`，即使 Lease 已正常释放。检查进程退出状态及网关记录，按下节处理。
 
 ### 旧主隔离与未决操作
 
@@ -423,9 +443,9 @@ entry-02  incident-102  已拒绝，异常已过期
 
 全新部署且确认无历史责任时，在控制器命名空间仅首次创建配置快照，例如 `kubectl -n external-nat-system create configmap external-nat-policy-snapshot --from-literal=claimRequester=none`。该快照后续由控制器独占更新。已有环境先按[切换要求](claim-design.md#切换与待协调)核清旧责任，保留原快照和撤权依据，仅在核清后按原版本初始化字段。禁止用这一命令修复丢失的历史。
 
-纯独立部署默认关闭 Claim 访问。需要协作时先按 LB 同版说明验证消费者补丁、策略及 Deny Binding，再按实际身份单独应用[最小授权示例](../config/examples/claim-consumer.yaml)，启用 `--claim-access --controller-user=system:serviceaccount:external-nat-system:external-nat-controller`。所有副本共用同一身份和[策略](api.md#策略-configmap)。保持访问直至旧申请、风险和交接全部核清，确认快照 claimRequester 已回到 none 后再关闭开关并撤销专用授权。授权不包含 LB 的状态、CRD、准入和批量删除。正常命令不开放设备写入。
+纯独立部署默认关闭 Claim 访问。需要协作时先按 LB 同版说明验证消费者补丁、策略及 Deny Binding，再按实际身份单独应用[最小授权示例](../config/examples/claim-consumer.yaml)，启用 `--claim-access --controller-user=system:serviceaccount:external-nat-system:external-nat-controller`。所有副本共用同一身份和[策略](api.md#策略-configmap)。保持访问直至旧申请、风险和交接全部核清，确认快照 claimRequester 已回到 none 后再关闭开关并撤销专用授权。授权不包含 LB 的状态、CRD、准入和批量删除。
 
-首次启用协作时，控制器通过 `authentication.k8s.io/v1` 的 `SelfSubjectReview` 核实当前客户端用户名。部署前以实际身份执行 `kubectl auth whoami`，核对用户名与配置，确保允许创建 `selfsubjectreviews`。若核验失败，先修复身份或自检权限，再等待控制器重试。当前纯独立部署未执行这项检查。C7.2 的正式入口将在两种模式下统一核实启动身份。
+两种模式下，每个实例启动前均通过 `authentication.k8s.io/v1` 的 `SelfSubjectReview` 核实当前客户端用户名，限时 10 秒。部署前以实际身份执行 `kubectl auth whoami`，核对用户名与配置，确保允许创建 `selfsubjectreviews`。独立模式支持非匿名用户，启用 Claim 访问要求 ServiceAccount 身份。核验失败时进程退出，修复权限或配置后重启。首次绑定协作身份时还会重新核实。
 
 已绑定的快照不会随参数变更自动换人。旧快照中的身份若有误，先停止新增并隔离旧写入者。能恢复原身份时，用原身份和权限清理至标记回到 `none`。原身份无法恢复时，管理员须核对所有历史身份、Claim、映射 Secret、未决操作与设备风险。仅在已证明无遗留责任且策略为全独立后，按原 UID 和 resourceVersion 条件修复快照中的 `claimRequester` 为 `none`，保留其他字段。发生冲突须重新核查。无法证明时保持阻塞，不删除快照或强制解除保护。
 

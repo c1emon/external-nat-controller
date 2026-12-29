@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	coord "k8s.io/api/coordination/v1"
@@ -12,20 +13,24 @@ import (
 )
 
 const leaseSeconds int32 = 8
+const drainTimeout = 45 * time.Second
 
 // Each Start owns at most one term. An API partition cancels that term
 // and exits the manager. A standby waits on an unchanged Lease RV using
 // local elapsed time, never a remote wall-clock timestamp.
 type writer struct {
 	*Store
-	mu      sync.Mutex
-	active  sync.WaitGroup
-	ctx     context.Context
-	stop    context.CancelFunc
-	term    string
-	key     client.ObjectKey
-	lease   coord.Lease
-	renewed time.Time
+	mu       sync.Mutex
+	shutdown <-chan struct{}
+	failed   atomic.Bool
+	active   int
+	drained  chan struct{}
+	ctx      context.Context
+	stop     context.CancelFunc
+	term     string
+	key      client.ObjectKey
+	lease    coord.Lease
+	renewed  time.Time
 }
 
 func (w *writer) elect(ctx context.Context, key client.ObjectKey) (coord.Lease, error) {
@@ -34,6 +39,11 @@ func (w *writer) elect(ctx context.Context, key client.ObjectKey) (coord.Lease, 
 	holder := fresh()
 	duration := leaseSeconds
 	for ctx.Err() == nil {
+		select {
+		case <-w.shutdown:
+			return coord.Lease{}, context.Canceled
+		default:
+		}
 		var l coord.Lease
 		err := w.Reader.Get(ctx, key, &l)
 		absent := errors.IsNotFound(err)
@@ -58,6 +68,8 @@ func (w *writer) elect(ctx context.Context, key client.ObjectKey) (coord.Lease, 
 			}
 		}
 		select {
+		case <-w.shutdown:
+			return coord.Lease{}, context.Canceled
 		case <-ctx.Done():
 		case <-time.After(500 * time.Millisecond):
 		}
@@ -65,7 +77,9 @@ func (w *writer) elect(ctx context.Context, key client.ObjectKey) (coord.Lease, 
 	return coord.Lease{}, ctx.Err()
 }
 
-func (w *writer) Start(ctx context.Context) error {
+func (w *writer) Start(ctx context.Context) (result error) {
+	// controller-runtime may only log a runnable error once shutdown begins.
+	defer func() { w.failed.Store(result != nil) }()
 	key := client.ObjectKey{Namespace: w.Namespace, Name: "external-nat-writer"}
 	l, err := w.elect(ctx, key)
 	if err != nil {
@@ -76,7 +90,9 @@ func (w *writer) Start(ctx context.Context) error {
 	w.lease = l
 	w.renewed = time.Now()
 	w.term = string(l.UID) + "/" + *l.Spec.HolderIdentity + "/" + fresh()
-	w.ctx, w.stop = context.WithCancel(ctx)
+	term, cancel := context.WithCancelCause(ctx)
+	w.ctx, w.stop = term, func() { cancel(errSync) }
+	defer cancel(nil)
 	w.mu.Unlock()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
@@ -84,22 +100,62 @@ func (w *writer) Start(ctx context.Context) error {
 		select {
 		case <-w.ctx.Done():
 			w.mu.Lock()
-			w.stop()
 			last := w.lease
+			idle := w.active == 0
 			w.mu.Unlock()
-			w.active.Wait()
-			if ctx.Err() == nil {
+			if context.Cause(term) == errSync || !idle {
 				return errSync
 			}
 			end, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
-			_ = w.Writer.Delete(end, &last, client.Preconditions{UID: &last.UID, ResourceVersion: &last.ResourceVersion})
+			if w.Writer.Delete(end, &last, client.Preconditions{UID: &last.UID, ResourceVersion: &last.ResourceVersion}) != nil {
+				return errSync
+			}
 			return nil
 		case <-tick.C:
 			w.verify(w.ctx, true)
 		}
 	}
 }
+
+// The signal closes admission synchronously, even before the drain callback
+// runs. Keep check independent: admitted work must still verify each send.
+func (w *writer) accepting() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.acceptingLocked()
+}
+
+func (w *writer) acceptingLocked() bool {
+	select {
+	case <-w.shutdown:
+		return false
+	default:
+		return w.ctx != nil && w.ctx.Err() == nil
+	}
+}
+
+func (w *writer) drain(run context.Context) {
+	timer := time.NewTimer(drainTimeout)
+	defer timer.Stop()
+	w.mu.Lock()
+	if w.active == 0 {
+		w.mu.Unlock()
+		return
+	}
+	// No further enter can succeed once shutdown is closed.
+	w.drained = make(chan struct{})
+	drained, term, stop := w.drained, w.ctx, w.stop
+	w.mu.Unlock()
+	select {
+	case <-run.Done():
+	case <-term.Done():
+	case <-drained:
+	case <-timer.C:
+		stop()
+	}
+}
+
 func (w *writer) check(ctx context.Context) bool { return w.verify(ctx, false) }
 func (w *writer) verify(ctx context.Context, renew bool) bool {
 	w.mu.Lock()
@@ -110,7 +166,10 @@ func (w *writer) verify(ctx context.Context, renew bool) bool {
 	probe, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	var l coord.Lease
-	if time.Since(w.renewed) > 5*time.Second || w.Reader.Get(probe, w.key, &l) != nil || l.UID != w.lease.UID || l.ResourceVersion != w.lease.ResourceVersion || l.DeletionTimestamp != nil || l.Spec.HolderIdentity == nil || *l.Spec.HolderIdentity != *w.lease.Spec.HolderIdentity {
+	stale := func() bool { return time.Since(w.renewed) > 5*time.Second }
+	if stale() || w.Reader.Get(probe, w.key, &l) != nil || stale() ||
+		l.UID != w.lease.UID || l.ResourceVersion != w.lease.ResourceVersion ||
+		l.DeletionTimestamp != nil || l.Spec.HolderIdentity == nil || *l.Spec.HolderIdentity != *w.lease.Spec.HolderIdentity {
 		if ctx.Err() == nil {
 			w.stop()
 		}
@@ -131,11 +190,20 @@ func (w *writer) verify(ctx context.Context, renew bool) bool {
 func (w *writer) enter(ctx context.Context) (context.Context, func(), error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.ctx == nil || w.ctx.Err() != nil {
+	if ctx.Err() != nil || !w.acceptingLocked() {
 		return nil, nil, errSync
 	}
 	c, cancel := context.WithCancel(w.ctx)
 	detach := context.AfterFunc(ctx, cancel)
-	w.active.Add(1)
-	return c, func() { detach(); cancel(); w.active.Done() }, nil
+	w.active++
+	return c, func() {
+		detach()
+		cancel()
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.active--
+		if w.active == 0 && w.drained != nil {
+			close(w.drained)
+		}
+	}, nil
 }

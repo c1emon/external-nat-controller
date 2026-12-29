@@ -75,7 +75,41 @@ func NewManager(cfg *rest.Config, ns, probe string, w webhook.Server) (ctrl.Mana
 		return nil, err
 	}
 	local := cache.ByObject{Namespaces: map[string]cache.Config{ns: {}}}
-	return ctrl.NewManager(cfg, ctrl.Options{Scheme: s, WebhookServer: w, HealthProbeBindAddress: probe, Metrics: server.Options{BindAddress: "0"}, Cache: cache.Options{ReaderFailOnMissingInformer: true, ByObject: map[client.Object]cache.ByObject{&core.Secret{}: local, &core.ConfigMap{}: local}}})
+	m, err := ctrl.NewManager(cfg, ctrl.Options{Scheme: s, WebhookServer: w, HealthProbeBindAddress: probe, Metrics: server.Options{BindAddress: "0"}, Cache: cache.Options{ReaderFailOnMissingInformer: true, ByObject: map[client.Object]cache.ByObject{&core.Secret{}: local, &core.ConfigMap{}: local}}})
+	if err != nil {
+		return nil, err
+	}
+	return &runtimeManager{Manager: m}, nil
+}
+
+type runtimeManager struct {
+	ctrl.Manager
+	writer *writer
+}
+
+// Run keeps the manager (including cache, webhook and Lease renewal) alive
+// during a planned drain. A manager failure still cancels its own runnables.
+func Run(ctx context.Context, m ctrl.Manager) error {
+	r, ok := m.(*runtimeManager)
+	if !ok || r.writer == nil {
+		return m.Start(ctx)
+	}
+	w := r.writer
+	w.shutdown = ctx.Done()
+	run, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() {
+		w.drain(run)
+		cancel()
+	})
+	defer stop()
+	if err := m.Start(run); err != nil {
+		return err
+	}
+	if w.failed.Load() {
+		return errSync
+	}
+	return nil
 }
 
 type Batch struct {
@@ -90,6 +124,9 @@ func Setup(m ctrl.Manager, ns string, ready healthz.Checker, run Process) error 
 	return setup(m, ns, ready, nil, run)
 }
 func setup(m ctrl.Manager, ns string, ready healthz.Checker, e *Engine, run Process) error {
+	if r, ok := m.(*runtimeManager); ok && e != nil {
+		r.writer = e.writer
+	}
 	// Register every informer before the readiness barrier takes its snapshot.
 	objects := []client.Object{&core.Service{}}
 	for _, kind := range []string{"Secret", "ConfigMap"} {
@@ -193,6 +230,9 @@ func setup(m ctrl.Manager, ns string, ready healthz.Checker, e *Engine, run Proc
 				out = append(out, reconcile.Request{NamespacedName: client.ObjectKey{Namespace: ns, Name: PolicyName}})
 				gateways()
 				mappings()
+			} else if strings.HasPrefix(o.GetName(), roundEvidencePrefix) {
+				// Evidence is read and matched against the live round by the writer.
+				gateways()
 			} else {
 				gateways(client.MatchingFields{byCA: o.GetName()})
 			}

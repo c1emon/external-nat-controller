@@ -13,5 +13,6 @@ test:
 	go test ./...
 
 integration:
-	@unset TEST_ASSET_KUBE_APISERVER TEST_ASSET_ETCD TEST_ASSET_KUBECTL && assets="$$($(SETUP) use -p path 1.37.0)" && test -n "$$assets" && \
+	@unset TEST_ASSET_KUBE_APISERVER TEST_ASSET_ETCD TEST_ASSET_KUBECTL && \
+	assets="$${KUBEBUILDER_ASSETS:-$$($(SETUP) use -p path 1.37.0)}" && test -n "$$assets" && \
 	KUBEBUILDER_ASSETS="$$assets" go test -count=1 -tags=integration ./api/... ./internal/controller/...

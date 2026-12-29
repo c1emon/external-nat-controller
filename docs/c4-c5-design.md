@@ -38,7 +38,7 @@ C4/C5 基线采用旧 VIPReservation，隔离测试只模拟 LB 的 status 写�
 
 ## 接管与历史轮次输入
 
-同命名空间下的 external-nat-writer 使用 8 秒 Lease，每秒续约，备用观察同一资源版本满租期再条件更新。正常退出先取消并等待发送者，最后按 UID 和版本交还。持有者 API 核实失败、过期或 Lease 被替换即退出本次 Manager。由进程管理器重启后重新竞选。C3 无期限旧锁须先在维护环境确认原进程停止，不能自动按超时接管。
+同命名空间下的 external-nat-writer 使用 8 秒 Lease，每秒续约，备用观察同一资源版本满租期再条件更新。C7.2 正式入口按[计划停机流程](operations.md#多副本与故障接管)续租排空，最后按 UID 和版本交还。持有者 API 核实失败、过期或 Lease 被替换即退出本次 Manager。由进程管理器重启后重新竞选。C3 无期限旧锁须先在维护环境确认原进程停止，不能自动按超时接管。
 
 异常接管先核对 NATGateway.status.pendingRound、roundTerm 与 Secret 操作。发现旧轮次留有变更登记时，按 status.isolation 的任期、操作 ID 和事件核实实际隔离，再提交 ConfirmIsolation。没有可疑变更登记的普通切换无需隔离确认。确认不冲销退避。
 

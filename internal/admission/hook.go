@@ -18,11 +18,12 @@ import (
 var errChanged = errors.New("dependency changed")
 
 type Hook struct {
-	Capacity   func(context.Context, *api.NATMapping, int64) bool
-	Reader     client.Reader
-	Policy     func(context.Context) *m.Policy
-	Controller string
-	Protect    func(context.Context, a.Request) bool
+	ManagedGateway string
+	Capacity       func(context.Context, *api.NATMapping, int64) bool
+	Reader         client.Reader
+	Policy         func(context.Context) *m.Policy
+	Controller     string
+	Protect        func(context.Context, a.Request) bool
 }
 
 func Historical(ctx context.Context, r client.Reader, o client.Object, kind string) (bool, error) {
@@ -172,6 +173,9 @@ func (h Hook) allow(ctx context.Context, r a.Request) bool {
 	case "NATGatewayAction":
 		var obj api.NATGatewayAction
 		if json.Unmarshal(r.Object.Raw, &obj) != nil {
+			return false
+		}
+		if r.Operation == v1.Create && h.ManagedGateway != "" && string(obj.Spec.Gateway) != h.ManagedGateway {
 			return false
 		}
 		reserve += int64(len(obj.Spec.Entries)) * 2048

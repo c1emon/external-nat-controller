@@ -19,7 +19,7 @@
 
 ### C7.2 正式入口和主备
 
-- [启动命令](../cmd/controller/main.go)未传递 [Options](../internal/controller/engine.go) 的私有写入选择，当前只有隔离入口能打开 [writeEnabled](../internal/controller/reconcile.go)。正式入口必须明确选择一个网关，校验配置身份与 API Server 认证身份一致。禁止按列表首项、通配或发现结果自动接管。未选中的对象不能产生设备操作，配置变化不能遗忘旧责任或绕过 UID、接入许可及引用保护。
+- [启动命令](../cmd/controller/main.go)通过 [Options](../internal/controller/engine.go) 的 `ManagedGateway` 明确选择一个网关，校验配置身份与 API Server 认证身份一致。禁止按列表首项、通配或发现结果自动接管。未选中的对象不能产生设备操作，配置变化不能遗忘旧责任或绕过 UID、接入许可及引用保护。见[运行参数](operations.md#c72-启动参数)及[本地验收](acceptance.md#c72-本地验证结果)。
 - 复用 [writer](../internal/controller/writer.go) 的 `external-nat-writer` Lease。所有实例，包括单实例，使用同一集群和控制器命名空间。备用实例同步缓存、提供准入，不执行设备轮次。保留每次发送前的任期检查。当前观察窗口 8 秒、每秒续租、5 秒新鲜度限制均不代表业务恢复时限。
 - 计划退出先停止接收新轮次，保持续租，限时排空并持久化结果，再按 UID 和资源版本释放。失租立即取消，排空超时或落盘失败保留未决记录。Lease 无法撤回已送达的请求。按[接管设计](c4-c5-design.md)先隔离可能仍可发送的旧主，按当前事件确认。确认隔离不能证明在途操作已结束。遗留轮次（包括只读轮次）缺少收尾证据时保留 UnverifiedRound，核实请求结束及退避后再按原身份查实结果，禁止盲重发和提前释放 VIP。
 - 验收使用正式入口和替身，覆盖单实例、双实例竞争、正常排空、失租后迟到写入、只读轮次中断、过期确认和恢复。检查未选网关零写入、未决保护及退避不缩短。

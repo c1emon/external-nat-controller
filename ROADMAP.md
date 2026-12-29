@@ -14,7 +14,7 @@
 
 ## Controller 开发阶段
 
-按以下顺序组织工作。各阶段用本仓测试或替身验证交付结果，联合验收另记。C1 已完成[本地验证](docs/acceptance.md#c1-本地结果与-p1-对照)，C2 已完成[隔离决策验证](docs/acceptance.md#c2-本地验证结果)，C3 已完成[隔离静态闭环验证](docs/acceptance.md#c3-本地验证结果)，[C4、C5 方案与分步验收](docs/c4-c5-design.md)已完成本地验证，C6 已完成 [M4A 的 OPNsense 联合验收](docs/m4a-acceptance.md)，跨平台能力留给 M4B，C7.1 已完成设计审查，正式入口及制品待实现。
+按以下顺序组织工作。各阶段用本仓测试或替身验证交付结果，联合验收另记。C1 已完成[本地验证](docs/acceptance.md#c1-本地结果与-p1-对照)，C2 已完成[隔离决策验证](docs/acceptance.md#c2-本地验证结果)，C3 已完成[隔离静态闭环验证](docs/acceptance.md#c3-本地验证结果)，[C4、C5 方案与分步验收](docs/c4-c5-design.md)已完成本地验证，C6 已完成 [M4A 的 OPNsense 联合验收](docs/m4a-acceptance.md)，跨平台能力留给 M4B，C7.1 已完成设计审查，C7.2 已实现[正式入口与主备运行](docs/operations.md#c72-启动参数)，C7.3 准入与权限及后续制品待交付。
 
 | 阶段 | 开发内容 | 本仓完成判据 |
 | --- | --- | --- |

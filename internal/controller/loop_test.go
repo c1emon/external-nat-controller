@@ -57,7 +57,7 @@ func startLabManager(t *testing.T, admin, cfg *rest.Config, o Options) func() {
 	must(t, Wire(m, o))
 	run, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	go func() { done <- m.Start(run) }()
+	go func() { done <- Run(run, m) }()
 	stop := sync.OnceFunc(func() { cancel(); must(t, <-done) })
 	t.Cleanup(stop)
 	must(t, opts.Install(admin))
@@ -114,7 +114,7 @@ func TestClosedLoop(t *testing.T) {
 			}))
 			g := setupDevice(t, c, config, auth)
 			start := func() func() {
-				return startLabManager(t, cfg, controllerCfg, Options{Namespace: "default", Controller: fixtureController, ClaimAccess: claims, writeGateway: "edge"})
+				return startLabManager(t, cfg, controllerCfg, Options{Namespace: "default", Controller: fixtureController, ClaimAccess: claims, ManagedGateway: "edge"})
 			}
 			stop := start()
 			must(t, c.Create(ctx, &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: PolicyName, Namespace: "default"}, Data: map[string]string{"policy.yaml": fixturePolicy(mode)}}))

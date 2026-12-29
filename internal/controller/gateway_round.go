@@ -40,6 +40,11 @@ func bound(g *api.NATGateway, c closure) bool {
 	return c.uid != "" && c.uid == string(g.UID) && g.Status.GatewayUID == c.uid && c.connection == connection(g.Spec) && c.connection == g.Status.Connection && c.id != ""
 }
 func (e *Engine) begin(ctx context.Context, g *api.NATGateway) (closure, error) {
+	// A reconcile may have entered before shutdown but still be preparing
+	// its first device request. Only drain rounds already admitted.
+	if e.writer != nil && !e.writer.accepting() {
+		return closure{}, errSync
+	}
 	c := closure{uid: string(g.UID), connection: connection(g.Spec), id: fresh(), limits: bounds(g.Status)}
 	if e.writer != nil && !hasNATFinalizer(g) || !bound(g, c) || g.DeletionTimestamp != nil || g.Status.PendingRound != "" || c.limits.All.After(time.Now()) {
 		return c, errSync

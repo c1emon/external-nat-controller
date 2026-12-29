@@ -13,6 +13,10 @@ import (
 )
 
 func (e *Engine) recover(ctx context.Context) (inventory, error) {
+	return e.recoverFor(ctx, "")
+}
+
+func (e *Engine) recoverFor(ctx context.Context, selected string) (inventory, error) {
 	var list meta.PartialObjectMetadataList
 	list.SetGroupVersionKind(core.SchemeGroupVersion.WithKind("SecretList"))
 	if e.Reader.List(ctx, &list, client.InNamespace(e.Namespace)) != nil {
@@ -39,6 +43,10 @@ func (e *Engine) recover(ctx context.Context) (inventory, error) {
 	}
 	for i := range apps.Items {
 		a := &apps.Items[i]
+		// Protection can precede journal creation or outlive its deletion.
+		if selected != "" && string(a.Spec.Gateway) != selected && hasNATFinalizer(a) {
+			return nil, errGatewaySelection
+		}
 		s := a.Status
 		uid := string(a.UID)
 		r := db[uid]

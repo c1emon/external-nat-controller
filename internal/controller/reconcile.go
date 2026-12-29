@@ -15,7 +15,7 @@ import (
 
 type cycle struct {
 	serialized   bool
-	writeEnabled bool // Only the explicit isolated gateway may run protected operations.
+	writeEnabled bool
 	usable       bool
 	submitted    bool
 	retry        bool
@@ -29,16 +29,22 @@ type cycle struct {
 }
 
 func (e *Engine) process(ctx context.Context, b Batch, o Options) (after time.Duration, failure error) {
+	// Keep global policy and Claim work. Only unstarted actions can require
+	// a local rejection on an unselected gateway.
+	unselected := o.ManagedGateway != "" && b.Name != "" && b.Name != o.ManagedGateway
+	if unselected && (e.writer == nil || len(b.Actions) == 0) {
+		return 0, nil
+	}
 	var db inventory
 	if e.writer != nil {
+		e.serial.Lock()
+		defer e.serial.Unlock()
 		c, done, err := e.writer.enter(ctx)
 		if err != nil {
 			return 0, err
 		}
 		defer done()
 		ctx = c
-		e.serial.Lock()
-		defer e.serial.Unlock()
 		defer func() {
 			if failure != nil && e.writer.check(ctx) {
 				e.redactDenied(ctx, b)
@@ -47,9 +53,17 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (after time.Du
 		if !e.writer.check(ctx) {
 			return 0, errSync
 		}
-		db, err = e.recover(ctx)
+		db, err = e.recoverFor(ctx, o.ManagedGateway)
 		if err != nil {
 			return 0, err
+		}
+		if o.ManagedGateway != "" {
+			if err := e.checkSelection(ctx, o.ManagedGateway, db); err != nil {
+				return 0, err
+			}
+			if unselected {
+				return 0, e.rejectUnselected(ctx, b.Actions)
+			}
 		}
 	}
 
@@ -76,7 +90,7 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (after time.Du
 	}
 	c := &cycle{Engine: e, batch: b, db: db, snap: snap, refs: &authVersions{},
 		serialized:   e.writer != nil,
-		writeEnabled: e.writer != nil && (b.Name == o.writeGateway || slices.Contains(o.writeGateways, b.Name)),
+		writeEnabled: e.writer != nil && (b.Name == o.ManagedGateway || b.Name == o.writeGateway || slices.Contains(o.writeGateways, b.Name)),
 		input:        mapping.Input{Gateway: b.Gateway, Current: snap.Current, PolicyVersion: snap.Version, Old: db.Prior(b.Name)},
 	}
 	if o.History != nil {

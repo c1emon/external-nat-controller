@@ -39,8 +39,9 @@ type History interface {
 }
 
 type Options struct {
-	// Only isolated integration harnesses select a writable gateway.
-	ClaimAccess           bool
+	ManagedGateway string
+	ClaimAccess    bool
+	// Private selectors are reserved for isolated integration harnesses.
 	writeGateway          string
 	writeGateways         []string
 	Namespace, Controller string
@@ -49,6 +50,9 @@ type Options struct {
 }
 
 func Wire(m ctrl.Manager, o Options) error {
+	if err := o.verifyStartup(m); err != nil {
+		return err
+	}
 	e := &Engine{Store: &Store{Reader: m.GetAPIReader(), Writer: m.GetClient(), Namespace: o.Namespace, Controller: o.Controller, ClaimAccess: o.ClaimAccess}, Client: m.GetClient()}
 	if o.History != nil {
 		e.Risk = func(n string) bool { return len(o.History.Prior(n)) > 0 }
@@ -61,7 +65,8 @@ func Wire(m ctrl.Manager, o Options) error {
 	w := m.GetWebhookServer()
 
 	w.Register("/validate", &admission.Webhook{Handler: check.Hook{
-		Reader: e.Reader, Capacity: e.capacity, Controller: o.Controller, Protect: e.protectAdmission,
+		ManagedGateway: o.ManagedGateway,
+		Reader:         e.Reader, Capacity: e.capacity, Controller: o.Controller, Protect: e.protectAdmission,
 		Policy: func(ctx context.Context) *mapping.Policy { return e.Read(ctx).Policy },
 	}})
 	started := w.StartedChecker()
@@ -87,12 +92,8 @@ func Wire(m ctrl.Manager, o Options) error {
 		return nil
 	}
 	return setup(m, o.Namespace, ready, e, func(ctx context.Context, b Batch) (time.Duration, error) {
-		if e.writer != nil {
-			_, done, err := e.writer.enter(ctx)
-			if err != nil {
-				return time.Second, nil
-			}
-			done()
+		if e.writer != nil && !e.writer.accepting() {
+			return time.Second, nil
 		}
 		return schedule(e.process(ctx, b, o))
 	})
@@ -106,6 +107,8 @@ func schedule(after time.Duration, err error) (time.Duration, error) {
 	switch {
 	case err == nil:
 		return after, nil
+	case errors.Is(err, errGatewaySelection):
+		return 0, errGatewaySelection
 	case errors.Is(err, errChanged), apierrors.IsConflict(err):
 		return time.Second, nil
 	case apierrors.IsForbidden(err), apierrors.IsUnauthorized(err):

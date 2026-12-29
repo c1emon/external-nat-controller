@@ -6,6 +6,8 @@ import (
 	"time"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	"external-nat.clemon.icu/controller/internal/gateway"
+	"external-nat.clemon.icu/controller/internal/mapping"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -31,8 +33,11 @@ func (e *Engine) requestRetirement(ctx context.Context, g *api.NATGateway, x *ap
 
 func (c *cycle) finishRetirement(ctx context.Context) error {
 	g := c.batch.Gateway
-	if g == nil || !g.Status.Retiring {
+	if g == nil {
 		return nil
+	}
+	if !g.Status.Retiring {
+		return c.finishDeviceRetirement(ctx, g)
 	}
 	s := &g.Status
 	if s.PendingAction != "" || s.RetirementUID == "" || !slices.ContainsFunc(c.batch.Actions, func(a api.NATGatewayAction) bool {
@@ -76,6 +81,48 @@ func (c *cycle) retirementClear(ctx context.Context) (bool, error) {
 	if !s.Paused || len(s.Incidents) == 0 || !slices.Equal(s.RetirementScope, incidentScope(s.Incidents)) || s.PendingRound != "" || s.Isolation != nil || f.InvalidatedRead || !clearView(f.Observation) || !f.Status.Protection.Complete || len(f.Observation.Mappings) > 0 {
 		return false, nil
 	}
+	return c.retirementDrained(ctx, g)
+}
+
+// DeviceRetiring is a sticky safety lock. Only the current, complete device
+// read can confirm local retirement. An incident still requires explicit Retire.
+func deviceRetirementEvidence(f mapping.Facts) bool {
+	if f.Failed || f.InvalidatedRead || f.Additional != nil || !gateway.ValidVersion(f.Revision) ||
+		f.Status.Revision == nil || *f.Status.Revision != f.Revision ||
+		f.Observation.Revision == nil || *f.Observation.Revision != f.Revision ||
+		!clearView(f.Observation) || len(f.Observation.Mappings) != 0 {
+		return false
+	}
+	for _, p := range []gateway.Protection{f.Status.Protection, f.Observation.Protection} {
+		if !p.Complete || p.Retiring == nil || !*p.Retiring || len(p.Incidents) != 0 {
+			return false
+		}
+	}
+	u := f.Status.Usage
+	return u.Mappings != nil && *u.Mappings == 0 && u.Endpoints != nil && *u.Endpoints == 0
+}
+
+func (c *cycle) finishDeviceRetirement(ctx context.Context, g *api.NATGateway) error {
+	s := &g.Status
+	if !s.DeviceRetiring || s.Retired || !c.writeEnabled || !c.usable || g.DeletionTimestamp != nil ||
+		!slices.Contains(s.Frozen, "*") || s.Paused || len(s.Incidents) != 0 || s.Isolation != nil ||
+		s.RetirementUID != "" || len(s.RetirementScope) != 0 || s.PendingRound != "" || s.PendingAction != "" ||
+		s.ClaimDrainBlocked || len(s.UnsafeEndpoints) != 0 || until(s.AllUntil).After(time.Now()) ||
+		until(s.WriteUntil).After(time.Now()) || !deviceRetirementEvidence(c.input.Facts) {
+		return nil
+	}
+	ok, err := c.retirementDrained(ctx, g)
+	if err != nil || !ok {
+		return err
+	}
+	prev := g.DeepCopy().Status
+	s.Retired = true
+	c.requeueWithin(time.Second)
+	return c.save(ctx, g, prev)
+}
+
+func (c *cycle) retirementDrained(ctx context.Context, g *api.NATGateway) (bool, error) {
+	s := g.Status
 	for _, r := range c.db {
 		if r.Gateway == g.Name && len(r.Entries) > 0 {
 			return false, nil

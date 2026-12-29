@@ -1,6 +1,6 @@
 # 双栈地址组补测
 
-[实验结果](../../docs/gateway-followup-validation.md) · [基础拓扑和 OPNsense 用法](../opnsense-api/README.md) · [OpenWrt 用法](../gateway-api/README.md)
+[实验结果](../../docs/gateway-api-validation.md#地址与防火墙) · [基础拓扑和 OPNsense 用法](../opnsense-api/README.md) · [OpenWrt 用法](../gateway-api/README.md)
 
 只在可销毁的 Debian 13 amd64 Incus VM 内运行。脚本在来宾内以 root 执行，使用固定的测试网段、命名空间、账户和串口。测试会修改来宾网络和规则。不要接入业务网、复用现有配置或导入真实密钥。测试地址仅模拟公网，测试不放宽控制器的地址策略。
 
@@ -175,7 +175,7 @@ uci commit network
 
 ## OPNsense PPPoE 补测
 
-本轮使用新的隔离 Debian VM 和空白 Nano 来宾。[结果和证据边界](../../docs/gateway-followup-validation.md#opnsense-pppoe-断线与重新拨号)与前面的固定 WAN 对照实验分开。按 P0 准备环境，无需 OpenWrt 文件及 dnsmasq。确保有 /dev/ppp、pppoe-server、pppd、radvd 和 kea-dhcp6。将本目录的 pppoe.php 和所有 .sh 放入 /root/lab，保留 P0 的 OPNsense 脚本。不要运行 isp.sh。
+本轮使用新的隔离 Debian VM 和空白 Nano 来宾。[结果和证据边界](../../docs/gateway-api-validation.md#地址与防火墙)与前面的固定 WAN 对照实验分开。按 P0 准备环境，无需 OpenWrt 文件及 dnsmasq。确保有 /dev/ppp、pppoe-server、pppd、radvd 和 kea-dhcp6。将本目录的 pppoe.php 和所有 .sh 放入 /root/lab，保留 P0 的 OPNsense 脚本。不要运行 isp.sh。
 
 ```bash
 cd /root/lab

@@ -1,6 +1,6 @@
 # PCP 隔离实验
 
-仅在一次性 Linux VM 内复现实验。使用 OPNsense Nano 26.7 amd64、FreeBSD 15 的 MiniUPnPd 和 os-upnp 安装包。网关是嵌套的 QEMU/KVM 实例，实验通过串口操作。没有通往真实 WAN 的链路。参见[实测结果与适用范围](../../docs/pcp-opnsense-validation.md)。
+仅在一次性 Linux VM 内复现实验。使用 OPNsense Nano 26.7 amd64、FreeBSD 15 的 MiniUPnPd 和 os-upnp 安装包。网关是嵌套的 QEMU/KVM 实例，实验通过串口操作。没有通往真实 WAN 的链路。参见[实测结果与适用范围](../../docs/pcp-lab.md)。
 
 ## 准备
 

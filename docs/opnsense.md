@@ -60,4 +60,4 @@ Static 指定地址，Dynamic 跟随逻辑接口，统一精确匹配。插件�
 
 ## 6. 验证边界
 
-按[插件验收场景](acceptance.md#opnsense-插件验收)验证实际启用的能力。继续保留[原生 API 对照](opnsense-api-validation.md)、[地址诊断](opnsense-ipv6-discovery.md)、[Anchor 实验](opnsense-firewall-hooks.md)及[多厂商记录](gateway-api-validation.md)。现有 VM 未证明整套插件、生产接入或 Controller 联动通过。
+[选型实验](gateway-api-validation.md)仅用于比较原生 API、地址诊断和 Anchor 挂载。单网关能力与历史实验包的范围见 [M4A](m4a-acceptance.md)，配对候选的实测结果和待验项见 [M5A](m5a.md)。实际部署仍需[接入验证](operations.md#接入验证)。

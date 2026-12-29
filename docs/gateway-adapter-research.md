@@ -1,6 +1,6 @@
 # 多厂商网关适配研究
 
-2026-12-24 · [当前需求基线](requirements.md) · [OPNsense API 实验](opnsense-api-validation.md) · [PCP 实验](pcp-opnsense-validation.md)
+2026-12-24 · [当前需求基线](requirements.md) · [OPNsense API 实验](gateway-api-validation.md#原生-api) · [PCP 实验](pcp-lab.md)
 
 > 本文保留研究当时的结论和建议。现行行为与验收范围见[原生 API 基线](requirements.md)和[网关适配与入口状态](gateway-adapter-design.md)。
 
@@ -14,7 +14,7 @@
 
 | 网关 | 如何表达和定位规则 | 影响适配的行为 |
 | --- | --- | --- |
-| OPNsense 26.7 | [防火墙 API](https://docs.opnsense.org/development/api/core/firewall.html) 分别管理 DNAT 和过滤 UUID。实验首选转换打标签、过滤匹配标签 | [隔离实测](opnsense-api-validation.md)中先保存再 Apply，其他账户重载或重启也能激活已保存的配置。自动关联曾同时开放 IPv6 直连。仅 DNAT 权限也能修改其他账户的 DNAT |
+| OPNsense 26.7 | [防火墙 API](https://docs.opnsense.org/development/api/core/firewall.html) 分别管理 DNAT 和过滤 UUID。实验首选转换打标签、过滤匹配标签 | [隔离实测](gateway-api-validation.md#原生-api)中先保存再 Apply，其他账户重载或重启也能激活已保存的配置。自动关联曾同时开放 IPv6 直连。仅 DNAT 权限也能修改其他账户的 DNAT |
 | VyOS rolling | [NAT44](https://docs.vyos.io/en/rolling/configuration/nat/nat44.html) 按编号顺序匹配，可转换端口。另有 [IPv4 转发过滤](https://docs.vyos.io/en/rolling/configuration/firewall/ipv4.html)。宜预留编号范围并核对实际内容 | [HTTP API](https://docs.vyos.io/en/rolling/automation/vyos-api.html) 的 `/configure` 每次提交到运行配置，同一规则的必需字段要一起提交。跨组件可部分成功，需另用 `/config-file` 保存启动配置。[API 密钥](https://docs.vyos.io/en/rolling/configuration/service/https.html) 具有完整 API 权限 |
 | MikroTik RouterOS | [REST API](https://manual.mikrotik.com/docs/developer-guides/rest-api/) 使用菜单路径和 `.id` 操作记录。[官方示例](https://manual.mikrotik.com/docs/containers/)包含 IPv4 和 IPv6 的端口转发 | 一次 PUT 新建一条记录。重新读取时核对规则内容，不能假定记录 ID 在导入或重建后始终不变。多个请求之间的中间状态、过滤顺序和重启行为需验证 |
 | OpenWrt firewall4 | [rpcd 的 UCI 接口](https://lxr.openwrt.org/source/rpcd/uci.c)支持读写配置节、调整顺序、提交、应用和确认。[redirect 模板](https://lxr.openwrt.org/source/firewall4/root/usr/share/firewall4/templates/redirect.uc)生成转换规则 | [规则集模板](https://lxr.openwrt.org/source/firewall4/root/usr/share/firewall4/templates/ruleset.uc)包含按 DNAT 连接状态放行转发的逻辑。要核对生成效果和已有区域策略，不能固定要求每条 DNAT 再建一条放行。远程访问及权限取决于设备部署 |
@@ -64,7 +64,7 @@
 | 控制器、集群或管理链路失联 | 持久规则可能无限期继续转发。发布方遵守原截止时间，端点继续保留。恢复后重新核对授权、Service UID、占用和未决操作 |
 | 已知撤权、删除或换址 | 停止旧入口发布，主动撤销。排除未决写入及重启恢复旧规则的风险，再按共享引用和[端点保留协议](vip-reservation.md)交接。不能按离线时长推定清理成功 |
 
-**接受的代价**是失联期间已撤权入口仍可能可达，集群永久丢失可能遗留规则，需管理员隔离并清理。发布过期只约束发布方。旧连接仍由网关管理，[旧 UDP 流可能抵达复用端点](opnsense-api-validation.md#端点复用的实测边界)。
+**接受的代价**是失联期间已撤权入口仍可能可达，集群永久丢失可能遗留规则，需管理员隔离并清理。发布过期只约束发布方。旧连接仍由网关管理，[旧 UDP 流可能抵达复用端点](gateway-api-validation.md#原生-api)。
 
 ## 后续验证优先级
 

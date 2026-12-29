@@ -1,6 +1,6 @@
 # OPNsense 受管入口插件需求草案
 
-2026-12-24 · 历史草案，平台版本与职责以[首版交付设计](c7-design.md)为准，尚未交付 · [Controller 正式接入契约](opnsense.md) · [首版需求](requirements.md)
+2026-12-24 · 历史草案。现行插件使用独立 SQLite，实际存储、授权和维护流程以[插件设计](../../opnsense-external-nat/docs/design.md)为准 · [Controller 正式接入契约](opnsense.md) · [首版需求](requirements.md)
 
 **目标是让 Controller 能只改自己管理的公网入口。** 选用方案 C。插件用 OPNsense 原生配置保存逻辑映射，在 PF 主规则中注册固定调用点，日常只替换专用 Anchor。OPNsense 首版必须安装插件，不回退到普通防火墙 API 或方案 B 的全局提交。本稿描述期望行为，未交付插件。字段、页面及状态名称用于说明，不冻结接口格式。
 
@@ -113,6 +113,6 @@
 
 ## 7. 证据边界
 
-[诊断 API 对照](opnsense-ipv6-discovery.md)证实原版缺少临时、重复和任播标志，仅增加 ACL 不足。[方案 B 与 C 对照](opnsense-firewall-hooks.md)验证了双栈 TCP DNAT、局部加载、规则读回、普通重载、带启动钩子的恢复及重拨后旧址残留。首次挂载、系统事件及维护仍可能触发全局加载，不能保证管理员草稿永不生效。
+[诊断 API 对照](gateway-api-validation.md#地址与防火墙)证实原版缺少临时、重复和任播标志，仅增加 ACL 不足。[方案 B 与 C 对照](gateway-api-validation.md#地址与防火墙)验证了双栈 TCP DNAT、局部加载、规则读回、普通重载、带启动钩子的恢复及重拨后旧址残留。首次挂载、系统事件及维护仍可能触发全局加载，不能保证管理员草稿永不生效。
 
-这些结果不等于插件验收。生产接口、UDP、Firewall、实际拒绝顺序、回程 reply-to、事件可靠性、失败恢复和容量均按[补充验收](acceptance.md#opnsense-插件验收)验证。未获得证据的能力不宣称可用。
+这些结果不等于插件验收。生产接口、UDP、Firewall、实际拒绝顺序、回程 reply-to、事件可靠性、失败恢复和容量均按[补充验收](acceptance.md#核心场景)验证。未获得证据的能力不宣称可用。

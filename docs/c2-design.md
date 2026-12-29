@@ -1,6 +1,6 @@
 # C2 业务调谐工程设计
 
-**已实现 C2 本地决策链，见[验证范围](acceptance.md#c2-本地验证结果)。** 本文拆解[路线图](../ROADMAP.md#c2-业务调谐拆分)中的 C2。实现沿用[正式需求](requirements.md)、[资源契约](api.md)和 [Gateway API v1-d2](gateway-api.md)（含 Controller `57be50b` 的回执版本澄清）。以下模块名、内部计划和测试方式是工程安排，不新增对外资源、设备接口或管理意图。
+**已实现 C2 本地决策链，见[验证范围](acceptance.md#本地回归)。** 本文拆解[路线图](../ROADMAP.md#controller-开发阶段)中的 C2。实现沿用[正式需求](requirements.md)、[资源契约](api.md)和 [Gateway API v1-d2](gateway-api.md)（含 Controller `57be50b` 的回执版本澄清）。以下模块名、内部计划和测试方式是工程安排，不新增对外资源、设备接口或管理意图。
 
 ## 交付边界
 

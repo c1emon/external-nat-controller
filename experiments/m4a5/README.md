@@ -4,9 +4,9 @@
 
 使用同一观察器和串口工具，限定在一次性 m4a2 项目内。测试节点为 m6k3s，Service 为 lb-test/dual。设置 `ENAT_M4A5=isolated` 后，观察器按 dual-a 的 `a:` 前缀和持久 TCP 回显协议核对，pf-console 从该 Pod 读取收据。接管后另设 `ENAT_M4A5_TAKEOVER=1`，同时读取原 dual-a 和新 dual-b，原公网入口应全部阻断。两 Pod 都须保留到结束，另行直测 VIP 确认接管。日志读取失败时不得将其作为无收据。接管前后都要检查 Pod 未重启、批次前后收据前缀和两侧规则一致。
 
-按 [2f 拓扑](../../docs/m4a2-lab.md#复建边界) 新建双栈环境，WAN 换成 [PPP 上游](../../../opnsense-external-nat/tests/m4a5/pppoe/README.md)。仅允许 en6gw 内来自本轮 WAN 的 10.40.0.1、3ffe:6e61:7404::1 到对应 VIP 的 56301 TCP/UDP，按族转换为 en6up 地址。管理转发仅供临时节点访问。NAT Controller 独占声明写入。
+按[临时双栈拓扑](../../docs/lab-host.md#复建双栈-lb-冒烟环境) 新建双栈环境，WAN 换成 [PPP 上游](../../../opnsense-external-nat/tests/m4a5/pppoe/README.md)。仅允许 en6gw 内来自本轮 WAN 的 10.40.0.1、3ffe:6e61:7404::1 到对应 VIP 的 56301 TCP/UDP，按族转换为 en6up 地址。管理转发仅供临时节点访问。NAT Controller 独占声明写入。
 
-从仓库根目录编译以下入口，在新集群中按 [2f](../../docs/m4a2-lab.md) 预备 RBAC、准入和 /run/m4a2。使用 [5h 设备夹具](../../../opnsense-external-nat/tests/m4a5/lb.php) 的专用 CA 和 API 账户。仅在节点的 /run/m4a2/internal/controller 启动测试程序。
+从仓库根目录编译以下入口，在新集群中按[实验室手册](../../docs/lab-host.md#复建双栈-lb-冒烟环境) 预备 RBAC、准入和 /run/m4a2。使用 [5h 设备夹具](../../../opnsense-external-nat/tests/m4a5/lb.php) 的专用 CA 和 API 账户。仅在节点的 /run/m4a2/internal/controller 启动测试程序。
 
 ```sh
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -mod=readonly \
@@ -15,7 +15,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -mod=readonly \
 ENAT_M4A5=isolated /srv/m4a2-nat/m4a5.test -test.run '^TestM4A5$' -test.v -test.timeout=5h
 ```
 
-每次检查 /run/m4a2/stage 和独立证据，只在检查通过后将对应阶段名以 0600 文件原子改名为 continue。before 要求无声明和空规则。waiting 时 Manager 已停止，须完成双栈获址、同址重拨、换址及多址验证，最后只保留 .3、::3。reconnected 后核对版本，invalidate 时仅对临时 IPv4 TCP 监听按 [4i](../../docs/m4a4-lab.md#失效与换号) 注入失效。held 等原监听恢复后才恢复管理。renewed 后复查换号，offline 观察离线撤权，tcp 复核 UDP 已释放，empty 最后验证换主。每次独立检查都使用新的源端口。
+每次检查 /run/m4a2/stage 和独立证据，只在检查通过后将对应阶段名以 0600 文件原子改名为 continue。before 要求无声明和空规则。waiting 时 Manager 已停止，须完成双栈获址、同址重拨、换址及多址验证，最后只保留 .3、::3。reconnected 后核对版本，invalidate 时仅对临时 IPv4 TCP 监听按 [4i](../../docs/m4a-acceptance.md#m4a4) 注入失效。held 等原监听恢复后才恢复管理。renewed 后复查换号，offline 观察离线撤权，tcp 复核 UDP 已释放，empty 最后验证换主。每次独立检查都使用新的源端口。
 
 ## 5g 固定后端
 

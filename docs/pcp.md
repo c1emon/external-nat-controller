@@ -2,7 +2,7 @@
 
 > **历史参考，原 PCP 基线 `requirements-v1`。** 本文的“首版”及相关实验结论均指当时的 PCP 方案。跨文档链接用于查找现行同类主题，原配套文档可用 `git show requirements-v1:docs/文件名.md` 查看。当前[正式基线](requirements.md)采用原生 API，不自动回退到 PCP。
 
-[隔离实验](pcp-lab.md) · [OPNsense 验证](pcp-opnsense-validation.md) · [变更记录](gateway-baseline-changes.md)
+[隔离实验](pcp-lab.md) · [OPNsense 验证](pcp-lab.md) · [变更记录](gateway-baseline-changes.md)
 
 ## 接入协议与验证
 

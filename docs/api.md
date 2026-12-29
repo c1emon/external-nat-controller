@@ -4,7 +4,7 @@
 
 协作模式的部署身份、初始化和开关见[接入步骤](operations.md#claim-访问与初始化)。升级前按[切换说明](claim-design.md#切换与待协调)清理旧协议责任。
 
-三种 NAT 自有资源共用 `apiVersion: external-nat.clemon.icu/v1alpha1`。CRD 自身使用 `apiextensions.k8s.io/v1`，名称为下表中 NAT 自有资源的复数加 `.external-nat.clemon.icu`。Kubernetes API 与网关插件的 [Gateway API v1](gateway-api.md) 独立版本化。以下是首版对外契约，当前 [CRD](../charts/external-nat-controller/crds) 仅供本地开发验证。
+三种 NAT 自有资源共用 `apiVersion: external-nat.clemon.icu/v1alpha1`。CRD 自身使用 `apiextensions.k8s.io/v1`，名称为下表中 NAT 自有资源的复数加 `.external-nat.clemon.icu`。Kubernetes API 与网关插件的 [Gateway API v1](gateway-api.md) 独立版本化。以下是首版对外契约，[CRD](../charts/external-nat-controller/crds) 随 Chart 提供，升级时须先[手动更新](install.md#升级和重装)。
 
 | 资源 | 资源复数 | 作用域 | 声明与结果 |
 | --- | --- | --- | --- |
@@ -15,11 +15,11 @@
 
 四种资源均启用独立的 [status 子资源](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#status-subresource)。只有 External NAT Controller 能写 `NATMapping/status`、`NATGateway/status` 和 `NATGatewayAction/status`。仅获准的负载均衡控制器能写 `VIPReservationClaim/status`。主资源写权限不包含状态写权限，普通更新或 GitOps 同步不能覆盖状态。
 
-C1 定义完整首版 `spec`，按开发阶段补齐 `status`。Schema 接受声明不保证当前构建能执行它。调谐时对尚未实现的功能明确报告 `UnsupportedFeature`，禁止忽略限制、降级替换或执行依赖该功能的变更。独立项按[故障处理](requirements.md#故障处理)判断。
+Schema 接受声明不保证当前构建能执行它。调谐时对尚未实现的功能明确报告 `UnsupportedFeature`，禁止忽略限制、降级替换或执行依赖该功能的变更。独立项按[故障处理](requirements.md#故障处理)判断。
 
 ## 策略 ConfigMap
 
-管理员在控制器命名空间维护一份策略配置。以下为候选结构，示例的跨命名空间规则允许后文的 `network-system/web-public` 引用 `production/web`。示例仅为指定的 Incus 类启用协作，未设置类名时无适用规则。仅对由管理员保证端点不提前复用的 `example.org/reserved` 使用独立模式。
+管理员在控制器命名空间维护一份策略配置。以下示例的跨命名空间规则允许后文的 `network-system/web-public` 引用 `production/web`。示例仅为指定的 Incus 类启用协作，未设置类名时无适用规则。仅对由管理员保证端点不提前复用的 `example.org/reserved` 使用独立模式。
 
 ```yaml
 apiVersion: v1
@@ -57,11 +57,9 @@ data:
 
 **多个 `NATMapping` 可以引用同一个 Service。** 每个资源独立声明映射、记录结果和承担清理责任。仍须检查[公网入口和内部端点](lifecycle.md#公网入口冲突)是否冲突。修改或删除其中一个资源时，只处理该资源拥有的映射。被引用的 Service 发生变化时，控制器重新核对所有引用它的资源。
 
-多个 Service 可以共享内网 VIP。按 [VIP、协议、Service 端口](vip-reservation.md#保留单位)检查独占归属和保留确认。相同端点跨网关共享同一 Service 的保护，不同端点分别确认。
+多个 Service 可以共享内网 VIP。按 [VIP、协议、Service 端口](vip-reservation.md#保留单位)检查独占归属和保留确认。不同端点分别确认。
 
-**每个 `NATMapping` 只引用一个 `NATGateway`，创建后禁止修改 `spec.gateway`。** 所有映射组共用该网关，组内不能覆盖。若同一 Service 需要通过多个网关发布，应用按网关分别创建 `NATMapping`。
-
-迁移到其他网关时，用户创建引用目标网关的新 `NATMapping`，自行决定何时删除旧资源。两份申请独立调谐，新申请成功或失败都不会触发旧入口的撤销。删除旧资源时仍按 Finalizer 流程清理。
+**每个 `NATMapping` 只引用一个 `NATGateway`，创建后禁止修改 `spec.gateway`。** 所有映射组共用该网关，组内不能覆盖。首版只管理一台网关，未选中的网关不能接收设备操作。变更引用需要新建申请，并保留原网关的清理通道。跨网关交接留待后续版本。
 
 每个 `NATMapping` 可在 `spec.mappings` 中声明一个或多个映射组。各组共用 `spec.serviceRef` 引用的 Service，分别声明公网端口和 Service 端口的对应关系，可按地址族或具体 IP 选择目标 VIP。组内每对端口都应用到该组选中的每个 VIP。DNAT 的公网侧使用[命名地址组](external-addresses.md#选择和展开)，与内网 `ips` 选择相互独立。
 
@@ -116,6 +114,7 @@ metadata:
   namespace: production
 spec:
   type: LoadBalancer
+  loadBalancerClass: example.org/reserved
   selector:
     app: web
   ports:
@@ -149,7 +148,7 @@ spec:
 ```
 
 - `NATMapping.spec.gateway` 按名称引用集群级 `NATGateway`。示例的 HTTPS 管理端点为 `192.0.2.1:443`，证书和凭据须匹配。应用不能指定管理地址、凭据、厂商参数或任意转发目标。
-- 示例中的公网地址为文档占位。第一组显式选择 `public-v4`，第二组使用同一默认组。假设两个 VIP 都已发布且符合策略，公网 TCP 8443 转发至 `192.0.2.10:443`，公网 TCP 443 转发至 `192.0.2.11:443`。两组都引用名为 `https` 的 Service 端口，目标端口和协议取自该项的 `port` 和 `protocol`。`metrics` 保持仅内网可用。
+- 示例中的公网地址为文档占位。`example.org/reserved` 代表实际提供独立端点保护的 LB 类，须替换为与策略匹配的现场类名。第一组显式选择 `public-v4`，第二组使用同一默认组。假设两个 VIP 都已发布且符合策略，公网 TCP 8443 转发至 `192.0.2.10:443`，公网 TCP 443 转发至 `192.0.2.11:443`。两组都引用名为 `https` 的 Service 端口，目标端口和协议取自该项的 `port` 和 `protocol`。`metrics` 保持仅内网可用。
 
 ## 端口一一对应
 

@@ -8,7 +8,7 @@
 
 - 本文及[资源与策略](api.md)、[公网地址组](external-addresses.md)、[映射生命周期](lifecycle.md)、[端点保留](vip-reservation.md)、[网关适配与入口状态](gateway-adapter-design.md)、[OPNsense 插件接入契约](opnsense.md)和[部署与运维](operations.md)共同规定首版功能、对外行为、职责边界和交付范围。
 - [验收场景](acceptance.md)规定核心验收、代表性异常和扩展回归。实际网关须按接入范围确认，[隔离实验](gateway-api-validation.md)只记录已有证据。
-- [新协议](claim-design.md)下三种 NAT 资源使用 `external-nat.clemon.icu/v1alpha1`。协作时消费 LB 提供的 `incus-lb.clemon.icu/v1alpha1` 的 `VIPReservationClaim`。[C1](../ROADMAP.md#c1-基础框架拆分) 定义完整首版 Spec，Status 随阶段完善。尚未实现的功能明确报告 `UnsupportedFeature`，不静默降级。已确定的字段和对外行为以[资源契约](api.md)为准，[工程基线](implementation-notes.md#c1-工程基线)之外的候选实现可按实际验证调整。
+- [新协议](claim-design.md)下三种 NAT 资源使用 `external-nat.clemon.icu/v1alpha1`。协作时消费 LB 提供的 `incus-lb.clemon.icu/v1alpha1` 的 `VIPReservationClaim`。[C1](../ROADMAP.md#controller-开发阶段) 定义完整首版 Spec，Status 随阶段完善。尚未实现的功能明确报告 `UnsupportedFeature`，不静默降级。已确定的字段和对外行为以[资源契约](api.md)为准，[工程基线](implementation-notes.md#c1-工程基线)之外的候选实现可按实际验证调整。
 
 影响契约的后续变更须同步修订相关条款和验收场景。旧标签和已完成的实验记录保留，不以历史设计建议覆盖现行要求。
 
@@ -83,9 +83,9 @@
 
 管理员可与控制器共用设备，但须独占预留受管范围并协调共享提交。管理员负责固件或网络变化后的隔离和复验、不可见占用、已有连接及永久丢失集群时的处置。不能保证发现不可见的并发修改、运行规则单独漂移或设备错误报告成功。实际公网可达性由部署方验证。
 
-OPNsense 允许安装使用未测试版本，管理页面提示运维人员自行评估，无需额外确认。平台测试范围与协议、设备能力和本地授权分别判断。后续 OpenWrt 插件须独立验证。网关管理员手动安装升级，按[接入要求](operations.md#接入验证)核实设备和链路，多入口默认关闭，验证后在插件本地启用。[历史实验](gateway-api-validation.md)和[Anchor 原型](opnsense-firewall-hooks.md)不代表正式插件联动验收。VyOS 仅作对照。
+OPNsense 允许安装使用未测试版本，管理页面提示运维人员自行评估，无需额外确认。平台测试范围与协议、设备能力和本地授权分别判断。后续 OpenWrt 插件须独立验证。网关管理员手动安装升级，按[接入要求](operations.md#接入验证)核实设备和链路，多入口默认关闭，验证后在插件本地启用。[历史实验](gateway-api-validation.md)和[Anchor 原型](gateway-api-validation.md#地址与防火墙)不代表正式插件联动验收。VyOS 仅作对照。
 
-不包含动态分配公网端口、多 WAN、非 Kubernetes 来源、控制器运行时动态加载插件、通用防火墙管理或同一受管范围多方写入。OPNsense 不回退到普通防火墙 API 或全局提交。[PCP 协议](pcp.md)、[Debian 实验](pcp-lab.md)和[OPNsense PCP 验证](pcp-opnsense-validation.md)仅作后续研究参考，不作为首版依赖或自动回退。
+不包含动态分配公网端口、多 WAN、非 Kubernetes 来源、控制器运行时动态加载插件、通用防火墙管理或同一受管范围多方写入。OPNsense 不回退到普通防火墙 API 或全局提交。[PCP 协议](pcp.md)、[两平台隔离实验](pcp-lab.md)仅作后续研究参考，不作为首版依赖或自动回退。
 
 ## 相关实践
 

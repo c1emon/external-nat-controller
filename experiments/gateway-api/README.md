@@ -162,7 +162,7 @@ lab_api both filter/search_rule POST | jq '[.rows[]|select(.description=="extnat
 pair6
 ```
 
-确认上述两项计数为 0，两个来源都超时。每行执行后对照[实测表](../../docs/gateway-api-validation.md#ipv6-直连过滤规则的只读核对)。新增须返回本轮 UUID，修改须返回 `saved`，删除须返回 `deleted`，Apply 的 `status` 去掉空白后须为 `OK`。每次写入前核实仍为本次独占的实验规则。修改后另用 `recorded fw6 both filter get_rule | jq '.rule | {source_net,destination_net,destination_port}'` 确认保存值。
+确认上述两项计数为 0，两个来源都超时。每行执行后对照[实测表](../../docs/gateway-api-validation.md#原生-api)。新增须返回本轮 UUID，修改须返回 `saved`，删除须返回 `deleted`，Apply 的 `status` 去掉空白后须为 `OK`。每次写入前核实仍为本次独占的实验规则。修改后另用 `recorded fw6 both filter get_rule | jq '.rule | {source_net,destination_net,destination_port}'` 确认保存值。
 
 ```bash
 remember fw6 both filter "$(filter_rule extnat-fw6-check TCP 2001:db8:4::10 2001:db8:2::2)"

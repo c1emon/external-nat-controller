@@ -4,7 +4,7 @@
 
 ## 缺口与复用
 
-- C3 已分离完整观察、负面证据、操作登记、提交回执、版本屏障和撤净交接。保留原 Secret 的身份、校验、容量和启动标记。当前统一使用[格式 3](m4a5.md#映射日志与端点证据)。已有的失联、部分 check、清理和丢响应测试继续回归。
+- C3 已分离完整观察、负面证据、操作登记、提交回执、版本屏障和撤净交接。保留原 Secret 的身份、校验、容量和启动标记。当前统一使用[格式 3](lifecycle.md#映射日志与端点证据)。已有的失联、部分 check、清理和丢响应测试继续回归。
 - 原有冻结仅有规划和准入检查。网关只有接入确认 ID 和暂停位。操作分发只接 ConfirmCapabilities，设备变更只有 Create 和 Delete。管理操作需要独立的确认范围、事件与回执依据。
 - 原 Lease 只可创建，异常退出后无接管。管理轮次从内存收尾，丢失期限后须有独立证据。选主只能约束后续发送，不能撤回已发请求。
 - 原保留已支持 UID、代次、请求 ID、任期及两步 Release。不同网关的任一责任会阻塞共享和退出，创建检查还全局阻塞未决操作。需按设备、端点及可能波及范围区分。
@@ -32,7 +32,7 @@
 
 ## LB 与联合验收边界
 
-C4/C5 基线采用旧 VIPReservation，隔离测试只模拟 LB 的 status 写入。新版 VIPReservationClaim 由 LB 维护，NAT [接入设计](claim-design.md)已实现，见[隔离验证](acceptance.md#claim-隔离验证结果)。接入方只处理自身类名，按原 Service UID、完整端点和分配记录持久互斥，拒绝其他 UID 抢占。按对象 UID、generation、requestID 和 intent 条件回写，Invalidated 不能被迟到 Reserved 覆盖。删除 Service 或误删保留不能主动解锁，显式 Release 完成后可幂等补写 Released。独立模式预留由管理员保证。
+C4/C5 基线采用旧 VIPReservation，隔离测试只模拟 LB 的 status 写入。新版 VIPReservationClaim 由 LB 维护，NAT [接入设计](claim-design.md)已实现，见[隔离验证](acceptance.md#本地回归)。接入方只处理自身类名，按原 Service UID、完整端点和分配记录持久互斥，拒绝其他 UID 抢占。按对象 UID、generation、requestID 和 intent 条件回写，Invalidated 不能被迟到 Reserved 覆盖。删除 Service 或误删保留不能主动解锁，显式 Release 完成后可幂等补写 Released。独立模式预留由管理员保证。
 
 正式 M3 在两个阶段复审通过后另行联验。沿用隔离控制面、隔离 OPNsense 和新 TCP 连接，逐项记录设备停撤、旧请求屏障、最后引用及恢复结果。实际 LB 删除、重启、再分配互斥另验。未取得这些证据前不标记 M3 通过，禁止接触生产网关和已有业务集群。
 

@@ -72,4 +72,4 @@ pfctl -a proofC -Psn
 php /root/proof.php load && configctl filter reload
 ```
 
-[结果与边界](../../docs/opnsense-firewall-hooks.md)
+[结果与边界](../../docs/gateway-api-validation.md#地址与防火墙)

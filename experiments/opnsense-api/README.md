@@ -1,6 +1,6 @@
 # OPNsense 原生 API 隔离实验
 
-[验证报告](../../docs/opnsense-api-validation.md)记录了完整结果和适配建议。以下步骤复现权限、保存与应用、双栈转发和 IPv6 直连隔离的代表性场景。
+[验证报告](../../docs/gateway-api-validation.md#原生-api)记录了完整结果和适配建议。以下步骤复现权限、保存与应用、双栈转发和 IPv6 直连隔离的代表性场景。
 
 仅用于一次性 Incus VM 里的 OPNsense Nano 26.7 来宾。初始化会改写来宾的三张网卡并添加短期实验账户。不要在业务设备、生产网络或带有真实配置的镜像上执行。这里复用 [PCP 实验的网络拓扑和回显程序](../pcp/README.md)，不安装 UPnP 插件，不加载 PCP 实验的 PF 规则。
 

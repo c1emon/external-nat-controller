@@ -57,7 +57,7 @@
 
 ## 首版交付计划
 
-C7 将确定首版采用的部署方式、主备支持范围及 CLI 交付清单。候选部署包括集群内 Deployment 和集群外 VM，候选交付物包括 Helm Chart、原生 YAML、独立 CRD 清单、Linux 控制器、Linux 和 macOS 的 `kubectl ext-nat` 插件、状态查询及监控指标。安装方式、架构和管理命令见[部署与运维](docs/operations.md)。
+[C7.1 设计](docs/c7-design.md)确定两端首版目标为 1.0.0。集群内 Deployment 和集群外 VM 均支持单实例与主备。计划交付 Helm Chart、原生 YAML、独立 CRD 清单、Linux 控制器、Linux 和 macOS 的 `kubectl ext-nat` 插件、状态查询及监控指标。安装方式、架构和管理命令见[部署与运维](docs/operations.md)。
 
 OPNsense 首版面向经验证的 26.7 Community Edition 补丁版本。网关插件由管理员[单独安装和升级](docs/operations.md#opnsense-插件安装与维护)，与控制器运维 CLI 分开管理。OPNsense 仅使用精确地址匹配，不自动回退到普通防火墙 API。
 

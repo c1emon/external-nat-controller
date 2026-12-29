@@ -4,7 +4,7 @@
 
 ## 基线范围
 
-首版按[联合验收节点](../ROADMAP.md#联合验收节点)限定为单网关 OPNsense 与 Controller。多网关、跨网关交接及 OpenWrt 留作后续扩展。部署方式、主备与 CLI 的首版范围由 C7 定稿。下文及关联文档保留扩展场景的行为约束。
+首版按[联合验收节点](../ROADMAP.md#联合验收节点)限定为单网关 OPNsense 与 Controller。多网关、跨网关交接及 OpenWrt 留作后续扩展。[C7.1](c7-design.md)规定集群内默认双副本、VM 默认单实例，两者均使用同一 Lease 机制，支持主备及运维 CLI。OPNsense 未测版本仅作提示，实际协议、能力和授权仍须核实。下文及关联文档保留扩展场景的行为约束。
 
 - 本文及[资源与策略](api.md)、[公网地址组](external-addresses.md)、[映射生命周期](lifecycle.md)、[端点保留](vip-reservation.md)、[网关适配与入口状态](gateway-adapter-design.md)、[OPNsense 插件接入契约](opnsense.md)和[部署与运维](operations.md)共同规定首版功能、对外行为、职责边界和交付范围。
 - [验收场景](acceptance.md)规定核心验收、代表性异常和扩展回归。实际网关须按接入范围确认，[隔离实验](gateway-api-validation.md)只记录已有证据。

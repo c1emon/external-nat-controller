@@ -2,13 +2,13 @@
 
 [需求总览](requirements.md) · [验收场景](acceptance.md)
 
-**实现范围。** 下文保留完整部署和运维方案。首版仅联合交付单网关 OPNsense 与 Controller，部署方式、主备和 CLI 范围以 [C7 定稿](../ROADMAP.md)为准。当前仓库提供三个 NAT CRD 和可选的 Claim 消费者授权示例，完整 Chart、运维 CLI 及其查询字段尚未交付。当前接入步骤见[访问与初始化](#claim-访问与初始化)，隔离验证见[验收记录](acceptance.md#claim-隔离验证结果)。
+**实现范围。** 下文保留完整部署和运维方案。首版仅联合交付单网关 OPNsense 与 Controller，部署方式、主备和 CLI 范围见 [C7.1 交付设计](c7-design.md)。当前仓库提供三个 NAT CRD 和可选的 Claim 消费者授权示例，完整 Chart、运维 CLI 及其查询字段尚未交付。当前接入步骤见[访问与初始化](#claim-访问与初始化)，隔离验证见[验收记录](acceptance.md#claim-隔离验证结果)。
 
 ## 控制器部署方式
 
-**候选方式为集群内 Deployment 和集群外独立 VM。** 两种方式共用同一控制器程序和映射管理逻辑。
+**首版支持集群内 Deployment 和集群外独立 VM。** 两种方式共用同一控制器程序和映射管理逻辑。
 
-控制器镜像和 VM 二进制的目标架构均为 `linux/amd64` 和 `linux/arm64`。若交付集群内部署，提供同一版本标签的多架构镜像。若交付 VM 部署，按架构分别提供二进制。
+控制器镜像和 VM 二进制的目标架构均为 `linux/amd64` 和 `linux/arm64`。集群内提供同一版本标签的多架构镜像。VM 部署按架构分别提供二进制。
 
 | 部署位置 | 连接 Kubernetes 的方式 | 控制器命名空间 |
 | --- | --- | --- |
@@ -24,12 +24,12 @@
 按[新版接入设计](claim-design.md)，主 Chart 的 `crds/` 目录统一维护 `NATGateway`、`NATMapping` 和 `NATGatewayAction` 三个自有 CRD。每次发布从该目录生成独立的 `crds.yaml`。RBAC、策略 ConfigMap、Deployment、准入 Service 和 `ValidatingWebhookConfiguration` 由 Chart 模板渲染。协作所需的 Claim CRD、准入策略和 Binding 由 LB 提供，集群管理员统一维护。先完成[切换核查](claim-design.md#切换与待协调)，NAT 不覆盖或卸载共享资源。
 
 - **Helm 首次安装**时，由主 Chart [自动安装缺失的 CRD](https://helm.sh/docs/chart_best_practices/custom_resource_definitions/)，跳过已有的 CRD。
-- **原生 YAML 首次安装**时，先执行 `kubectl apply -f crds.yaml`，再应用同版本的控制器清单。
+- **原生 YAML 首次安装**时，使用含 CRD 的完整清单，按 CRD、等待 Established、其余资源的顺序应用。也可先用同版 `crds.yaml` 单独安装 CRD。
 - **后续升级**时，两种部署方式均由管理员先手动应用目标版本的 `crds.yaml`，再升级控制器。执行 `helm upgrade` 不会自动升级已有 CRD。
 
 ## 集群外 VM 安装与运行
 
-若交付集群外 VM 部署，提供以下内容。
+集群外 VM 部署提供以下内容。
 
 - 控制器二进制。
 - 配置示例，演示如何指定 kubeconfig 文件路径和目标集群中的控制器命名空间。实际凭据由管理员提供。
@@ -47,7 +47,7 @@ CRD Schema 处理类型、必填项、枚举、数值和长度约束。简单 CE
 | 集群内 | `clientConfig.service` 指向控制器的 HTTPS Service | TLS 证书覆盖 Service DNS 名，配置可信 CA |
 | 集群外 | `clientConfig.url` 指向控制平面可达的稳定 HTTPS 地址 | VM 进程提供同一校验端点，证书匹配该地址，多副本使用可用的统一入口 |
 
-两种方式均先准备证书、信任链和可达端点，配置 `caBundle` 或受信任的系统根。检查准入已生效后才启用映射调谐。证书由部署环境提供并维护，私钥不得进入发布清单。Webhook 独立于主身份提供只读校验，所有就绪副本均可响应。
+两种方式均先准备证书、信任链和可达端点，配置 `caBundle` 或受信任的系统根。检查准入已生效后才启用映射调谐。冷启动路由、运行中失联及可独立核实的清理按 [C7.3](c7-design.md) 处理。证书由 cert-manager 或管理员提供，支持热更新，私钥不得进入发布清单。Webhook 独立于主身份提供只读校验，所有就绪副本均可响应。
 
 两种部署均按[状态写入权限](api.md#资源与策略契约)分别授予主资源和状态子资源权限。只允许控制器维护 `NATGateway/status`，包括验证、冻结、暂停、退避和退役结果。管理网关声明或创建操作资源的身份不因此获得状态写权限。
 
@@ -64,7 +64,7 @@ CRD Schema 处理类型、必填项、枚举、数值和长度约束。简单 CE
 
 ## 多副本与故障接管
 
-**默认单副本，按需增加副本组成主备。** 管理同一组网关的实例使用目标集群控制器命名空间中的同一个 Kubernetes Lease 选主。该 Lease 只协调控制器主身份，不决定设备规则的寿命。
+**集群内默认双副本，VM 默认单实例，两种方式均可配置单实例或主备。** 所有实例（包括单实例）使用目标集群控制器命名空间中的同一个 Kubernetes Lease 选主。该 Lease 只协调控制器主身份，不决定设备规则的寿命。
 
 只有主实例可以向网关发起映射创建、修改、撤销等操作或执行 `NATGatewayAction`。失去主身份的实例必须停止发起这些操作。备用实例当选后，先同步资源和持久化状态，核对原映射身份、在途请求、待清理入口、[网关退避](#网关暂停与退避)、接入许可、业务映射冻结、暂停及退役状态。结果未知的操作按原身份核对，不能因切主重复创建映射或重复执行恢复请求。
 
@@ -76,18 +76,18 @@ CRD Schema 处理类型、必填项、枚举、数值和长度约束。简单 CE
 
 - 实例失去主身份、无法确认持有权或与 API 分区时停止发送并取消待执行重试。接管时新主先核对原身份、未决操作和[待释放的保留](vip-reservation.md#释放请求跨任期恢复)，旧任期不得覆盖新结果。
 - 若有具体迹象表明旧主仍可写入，阻塞受影响入口的重建、接管和释放。由部署环境停止旧进程或切断访问，管理员按网关和旧任期提交 [ConfirmIsolation](#确认旧主隔离)。控制器不管理虚拟机或网络隔离设施。
-- 隔离后核对最后可能发出的操作，再核清实际规则。新风险使旧确认失效。无争议的正常切换无需人工确认。候选步骤见[接管与恢复](implementation-notes.md#接管与恢复)。
+- 隔离后核对最后可能发出的操作，再核清实际规则。新风险使旧确认失效。无争议的正常切换无需人工确认。即使仅遗留只读轮次，缺少结束证据时也须按[未决轮次恢复](c4-c5-design.md)核实在途请求与退避。候选步骤见[接管与恢复](implementation-notes.md#接管与恢复)。
 
 ## 管理员操作入口
 
-**候选运维入口为 `kubectl ext-nat`。** 按 [kubectl 插件命名规则](https://kubernetes.io/docs/tasks/extend-kubectl/kubectl-plugins/#names-with-dashes-and-underscores)，可执行文件名为 `kubectl-ext_nat`。插件使用当前 kubeconfig 和调用者的 Kubernetes 权限。
+**首版运维入口为 `kubectl ext-nat`。** 按 [kubectl 插件命名规则](https://kubernetes.io/docs/tasks/extend-kubectl/kubectl-plugins/#names-with-dashes-and-underscores)，可执行文件名为 `kubectl-ext_nat`。插件使用当前 kubeconfig 和调用者的 Kubernetes 权限。
 
-若选择完整 CLI 交付方案，为 Linux 和 macOS 分别提供 amd64、arm64 预编译的 `kubectl ext-nat` 插件。四个目标平台为 `linux/amd64`、`linux/arm64`、`darwin/amd64` 和 `darwin/arm64`。
+为 Linux 和 macOS 分别提供 amd64、arm64 预编译的 `kubectl ext-nat` 插件。四个目标平台为 `linux/amd64`、`linux/arm64`、`darwin/amd64` 和 `darwin/arm64`。
 
 - **手动安装**时，将对应平台的 `kubectl-ext_nat` 放入 `PATH` 中的目录并赋予执行权限。
 - **通过 Krew 安装**时，下载随版本发布的 [Krew 插件清单](https://krew.sigs.k8s.io/docs/developer-guide/plugin-manifest/) `ext-nat.yaml`，执行 [`kubectl krew install --manifest=ext-nat.yaml`](https://krew.sigs.k8s.io/docs/developer-guide/testing-locally/)。清单按平台指定同版本插件压缩包的下载地址、SHA-256 校验值和可执行文件路径。首版无需提交到 Krew 官方索引。
 
-CLI 候选功能包括许可网关接入、冻结和解冻新增业务映射、网关恢复、显式退役、旧主隔离确认、[旧映射清理确认](lifecycle.md#设备状态持久化)和以下基础状态查询。主动探测、配置诊断等功能留待后续评估。
+CLI 运维功能包括许可网关接入、冻结和解冻新增业务映射、网关恢复、显式退役、旧主隔离确认、[旧映射清理确认](lifecycle.md#设备状态持久化)和以下基础状态查询。提供基于已有状态的诊断和恢复建议。业务申请和网关配置通过清单或 GitOps 管理。
 
 ```sh
 kubectl ext-nat gateway list
@@ -97,13 +97,13 @@ kubectl ext-nat mapping list -A --expand
 kubectl ext-nat mapping list -n network-system -o json
 kubectl ext-nat mapping list -n network-system --expand -o yaml
 kubectl ext-nat mapping describe web-public -n network-system
-kubectl ext-nat reservation list
-kubectl ext-nat reservation describe example-reservation
+kubectl ext-nat claim list
+kubectl ext-nat claim describe example-claim
 kubectl ext-nat action list
 kubectl ext-nat action describe resume-edge-abc12
 ```
 
-`gateway`、`reservation` 和 `action` 查询集群级资源。`mapping` 默认查询当前命名空间，可用 `-n` 指定 `NATMapping` 所在的命名空间，`mapping list -A` 列出所有命名空间的映射。示例中的 `web-public` 位于 `network-system`，其引用的 Service 位于 `production`。
+`gateway`、`claim` 和 `action` 查询集群级资源。`mapping` 默认查询当前命名空间，可用 `-n` 指定 `NATMapping` 所在的命名空间，`mapping list -A` 列出所有命名空间的映射。示例中的 `web-public` 位于 `network-system`，其引用的 Service 位于 `production`。
 
 ### 网关读取诊断
 
@@ -145,11 +145,11 @@ vpn-public   edge      vpn       0/0         1         Pending          -
 
 列出详情前先遵守[引用拒绝时的披露限制](api.md#授权规则)，不得通过计数或展开推测被拒绝的目标。遇到[容量超限](api.md#展开数量与存储容量)，汇总、`--expand`、JSON 和 YAML 都须标明结果不完整、已列出数量及未展开数量或下界。只展示已保存条目和超限摘要，不生成虚构的失败项。
 
-**`reservation list` 按本消费者的 `VIPReservationClaim` 每份申请一行**，展示资源名称、目标 Service UID、VIP、协议、Service 端口和当前保留状态。`reservation describe` 展示指定资源的保留或释放请求、负载均衡控制器的确认结果及等待或失败原因。
+**`claim list` 按本消费者的 `VIPReservationClaim` 每份申请一行**，展示资源名称、目标 Service UID、VIP、协议、Service 端口和当前保留状态。`claim describe` 展示指定资源的保留或释放请求、负载均衡控制器的确认结果及等待或失败原因。
 
 **External NAT Controller 仅在引用获准时按 VIP、协议和 Service 端口将关联的保留状态同步到 `NATMapping.status`。** 协作模式下记录关联的 `VIPReservationClaim` 名称、当前保留状态及与本申请相关的等待或失败原因，区分等待确认、已保留和等待释放。共享保留状态变化时，更新各关联映射，不披露其他申请的详情。独立模式下的条目标明无需协作保留。
 
-`mapping describe` 直接读取目标 `NATMapping` 及其 `status`，不请求集群级 `VIPReservationClaim` 或 `NATGateway`。业务用户只需有权读取对应命名空间内的该映射，无需集群级权限。`reservation list` 和 `reservation describe` 分别要求对集群级 `VIPReservationClaim` 的 `list` 和 `get` 权限。
+`mapping describe` 直接读取目标 `NATMapping` 及其 `status`，不请求集群级 `VIPReservationClaim` 或 `NATGateway`。业务用户只需有权读取对应命名空间内的该映射，无需集群级权限。`claim list` 和 `claim describe` 分别要求对集群级 `VIPReservationClaim` 的 `list` 和 `get` 权限。
 
 基础查询支持 `-o json` 和 `-o yaml`。两种格式均可与 `mapping list --expand` 组合，保留相应视图的数据粒度。结构化结果写入标准输出，诊断信息写入标准错误，便于脚本解析。
 
@@ -405,7 +405,7 @@ entry-02  incident-102  已拒绝，异常已过期
 
 ## 运行监控
 
-集群内和 VM 部署均提供结构化日志、Kubernetes Events、自定义资源 `status` 和 Prometheus `/metrics` 端点。首版不随控制器发布 ServiceMonitor、Grafana 仪表盘或告警规则。
+集群内和 VM 部署均提供结构化日志、Kubernetes Events、自定义资源 `status` 和 Prometheus `/metrics` 端点。首版提供可选 ServiceMonitor 和告警示例，不交付 Grafana 面板或 OpenTelemetry 追踪。
 
 | 指标 | 统计口径 |
 | --- | --- |
@@ -413,6 +413,8 @@ entry-02  incident-102  已拒绝，异常已过期
 | OPNsense 插件 | 监测兼容性、授权读取失败、最近巡检、紧急停用、严重违规、容量及待清理风险。区分两侧的暂停和本地恢复失败 |
 | 映射数量 | 按网关和状态统计当前映射条目，部分成功的申请按各条实际结果分别计数 |
 | 调谐与恢复 | 按网关分别累计核对失败和提交失败，统计未决操作数与清理阻塞数。恢复后保留累计值 |
+| 请求与连接 | 按操作和有限结果类别统计网关请求延迟、连接失败与重试 |
+| 主备与接管 | 按实例展示主身份、续租失败及未核实轮次 |
 | 端口冲突 | 按网关统计当前因公网入口冲突而受阻的映射条目，冲突解除后移出统计 |
 
 同一条目重复调谐时，当前数量不重复累加。逐条排查使用资源状态、事件和日志，指标标签不包含映射名称、VIP、端口或原始错误文本。所有输出均不得泄露凭据、会话、设备对象详情或完整响应。
@@ -423,7 +425,7 @@ entry-02  incident-102  已拒绝，异常已过期
 
 纯独立部署默认关闭 Claim 访问。需要协作时先按 LB 同版说明验证消费者补丁、策略及 Deny Binding，再按实际身份单独应用[最小授权示例](../config/examples/claim-consumer.yaml)，启用 `--claim-access --controller-user=system:serviceaccount:external-nat-system:external-nat-controller`。所有副本共用同一身份和[策略](api.md#策略-configmap)。保持访问直至旧申请、风险和交接全部核清，确认快照 claimRequester 已回到 none 后再关闭开关并撤销专用授权。授权不包含 LB 的状态、CRD、准入和批量删除。正常命令不开放设备写入。
 
-首次启用协作时，控制器通过 `authentication.k8s.io/v1` 的 `SelfSubjectReview` 核实当前客户端用户名。部署前以实际身份执行 `kubectl auth whoami`，核对用户名与配置，确保允许创建 `selfsubjectreviews`。若核验失败，先修复身份或自检权限，再等待控制器重试。纯独立部署无需此项检查。
+首次启用协作时，控制器通过 `authentication.k8s.io/v1` 的 `SelfSubjectReview` 核实当前客户端用户名。部署前以实际身份执行 `kubectl auth whoami`，核对用户名与配置，确保允许创建 `selfsubjectreviews`。若核验失败，先修复身份或自检权限，再等待控制器重试。当前纯独立部署未执行这项检查。C7.2 的正式入口将在两种模式下统一核实启动身份。
 
 已绑定的快照不会随参数变更自动换人。旧快照中的身份若有误，先停止新增并隔离旧写入者。能恢复原身份时，用原身份和权限清理至标记回到 `none`。原身份无法恢复时，管理员须核对所有历史身份、Claim、映射 Secret、未决操作与设备风险。仅在已证明无遗留责任且策略为全独立后，按原 UID 和 resourceVersion 条件修复快照中的 `claimRequester` 为 `none`，保留其他字段。发生冲突须重新核查。无法证明时保持阻塞，不删除快照或强制解除保护。
 

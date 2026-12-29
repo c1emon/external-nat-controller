@@ -22,6 +22,7 @@ type options struct {
 }
 
 const usage = `kubectl ext-nat <资源> <命令> [名称] [选项]
+kubectl ext-nat --version
   gateway|mapping|claim|action list
   gateway|mapping|claim|action describe NAME
   gateway confirm-capabilities|freeze|unfreeze NAME [--confirmation-id ID --yes]

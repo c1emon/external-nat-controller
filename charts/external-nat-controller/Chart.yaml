@@ -1,4 +1,4 @@
 apiVersion: v2
 name: external-nat-controller
 description: External NAT controller and admission webhook
-version: 0.1.0
+version: 1.0.0

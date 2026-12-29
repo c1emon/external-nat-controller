@@ -1,6 +1,12 @@
 # C7.7 制品与发布手册
 
-[工作流](../.github/workflows/release.yml)仅供默认分支手动触发。首版目标 1.0.0，允许 Controller 预发布版本。下文的版本号均为示例。当前未发布，配对插件仍为实验构建，不能用于正式验收。
+[工作流](../.github/workflows/release.yml)仅供默认分支手动触发。首版目标 1.0.0，允许 Controller 预发布版本。下文的版本号均为示例。当前未发布，配对插件已准备 [1.0.0 候选源码](../../opnsense-external-nat/docs/c7-compatibility.md#100-待验候选)，仍待兼容 FreeBSD 构建与隔离联合验收。
+
+## 版本核对
+
+源 Chart.version 指定基础版本 1.0.0。打包输入为 v1.0.0 或 v1.0.0-rc.N，其他基线在编译前拒绝。版本参数写入镜像标签、Chart appVersion、Krew 清单和两端二进制。Chart 包版本不带 v。源码直接构建的二进制和默认镜像标签保留 dev。
+
+无需集群凭据即可运行 `controller --version` 和 `kubectl ext-nat --version`。打包时检查本机能直接运行的归档程序。在 Linux amd64 发布作业核对两种程序，其他架构按实际运行环境复核。版本号不替代 SHA256 和配对记录。
 
 ## 本地制品
 
@@ -38,7 +44,7 @@ PATH="$KREW_ROOT/bin:$PATH" kubectl ext-nat --help
 
 ## 准备草稿
 
-1. 确认仓库为 c1emon/external-nat-controller，默认分支受保护。配置只读 LB 与插件仓库内容的 RELEASE_DEPENDENCIES_TOKEN。固定 LB v0.4.0（9094364）的 config/claims 和相邻 config/examples。当前 PHP 联测固定插件 b86781f。工作流执行前须确认该提交已在插件远程仓库可读。准备正式候选前更新为可读取且经过复审的配对提交。插件仓按其独立发布手册生成 pkg 草稿。
+1. 确认仓库为 c1emon/external-nat-controller，默认分支受保护。配置只读 LB 与插件仓库内容的 RELEASE_DEPENDENCIES_TOKEN。固定 LB v0.4.0（9094364）的 config/claims 和相邻 config/examples。当前 PHP 联测固定插件 49b1a8d。工作流执行前须确认该提交已在插件远程仓库可读。准备正式候选前更新为可读取且经过复审的配对提交。插件仓按其独立发布手册生成 pkg 草稿。
 2. 预先配置 release 环境的审批人、禁止自审和默认分支限制，确保只有受信发布作业写入两个 GHCR 包，禁止并发人工改写。允许 Actions 对相应包写入。环境名称本身不提供审批。两仓发布作业使用干净、无额外登录行为的交互式 zsh。
 3. 选择 prepare 和 vX.Y.Z 或 vX.Y.Z-rc.N，主版本从 1 开始。测试作业只读，运行单测、竞态检测、vet、envtest 和五项单列 PHP 联测，生成制品。独立草稿作业复验摘要，检查同名标签和 Release，再上传附件。记录运行、提交、草稿数字 ID 和摘要。上传失败时人工检查可能残留的草稿。
 4. 从草稿下载到空目录，使用独立记录的摘要执行 verify-release.sh，确认内容和同平台两种 CLI 安装。申请 M5A 授权，用同一批候选完成联合验收。替换草稿占位说明，写入插件配对、平台、环境、限制、升级恢复步骤和验收记录。保持默认分支提交不变，若已前进则重新准备并评估复验范围。

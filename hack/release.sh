@@ -27,7 +27,16 @@ mkdir -p "$work"/{dist,deploy/vm,config/examples}
 cp deploy/vm/{controller.env.example,external-nat-controller.service} "$work/deploy/vm/"
 cp config/examples/{cluster,vm}-values.yaml "$work/config/examples/"
 cd "$work"
+chart=charts/external-nat-controller
+chart_version=$(helm show chart "$chart" | sed -n 's/^version: //p')
+if [[ ${version%-rc.*} != "$chart_version" ]]; then
+    echo "Release tag $tag does not match Chart.yaml version $chart_version" >&2
+    exit 1
+fi
 export GOWORK=off
+export GOFLAGS="-ldflags=-X=main.version=$tag"
+host_os=$(go env GOHOSTOS)
+host_arch=$(go env GOHOSTARCH)
 if command -v sha256sum >/dev/null; then
     sha=(sha256sum)
 else
@@ -43,6 +52,15 @@ archive() {
     go version -m extracted > metadata
     grep -Fxq "$(printf '\tbuild\tGOOS=%s' "$os")" metadata
     grep -Fxq "$(printf '\tbuild\tGOARCH=%s' "$arch")" metadata
+    # The linker silently ignores an unknown -X symbol. On the Linux release
+    # runner both native binaries must report the tag without a kubeconfig.
+    if [[ $os == "$host_os" && $arch == "$host_arch" ]]; then
+        chmod +x extracted
+        if [[ $(./extracted --version) != "$tag" ]]; then
+            echo "Unexpected version in $file" >&2
+            exit 1
+        fi
+    fi
 }
 
 for arch in amd64 arm64; do
@@ -84,7 +102,6 @@ YAML
 done
 go run check-krew.go "$tag" dist
 
-chart=charts/external-nat-controller
 sed "s/^  tag: dev$/  tag: $tag/" "$chart/values.yaml" > values.tmp
 mv values.tmp "$chart/values.yaml"
 helm package "$chart" --version "$version" --app-version "$tag" -d dist

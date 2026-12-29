@@ -235,6 +235,14 @@ Service、cert-manager 与可选 Claim 权限在此阶段验证模板渲染。�
 - 插件 b86781f 的禁网 PHP 回归 106 次、模拟浏览器 47 项通过。双栈、Firewall、重绑定、Dynamic 和多入口五项跨仓联测全部通过。测试范围提示与设备资格分离，默认 0.10.0 仍为 Unsupported。合格构建、PF 和管理页面均使用本地替身。
 - 未新增真实平台覆盖，未运行 FreeBSD 正式构建、远程工作流、M5A 或正式发布。接续条件见[交接说明](c7-design.md#c78-独立复审与交接)。
 
+## 1.0.0 候选本地准备
+
+2026-12-29，配对插件 49b1a8d。Controller 工作流固定同一提交。两仓保持 Gateway API v1-d2，NAT CRD v1alpha1、LB v0.4.0 Claim 协议和插件 SQLite v11 未变。
+
+- Go 全仓单测、竞态单测、vet、Controller 和 CLI 构建通过。五项跨仓联测通过双栈、Firewall、重绑定、Dynamic 和多入口。PHP 桥接进程直接加载 1.0.0 的 VerifiedBuild，仍模拟版本文件、接口和 PF。插件禁网 PHP 回归 107 次通过。
+- 本地打包 v1.0.0 和 v1.0.0-rc.1，核对 Chart 与渲染镜像标签、六份归档的系统和架构、Krew 清单与摘要。两个版本均运行 Linux arm64 Controller 和 macOS arm64 CLI 核对版本。稳定版示例另验证双架构 OCI 索引、两份镜像配置、完整 SHA256SUMS 和本地 Krew 安装。错误版本和不匹配的 Chart 基线拒绝打包。
+- 结果限本地源码与示例制品。未运行完整发布流程，未构建 FreeBSD pkg、部署真实网关、推送镜像或创建远程草稿。最终候选须按[交接说明](c7-design.md#c78-独立复审与交接)核实授权和实际配对。
+
 ## 目标网关接入
 
 

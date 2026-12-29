@@ -4,6 +4,7 @@ package main
 import (
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"os"
 
@@ -13,6 +14,8 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 )
+
+var version = "dev"
 
 func fatal(message string) {
 	slog.Error(message)
@@ -24,6 +27,7 @@ func main() {
 	// Framework errors can contain raw server responses. Only log the
 	// controller's normalized diagnostics, never arbitrary API errors.
 	ctrl.SetLogger(logr.Discard())
+	showVersion := flag.Bool("version", false, "print build version and exit")
 	ns := flag.String("namespace", "external-nat-system", "controller namespace")
 	dir := flag.String("cert-dir", "", "directory containing webhook tls.crt and tls.key")
 	identity := flag.String("controller-user", "", "authenticated controller username")
@@ -39,6 +43,10 @@ func main() {
 	probe := flag.String("health-address", ":8081", "health and readiness address")
 	metrics := flag.String("metrics-address", "127.0.0.1:8080", "Prometheus address, 0 to disable")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(version)
+		return
+	}
 	if *ns == "" || *dir == "" || *identity == "" || gateway == "" || flag.NArg() != 0 {
 		fatal("namespace, cert-dir, controller-user and one gateway are required")
 	}
@@ -58,7 +66,7 @@ func main() {
 		}
 		fatal("controller setup failed")
 	}
-	slog.Info("Controller starting", "claimAccess", *claims, "metrics", *metrics != "" && *metrics != "0")
+	slog.Info("Controller starting", "version", version, "claimAccess", *claims, "metrics", *metrics != "" && *metrics != "0")
 	if err = controller.Run(ctrl.SetupSignalHandler(), m); err != nil {
 		fatal("manager stopped with error")
 	}

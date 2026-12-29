@@ -120,7 +120,7 @@ func (c *cycle) confirmEntries(ctx context.Context, x *api.NATGatewayAction) err
 			}
 			index = len(x.Status.Entries)
 			x.Status.Entries = append(x.Status.Entries, result)
-			if err := c.Client.Status().Update(ctx, x); err != nil {
+			if err := c.publishAction(ctx, x); err != nil {
 				return err
 			}
 		}
@@ -144,7 +144,7 @@ func (c *cycle) confirmEntries(ctx context.Context, x *api.NATGatewayAction) err
 	x.Status.Phase = "Completed"
 	x.Status.Reason = "EntriesChecked"
 	x.Status.FinishedAt = &now
-	return c.Client.Status().Update(ctx, x)
+	return c.publishAction(ctx, x)
 }
 
 func (c *cycle) canConfirm(ctx context.Context, v *responsibility) bool {

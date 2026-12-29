@@ -49,6 +49,7 @@ func (e *Engine) publishStatus(ctx context.Context, a *api.NATMapping, s api.NAT
 	if err := e.Client.Status().Update(ctx, next); err != nil {
 		return err
 	}
+	e.mappingEvents(next, a.Status)
 	*a = *next
 	return nil
 }

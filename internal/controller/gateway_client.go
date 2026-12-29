@@ -43,6 +43,9 @@ func (e *Engine) connect(ctx context.Context, s api.NATGatewaySpec, refs *authVe
 		refs.ca = string(ca.UID) + "/" + ca.ResourceVersion
 		cfg.CAPEM = []byte(ca.Data["ca.crt"])
 	}
+	if e.metrics != nil {
+		cfg.Metrics = e.metrics.requests
+	}
 	return gateway.New(cfg, auth)
 }
 

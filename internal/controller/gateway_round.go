@@ -84,6 +84,7 @@ func (e *Engine) finish(ctx context.Context, g *api.NATGateway, c closure) error
 		if s.PendingRound != c.id || s.Isolation != nil && s.Isolation.ConfirmedBy == "" || e.writer != nil && (!c.independent && s.RoundTerm != e.writer.term || !e.writer.check(ctx)) {
 			return errSync
 		}
+		prev := live.Status
 		if c.independent {
 			// The previous process may have lost a negative observation before
 			// persisting it. Recheck the device before any endpoint is reused.
@@ -99,6 +100,7 @@ func (e *Engine) finish(ctx context.Context, g *api.NATGateway, c closure) error
 		s.RoundTerm = ""
 		s.Isolation = nil
 		if err := e.Client.Status().Update(ctx, &live); err == nil {
+			e.gatewayEvents(&live, prev)
 			*g = live
 			e.closing.Delete(c.id)
 			return nil

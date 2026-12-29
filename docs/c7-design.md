@@ -51,7 +51,7 @@
 
 ### C7.6 可观测性
 
-当前 manager 禁用指标监听。交付结构化日志、健康与就绪端点、Prometheus 指标、可选 ServiceMonitor 和告警示例。覆盖连接、请求耗时、映射状态、异常、重试、主备角色及未决轮次。限定标签集合，禁止映射 ID、地址、凭据和原始错误作标签。验证切主后旧值清理、恢复后告警消退及无监控 CRD 时可安装。不交付 Grafana 面板或 OpenTelemetry 追踪。
+使用独立注册表按实例导出[监控指标](monitoring.md)，保持 controller-runtime 通用指标监听关闭。交付结构化日志、健康与就绪端点、Prometheus 指标、可选 ServiceMonitor 和告警示例。覆盖连接、请求耗时、映射状态、异常、重试、主备角色及未决轮次。限定标签集合，禁止映射 ID、地址、凭据和原始错误作标签。验证切主后旧值清理、恢复后告警消退及无监控 CRD 时可安装。见[本地验收](acceptance.md#c76-本地验证结果)。不交付 Grafana 面板或 OpenTelemetry 追踪。
 
 ### C7.7 制品与发布准备
 

@@ -70,7 +70,7 @@ func (e *Engine) running(ctx context.Context, x *api.NATGatewayAction, reason st
 	x.Status.ObservedGeneration = x.Generation
 	x.Status.Phase = "Running"
 	x.Status.Reason = reason
-	return e.Client.Status().Update(ctx, x)
+	return e.publishAction(ctx, x)
 }
 func (e *Engine) reject(ctx context.Context, x *api.NATGatewayAction, reason string) error {
 	now := meta.Now()
@@ -82,7 +82,7 @@ func (e *Engine) reject(ctx context.Context, x *api.NATGatewayAction, reason str
 	x.Status.Result = "Failed"
 	x.Status.Reason = reason
 	x.Status.FinishedAt = &now
-	return e.Client.Status().Update(ctx, x)
+	return e.publishAction(ctx, x)
 }
 
 func hasEvent(p gateway.Protection, id string) bool {
@@ -137,6 +137,9 @@ func (c *cycle) resume(ctx context.Context, cl *gateway.Client, f mapping.Facts)
 		}
 		c.submitted = true
 		out, err := cl.Resume(ctx, gateway.ResumeRequest{EventID: item.EventID, ExpectedRevision: f.Revision})
+		if c.metrics != nil && (err != nil || out.Outcome != "Resolved") {
+			c.metrics.submitFailures.Inc()
+		}
 		if !c.writer.check(ctx) {
 			return errSync
 		}

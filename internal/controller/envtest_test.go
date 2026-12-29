@@ -72,6 +72,7 @@ func fixtureManagerConfig(t *testing.T, cfg *rest.Config, claims bool) *rest.Con
 	write := []string{"get", "list", "watch", "create", "update", "patch", "delete"}
 	role := &rbac.ClusterRole{ObjectMeta: meta.ObjectMeta{Name: "test-external-nat"}, Rules: []rbac.PolicyRule{
 		{APIGroups: []string{""}, Resources: []string{"services"}, Verbs: read},
+		{APIGroups: []string{"events.k8s.io"}, Resources: []string{"events"}, Verbs: []string{"create", "patch"}},
 		{APIGroups: []string{""}, Resources: []string{"secrets", "configmaps"}, Verbs: write},
 		{APIGroups: []string{"coordination.k8s.io"}, Resources: []string{"leases"}, Verbs: write},
 		{APIGroups: []string{api.GroupVersion.Group}, Resources: []string{"natgateways", "natgateways/status", "natmappings", "natmappings/status", "natgatewayactions", "natgatewayactions/status"}, Verbs: write},

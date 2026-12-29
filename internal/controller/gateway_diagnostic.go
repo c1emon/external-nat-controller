@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/gateway"
@@ -12,6 +13,7 @@ import (
 
 // Diagnostics are local to a single probe and never feed back into planning.
 type probeDiagnostic struct {
+	observedAt     time.Time
 	stage, failure string
 	revision       *string
 	httpStatus     int

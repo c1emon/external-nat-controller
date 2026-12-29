@@ -1,0 +1,27 @@
+# Load as a Prometheus rule file. Scrape each replica once, using the same
+# (cluster, namespace, job) for one controller group and a distinct instance
+# per replica. Monitor missing targets separately with scrape/discovery alerts.
+groups:
+  - name: external-nat-controller
+    rules:
+      - alert: ExternalNATWriterCount
+        expr: sum by (cluster, namespace, job) (external_nat_writer_active) != 1
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Expected one active External NAT writer, observed {{ $value }}"
+      - alert: ExternalNATPendingRound
+        expr: max by (cluster, namespace, job) (external_nat_gateway_pending_round) == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "External NAT gateway round remains unresolved"
+      - alert: ExternalNATGatewayPaused
+        expr: max by (cluster, namespace, job) (external_nat_gateway_paused) == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "External NAT gateway remains paused"

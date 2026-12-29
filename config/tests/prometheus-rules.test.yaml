@@ -1,0 +1,46 @@
+rule_files:
+  - ../examples/prometheus-rules.yaml
+evaluation_interval: 1m
+tests:
+  - name: writer gap, takeover and recovery
+    interval: 1m
+    input_series:
+      - series: 'external_nat_writer_active{job="nat",instance="a"}'
+        values: '1 0 0 0 0 0 0 0'
+      - series: 'external_nat_writer_active{job="nat",instance="b"}'
+        values: '0 0 0 0 1 1 1 1'
+      - series: 'external_nat_gateway_pending_round{job="nat",instance="b"}'
+        values: '_ _ _ _ 1 1 1 1 1 1 0'
+      - series: 'external_nat_gateway_paused{job="nat",instance="b"}'
+        values: '_ _ _ _ 1 1 1 1 1 1 0'
+    alert_rule_test:
+      - alertname: ExternalNATWriterCount
+        eval_time: 2m
+        exp_alerts: []
+      - alertname: ExternalNATWriterCount
+        eval_time: 3m
+        exp_alerts:
+          - exp_labels: {job: nat, severity: critical}
+            exp_annotations:
+              summary: "Expected one active External NAT writer, observed 0"
+      - alertname: ExternalNATWriterCount
+        eval_time: 4m
+        exp_alerts: []
+      - alertname: ExternalNATPendingRound
+        eval_time: 9m
+        exp_alerts:
+          - exp_labels: {job: nat, severity: warning}
+            exp_annotations:
+              summary: "External NAT gateway round remains unresolved"
+      - alertname: ExternalNATGatewayPaused
+        eval_time: 9m
+        exp_alerts:
+          - exp_labels: {job: nat, severity: warning}
+            exp_annotations:
+              summary: "External NAT gateway remains paused"
+      - alertname: ExternalNATPendingRound
+        eval_time: 10m
+        exp_alerts: []
+      - alertname: ExternalNATGatewayPaused
+        eval_time: 10m
+        exp_alerts: []

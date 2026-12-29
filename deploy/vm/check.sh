@@ -30,6 +30,7 @@ for pair in namespace:NAMESPACE gateway:GATEWAY controller-user:CONTROLLER_USER 
 done
 printf '%s\n' "$args" | grep -Fxq -- '--cert-dir=/etc/external-nat/tls'
 printf '%s\n' "$args" | grep -Fxq -- '--health-address=127.0.0.1:8081'
+printf '%s\n' "$args" | grep -Fxq -- '--metrics-address=127.0.0.1:8080'
 set -f
 set --
 for arg in $args; do

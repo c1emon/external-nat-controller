@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	g "external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/mapping"
@@ -84,6 +85,7 @@ func (d *probeDiagnostic) probe(ctx context.Context, r reads, requests []mapping
 	}
 	d.stage = "observe"
 	obs, err := r.Observe(ctx)
+	d.observedAt = time.Now()
 	if failed(err) {
 		return f
 	}
@@ -216,7 +218,8 @@ func (d *probeDiagnostic) probe(ctx context.Context, r reads, requests []mapping
 	}
 	if partial {
 		d.stage = "observeRetry"
-		o, err := r.Observe(ctx)
+		o, err := r.Observe(g.WithRetry(ctx))
+		d.observedAt = time.Now()
 		if err == nil {
 			f.Additional = &o
 		}

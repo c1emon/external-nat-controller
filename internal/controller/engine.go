@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -10,12 +11,15 @@ import (
 	check "external-nat.clemon.icu/controller/internal/admission"
 	"external-nat.clemon.icu/controller/internal/mapping"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 )
 
 type Engine struct {
+	metrics       *telemetry
+	recorder      events.EventRecorder
 	admissionGate *admissionGate
 	claimSynced   atomic.Bool
 	writer        *writer
@@ -35,6 +39,7 @@ type History interface {
 }
 
 type Options struct {
+	MetricsAddress string
 	ManagedGateway string
 	ClaimAccess    bool
 	// Private selectors are reserved for isolated integration harnesses.
@@ -53,7 +58,16 @@ func Wire(m ctrl.Manager, o Options) error {
 	if o.History != nil {
 		e.Risk = func(n string) bool { return len(o.History.Prior(n)) > 0 }
 	} else {
-		e.writer = &writer{Store: e.Store}
+		if o.ManagedGateway != "" {
+			e.recorder = m.GetEventRecorder("external-nat-controller")
+		}
+		if o.MetricsAddress != "" && o.MetricsAddress != "0" {
+			e.metrics = newTelemetry()
+			if err := m.Add(e.metrics.server(o.MetricsAddress)); err != nil {
+				return err
+			}
+		}
+		e.writer = &writer{Store: e.Store, metrics: e.metrics}
 		if err := m.Add(e.writer); err != nil {
 			return err
 		}
@@ -72,7 +86,12 @@ func Wire(m ctrl.Manager, o Options) error {
 		if e.writer != nil && !e.writer.accepting() {
 			return time.Second, nil
 		}
-		return schedule(e.process(ctx, b, o))
+		after, err := schedule(e.process(ctx, b, o))
+		if err != nil && ctx.Err() == nil {
+			// schedule returns only normalized local errors.
+			slog.Warn("Reconciliation incomplete", "failure", err.Error())
+		}
+		return after, err
 	})
 }
 

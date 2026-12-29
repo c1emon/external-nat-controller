@@ -20,6 +20,7 @@ type cycle struct {
 	submitted    bool
 	retry        bool
 	after        time.Duration
+	observedAt   time.Time
 	*Engine
 	batch Batch
 	db    inventory
@@ -35,6 +36,7 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (after time.Du
 	if unselected && (b.CleanupOnly || e.writer == nil || len(b.Actions) == 0) {
 		return 0, nil
 	}
+	selected := e.metrics != nil && b.Name != "" && b.Name == o.ManagedGateway
 	var db inventory
 	if e.writer != nil {
 		e.serial.Lock()
@@ -45,7 +47,14 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (after time.Du
 		}
 		defer done()
 		ctx = c
+		if selected && b.Gateway == nil {
+			e.metrics.state.clear()
+		}
 		defer func() {
+			if selected && failure != nil {
+				e.metrics.reconcileFailures.Inc()
+				e.metrics.state.invalidate(b.Gateway)
+			}
 			if failure != nil && e.writer.check(ctx) {
 				e.redactDenied(ctx, b)
 			}
@@ -96,7 +105,11 @@ func (e *Engine) process(ctx context.Context, b Batch, o Options) (after time.Du
 	if o.History != nil {
 		c.input.Old = o.History.Prior(b.Name)
 	}
-	return c.reconcile(ctx, o.OnPlans)
+	after, failure = c.reconcile(ctx, o.OnPlans)
+	if selected && b.Gateway != nil {
+		e.metrics.state.observe(c, failure)
+	}
+	return after, failure
 }
 
 func (e *Engine) recoverPolicyAndCheckBindings(ctx context.Context, b Batch, db inventory, history History) (Snapshot, error) {
@@ -312,6 +325,8 @@ func (c *cycle) runManagementRound(ctx context.Context) error {
 		}
 		var d probeDiagnostic
 		f := d.probe(ctx, r, requests)
+		c.observedAt = d.observedAt
+		c.metrics.probe(f)
 		c.reportProbe(slog.Default(), g, d, f)
 		return f
 	}

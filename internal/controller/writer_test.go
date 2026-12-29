@@ -48,7 +48,7 @@ func (m leaseManager) Start(ctx context.Context) error {
 }
 
 func runWriter(t *testing.T, c *leaseClient) (*writer, context.CancelFunc, <-chan error) {
-	w := &writer{Store: &Store{Namespace: "default", Reader: c, Writer: c}}
+	w := &writer{Store: &Store{Namespace: "default", Reader: c, Writer: c}, metrics: newTelemetry()}
 	m := &runtimeManager{Manager: leaseManager{w: w}, writer: w}
 	ctx, cancel := context.WithCancel(t.Context())
 	exit := make(chan error, 1)
@@ -108,6 +108,15 @@ func TestWriterDrain(t *testing.T) {
 				}
 				if err := <-exit; err == nil || c.released || c.Get(t.Context(), w.key, &lease) != nil {
 					t.Fatal("unsafe release or clean exit")
+				}
+				families, err := w.metrics.registry.Gather()
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, f := range families {
+					if f.GetName() == "external_nat_writer_renew_failures_total" && f.Metric[0].GetCounter().GetValue() != stateFlag(mode == "lost") {
+						t.Fatal("only a failed Lease verification counts as a renewal failure")
+					}
 				}
 				if mode != "delete failed" {
 					done()

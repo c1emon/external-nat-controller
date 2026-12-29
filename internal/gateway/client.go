@@ -35,6 +35,7 @@ type Binding struct {
 }
 type Config struct {
 	Binding
+	Metrics                   *Metrics
 	SourceIP                  string
 	CAPEM                     []byte
 	ReadTimeout, WriteTimeout time.Duration
@@ -108,6 +109,7 @@ func roots(ref string, data []byte) (*x509.CertPool, error) {
 type Backoff struct{ All, Write time.Time }
 type Client struct {
 	BeforeSend               func(context.Context) bool
+	metrics                  *Metrics
 	mu                       sync.Mutex
 	http                     *http.Client
 	base, username, password string
@@ -156,7 +158,7 @@ func New(cfg Config, cred Credentials) (*Client, error) {
 		cfg.WriteTimeout = 30 * time.Second
 	}
 	tr := &http.Transport{DialContext: dial.DialContext, TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: b.TLSServerName, MinVersion: tls.VersionTLS12}, IdleConnTimeout: 90 * time.Second}
-	return &Client{http: &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+	return &Client{metrics: cfg.Metrics, http: &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		base: "https://" + net.JoinHostPort(b.Host, strconv.Itoa(int(b.Port))) + Root, username: cred.Username, password: cred.Password, read: cfg.ReadTimeout, write: cfg.WriteTimeout, now: time.Now}, nil
 }
 
@@ -222,7 +224,7 @@ func (c *Client) failure(resp *http.Response, data []byte) error {
 
 // call serializes permission checks with capability refresh and backoff updates.
 // The caller owns durable restrictions and reconciliation after uncertain writes.
-func (c *Client) call(ctx context.Context, path string, in any, count int, pureDelete bool, decode func([]byte) error) error {
+func (c *Client) call(ctx context.Context, path string, in any, count int, pureDelete bool, decode func([]byte) error) (result error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now()
@@ -269,6 +271,12 @@ func (c *Client) call(ctx context.Context, path string, in any, count int, pureD
 	// against the device-specific timeout.
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if c.metrics != nil {
+		start := time.Now()
+		defer func() {
+			c.metrics.record(ctx, path, result, time.Since(start), c.now())
+		}()
+	}
 	resp, err := c.http.Do(req.WithContext(ctx))
 	if err != nil {
 		return errors.Join(ErrTransport, ctx.Err())

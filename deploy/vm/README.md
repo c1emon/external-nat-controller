@@ -21,8 +21,11 @@ install -m 0644 deploy/vm/external-nat-controller.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now external-nat-controller.service
 systemctl status external-nat-controller.service
+curl -fsS http://127.0.0.1:8081/healthz
 curl -fsS http://127.0.0.1:8081/readyz
 ```
+
+健康检查和指标只监听本机回环地址。用本机采集器抓取 `http://127.0.0.1:8080/metrics`，主备分别采集，按[告警示例](../../config/examples/prometheus-rules.yaml)统一分组标签。Chart 在 VM 模式下不创建指标 Service 或 ServiceMonitor。
 
 就绪失败时分别查 `/readyz/cache`、`/readyz/tls` 和 `/readyz/admission`。主备部署在第二台 VM 重复安装，使用相同集群、命名空间、网关、认证身份和 Claim 配置。两个实例共享 HTTPS 入口和同一个写入 Lease，备用实例也提供准入。入口应允许已同步缓存且 TLS 正常的实例接收准入流量，若等待完整准入往返通过才转发，冷启动可能阻塞。
 

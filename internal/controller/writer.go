@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -19,6 +20,7 @@ const drainTimeout = 45 * time.Second
 // and exits the manager. A standby waits on an unchanged Lease RV using
 // local elapsed time, never a remote wall-clock timestamp.
 type writer struct {
+	metrics *telemetry
 	*Store
 	mu       sync.Mutex
 	shutdown <-chan struct{}
@@ -31,6 +33,16 @@ type writer struct {
 	key      client.ObjectKey
 	lease    coord.Lease
 	renewed  time.Time
+}
+
+const writerFreshness = 5 * time.Second
+
+func (w *writer) renewedNow() {
+	now := time.Now()
+	w.renewed = now
+	if w.metrics != nil {
+		w.metrics.renewed.Store(&now)
+	}
 }
 
 func (w *writer) elect(ctx context.Context, key client.ObjectKey) (coord.Lease, error) {
@@ -88,17 +100,20 @@ func (w *writer) Start(ctx context.Context) (result error) {
 	w.mu.Lock()
 	w.key = key
 	w.lease = l
-	w.renewed = time.Now()
+	w.renewedNow()
 	w.term = string(l.UID) + "/" + *l.Spec.HolderIdentity + "/" + fresh()
 	term, cancel := context.WithCancelCause(ctx)
 	w.ctx, w.stop = term, func() { cancel(errSync) }
 	defer cancel(nil)
 	w.mu.Unlock()
+	slog.Info("Writer Lease acquired")
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
 		select {
 		case <-w.ctx.Done():
+			w.metrics.endTerm(false)
+			slog.Info("Writer term ended")
 			w.mu.Lock()
 			last := w.lease
 			idle := w.active == 0
@@ -153,6 +168,7 @@ func (w *writer) drain(run context.Context) {
 	case <-drained:
 	case <-timer.C:
 		stop()
+		slog.Warn("Writer drain timed out; outstanding operations require verification")
 	}
 }
 
@@ -166,12 +182,14 @@ func (w *writer) verify(ctx context.Context, renew bool) bool {
 	probe, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	var l coord.Lease
-	stale := func() bool { return time.Since(w.renewed) > 5*time.Second }
+	stale := func() bool { return time.Since(w.renewed) > writerFreshness }
 	if stale() || w.Reader.Get(probe, w.key, &l) != nil || stale() ||
 		l.UID != w.lease.UID || l.ResourceVersion != w.lease.ResourceVersion ||
 		l.DeletionTimestamp != nil || l.Spec.HolderIdentity == nil || *l.Spec.HolderIdentity != *w.lease.Spec.HolderIdentity {
-		if ctx.Err() == nil {
+		if ctx.Err() == nil && w.ctx.Err() == nil {
+			w.metrics.endTerm(true)
 			w.stop()
+			slog.Warn("Writer Lease verification failed")
 		}
 		return false
 	}
@@ -179,11 +197,15 @@ func (w *writer) verify(ctx context.Context, renew bool) bool {
 		now := meta.NowMicro()
 		l.Spec.RenewTime = &now
 		if w.Writer.Update(probe, &l) != nil {
-			w.stop()
+			if ctx.Err() == nil && w.ctx.Err() == nil {
+				w.metrics.endTerm(true)
+				w.stop()
+				slog.Warn("Writer Lease renewal failed")
+			}
 			return false
 		}
 		w.lease = l
-		w.renewed = time.Now()
+		w.renewedNow()
 	}
 	return w.ctx.Err() == nil && ctx.Err() == nil
 }

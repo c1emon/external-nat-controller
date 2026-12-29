@@ -4,14 +4,26 @@ package main
 import (
 	"errors"
 	"flag"
-	"log"
+	"log/slog"
+	"os"
 
 	"external-nat.clemon.icu/controller/internal/controller"
+	"github.com/go-logr/logr"
+	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 )
 
+func fatal(message string) {
+	slog.Error(message)
+	os.Exit(1)
+}
+
 func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+	// Framework errors can contain raw server responses. Only log the
+	// controller's normalized diagnostics, never arbitrary API errors.
+	ctrl.SetLogger(logr.Discard())
 	ns := flag.String("namespace", "external-nat-system", "controller namespace")
 	dir := flag.String("cert-dir", "", "directory containing webhook tls.crt and tls.key")
 	identity := flag.String("controller-user", "", "authenticated controller username")
@@ -24,27 +36,30 @@ func main() {
 		return nil
 	})
 	claims := flag.Bool("claim-access", false, "enable LB Claim access, including pending releases")
-	probe := flag.String("health-address", ":8081", "readiness address")
+	probe := flag.String("health-address", ":8081", "health and readiness address")
+	metrics := flag.String("metrics-address", "127.0.0.1:8080", "Prometheus address, 0 to disable")
 	flag.Parse()
 	if *ns == "" || *dir == "" || *identity == "" || gateway == "" || flag.NArg() != 0 {
-		log.Fatal("namespace, cert-dir, controller-user and one gateway are required")
+		fatal("namespace, cert-dir, controller-user and one gateway are required")
 	}
 	cfg, err := ctrl.GetConfig()
 	if err != nil {
-		log.Fatal("Kubernetes configuration unavailable")
+		fatal("Kubernetes configuration unavailable")
 	}
+	cfg.WarningHandler = rest.NoWarnings{}
 	m, err := controller.NewManager(cfg, *ns, *probe, webhook.NewServer(webhook.Options{CertDir: *dir}))
 	if err != nil {
-		log.Fatal("manager setup failed")
+		fatal("manager setup failed")
 	}
-	opts := controller.Options{Namespace: *ns, Controller: *identity, ClaimAccess: *claims, ManagedGateway: gateway}
+	opts := controller.Options{MetricsAddress: *metrics, Namespace: *ns, Controller: *identity, ClaimAccess: *claims, ManagedGateway: gateway}
 	if err := controller.Wire(m, opts); err != nil {
 		if diagnostic, ok := err.(controller.StartupError); ok {
-			log.Fatal(diagnostic)
+			fatal(diagnostic.Error())
 		}
-		log.Fatal("controller setup failed")
+		fatal("controller setup failed")
 	}
+	slog.Info("Controller starting", "claimAccess", *claims, "metrics", *metrics != "" && *metrics != "0")
 	if err = controller.Run(ctrl.SetupSignalHandler(), m); err != nil {
-		log.Fatal("manager stopped with error")
+		fatal("manager stopped with error")
 	}
 }

@@ -184,6 +184,7 @@ func (e *Engine) submitSet(ctx context.Context, cl *gateway.Client, g *api.NATGa
 		return e.persist(ctx, r)
 	}
 	out, err := cl.Apply(ctx, batch.request)
+	e.metrics.applied(out, err)
 	if !e.writer.check(ctx) {
 		return errSync
 	}

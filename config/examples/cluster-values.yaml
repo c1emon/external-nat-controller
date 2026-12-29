@@ -2,3 +2,5 @@
 gateway: edge
 # Uses the chart defaults: two replicas, cert-manager, no Claim access.
 # Set image.tag to the build you have installed. Review policy before use.
+# Set serviceMonitor.enabled=true only with the ServiceMonitor CRD installed.
+# Set metrics.enabled=false to disable both HTTP metrics and their Service.

@@ -59,7 +59,7 @@ func (e *Engine) action(ctx context.Context, g *api.NATGateway, x *api.NATGatewa
 		if s.Phase != "Running" && !completed(*s) {
 			s.Phase = "Running"
 			s.Reason = "PendingVerification"
-			if err := e.Client.Status().Update(ctx, x); err != nil {
+			if err := e.publishAction(ctx, x); err != nil {
 				return err
 			}
 		}
@@ -134,7 +134,7 @@ func (e *Engine) action(ctx context.Context, g *api.NATGateway, x *api.NATGatewa
 		for _, entry := range x.Spec.Entries {
 			s.Entries = append(s.Entries, api.ActionEntry{CleanupEntry: entry, Result: result, Reason: reason})
 		}
-		if err := e.Client.Status().Update(ctx, x); err != nil {
+		if err := e.publishAction(ctx, x); err != nil {
 			return err
 		}
 	}

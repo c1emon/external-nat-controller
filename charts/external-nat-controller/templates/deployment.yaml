@@ -46,11 +46,21 @@ spec:
             - {{ printf "--controller-user=%s" (include "nat.user" .) | quote }}
             - --claim-access={{ .Values.claimAccess }}
             - --cert-dir=/etc/external-nat/tls
+            - --metrics-address={{ ternary ":8080" "0" .Values.metrics.enabled }}
           ports:
+            {{- if .Values.metrics.enabled }}
+            - name: metrics
+              containerPort: 8080
+            {{- end }}
             - name: webhook
               containerPort: 9443
             - name: health
               containerPort: 8081
+          livenessProbe:
+            timeoutSeconds: 3
+            httpGet:
+              path: /healthz
+              port: 8081
           readinessProbe:
             timeoutSeconds: 6
             httpGet:

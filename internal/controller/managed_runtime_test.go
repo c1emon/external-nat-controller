@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	eventclient "k8s.io/client-go/kubernetes/typed/events/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 )
@@ -85,12 +87,22 @@ func exerciseManagedRuntime(t *testing.T, scenario string) {
 	}
 	must(t, c.Create(ctx, &core.ConfigMap{ObjectMeta: meta.ObjectMeta{Namespace: "default", Name: PolicyName}, Data: map[string]string{"policy.yaml": fixturePolicy("Independent")}}))
 
+	var metrics []string
 	start := func(installHook bool) (context.CancelFunc, func() error) {
 		t.Helper()
 		var opts envtest.WebhookInstallOptions
 		w := installFor(t, &opts, fixtureController)
-		m, err := NewManager(cfg, "default", "0", w)
+		probe, err := net.Listen("tcp4", "127.0.0.1:0")
 		must(t, err)
+		l, err := net.Listen("tcp4", "127.0.0.1:0")
+		must(t, err)
+		probeAddress := probe.Addr().String()
+		must(t, probe.Close())
+		m, err := NewManager(cfg, "default", probeAddress, w)
+		must(t, err)
+		options.MetricsAddress = l.Addr().String()
+		metrics = append(metrics, "http://"+options.MetricsAddress+"/metrics")
+		must(t, l.Close())
 		must(t, Wire(m, options))
 		run, cancel := context.WithCancel(ctx)
 		done := make(chan error, 1)
@@ -106,6 +118,14 @@ func exerciseManagedRuntime(t *testing.T, scenario string) {
 		})
 		t.Cleanup(func() { cancel(); _ = wait() })
 		eventually(t, "manager webhook", func() bool { return w.StartedChecker()(nil) == nil })
+		eventually(t, "liveness before admission", func() bool {
+			res, err := (&http.Client{Timeout: time.Second}).Get("http://" + probeAddress + "/healthz")
+			if err != nil {
+				return false
+			}
+			defer res.Body.Close()
+			return res.StatusCode == http.StatusOK
+		})
 		if installHook {
 			must(t, opts.Install(admin))
 			eventually(t, "API server admission", func() bool {
@@ -122,6 +142,21 @@ func exerciseManagedRuntime(t *testing.T, scenario string) {
 	primary := lease.UID
 	// Only the standby's webhook is registered with the API server.
 	stopStandby, waitStandby := start(true)
+	scrape := func(index int) string {
+		res, err := (&http.Client{Timeout: time.Second}).Get(metrics[index])
+		if err != nil {
+			return ""
+		}
+		defer res.Body.Close()
+		data, err := io.ReadAll(res.Body)
+		if err != nil || res.StatusCode != 200 {
+			return ""
+		}
+		return string(data)
+	}
+	eventually(t, "writer and standby metrics", func() bool {
+		return strings.Contains(scrape(0), "external_nat_writer_active 1\n") && strings.Contains(scrape(1), "external_nat_writer_active 0\n")
+	})
 	if scenario == "drain" {
 		eventually(t, "reject pre-existing unstarted action", func() bool {
 			return c.Get(ctx, client.ObjectKeyFromObject(foreign), foreign) == nil && completed(foreign.Status) && foreign.Status.Reason == "UnmanagedGateway"
@@ -173,6 +208,9 @@ func exerciseManagedRuntime(t *testing.T, scenario string) {
 		eventually(t, "takeover retains interrupted round", func() bool {
 			return refresh() && g.Status.PendingRound == round && (scenario == "lost-read" && g.Status.Reason == "UnverifiedRound" || scenario == "lost-write" && g.Status.Isolation != nil)
 		})
+		eventually(t, "new writer reports interrupted round", func() bool {
+			return strings.Contains(scrape(1), "external_nat_gateway_pending_round 1\n")
+		})
 		if scenario == "lost-write" {
 			confirm := func(name, id string) *api.NATGatewayAction {
 				a := &api.NATGatewayAction{ObjectMeta: meta.ObjectMeta{Name: name}, Spec: api.NATGatewayActionSpec{Gateway: "edge", Action: "ConfirmIsolation", IncidentID: api.ActionID(id)}}
@@ -212,6 +250,26 @@ func exerciseManagedRuntime(t *testing.T, scenario string) {
 	if scenario != "lost-read" {
 		eventually(t, "verified delivery", func() bool {
 			return c.Get(ctx, client.ObjectKeyFromObject(app), app) == nil && len(app.Status.Mappings) == 1 && len(app.Status.Mappings[0].Endpoints) == 1 && app.Status.Mappings[0].Endpoints[0].RuntimeVerified == "True"
+		})
+	}
+	eventually(t, "new writer publishes gateway metrics", func() bool {
+		data := scrape(1)
+		return strings.Contains(data, "external_nat_writer_active 1\n") && strings.Contains(data, "external_nat_gateway_pending_round 0\n") && strings.Contains(data, "external_nat_gateway_request_duration_seconds_count")
+	})
+	if scenario == "drain" {
+		events, err := eventclient.NewForConfig(admin)
+		must(t, err)
+		eventually(t, "published action event", func() bool {
+			list, err := events.Events("default").List(ctx, meta.ListOptions{})
+			if err != nil {
+				return false
+			}
+			for _, ev := range list.Items {
+				if ev.ReportingController == "external-nat-controller" && ev.Regarding.Name == "confirm" && ev.Reason == "ActionSucceeded" {
+					return true
+				}
+			}
+			return false
 		})
 	}
 	stopStandby()

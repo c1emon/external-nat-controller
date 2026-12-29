@@ -77,7 +77,7 @@ CRD Schema 处理类型、必填项、枚举、数值和长度约束。简单 CE
 
 [RBAC 模板](../charts/external-nat-controller/templates/rbac.yaml)默认绑定发布命名空间内的专用 ServiceAccount。VM 用 `controllerUser` 指定与启动参数相同的用户名。配置 `claimAccess=true` 时另行渲染 Claim 消费者权限，需使用 ServiceAccount 身份。
 
-- 集群范围读取 Service 和三种 NAT 资源，更新三种状态及 Gateway、Mapping 主资源，创建 SelfSubjectReview。主资源更新权限不能仅用 RBAC 限定到 Finalizer。
+- 集群范围读取 Service 和三种 NAT 资源，更新三种状态及 Gateway、Mapping 主资源，创建 SelfSubjectReview，并可在各命名空间创建和补丁更新 events.k8s.io/v1 Event。主资源更新权限不能仅用 RBAC 限定到 Finalizer。
 - 在控制器专用命名空间读取 Secret、ConfigMap，更新策略快照，创建、更新和删除映射 Secret。原生 RBAC 无法按动态名称前缀限制 Secret 写权限，因此同命名空间内的设备凭据及 TLS Secret 也在权限范围内。不要混放其他业务材料。
 - Lease 的读取、更新和删除限制到 `external-nat-writer`。Lease 创建和探针所需 Mapping 创建仅限本命名空间，RBAC 无法把创建限制到固定名称或仅 dry-run。限制控制器身份的使用和模拟权限。
 
@@ -457,12 +457,12 @@ entry-02  incident-102  已拒绝，异常已过期
 
 ## 运行监控
 
-集群内和 VM 部署均提供结构化日志、Kubernetes Events、自定义资源 `status` 和 Prometheus `/metrics` 端点。首版提供可选 ServiceMonitor 和告警示例，不交付 Grafana 面板或 OpenTelemetry 追踪。
+[采集、指标口径与告警排障](monitoring.md)适用于两种部署方式。集群内和 VM 部署均提供结构化日志、Kubernetes Events、自定义资源 `status` 和 Prometheus `/metrics` 端点。首版提供可选 ServiceMonitor 和告警示例，不交付 Grafana 面板或 OpenTelemetry 追踪。
 
 | 指标 | 统计口径 |
 | --- | --- |
 | 网关状态 | 按网关报告当前可用性和是否暂停新建映射，并区分待验证、各级冻结、退役及待隔离确认 |
-| OPNsense 插件 | 监测兼容性、授权读取失败、最近巡检、紧急停用、严重违规、容量及待清理风险。区分两侧的暂停和本地恢复失败 |
+| OPNsense 插件 | 监测兼容性、授权读取失败、控制器最近完整观察、紧急停用、严重违规、容量及待清理风险。区分两侧暂停。实际入口提交失败不能直接归因于插件自主恢复 |
 | 映射数量 | 按网关和状态统计当前映射条目，部分成功的申请按各条实际结果分别计数 |
 | 调谐与恢复 | 按网关分别累计核对失败和提交失败，统计未决操作数与清理阻塞数。恢复后保留累计值 |
 | 请求与连接 | 按操作和有限结果类别统计网关请求延迟、连接失败与重试 |

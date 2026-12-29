@@ -19,6 +19,8 @@ make manifests VALUES=./site-values.yaml
 
 `make manifests` 调用 Helm，默认使用发布名 `external-nat` 和命名空间 `external-nat-system`。可通过 `NAT_NAMESPACE` 和 `MANIFEST_DIR` 覆盖命名空间和输出目录。检查 `bin/manifests/install.yaml` 中的身份、镜像、网关和证书配置。它由同目录的 `crds.yaml` 与 `resources.yaml` 顺序合并。渲染失败时不要使用上次产物。
 
+集群内默认启用独立 HTTP 指标端点，部署前请按[监控手册](monitoring.md)限制抓取来源或关闭指标。ServiceMonitor 默认关闭。VM 默认仅允许本机采集。
+
 ## 仅全新环境初始化一次
 
 先确认不存在历史设备责任、映射、Claim 或未决操作。若有历史或来源不明，转入[恢复流程](operations.md#claim-访问与初始化)，禁止重新初始化。创建专用命名空间，若已预建则核对后跳过第一行。

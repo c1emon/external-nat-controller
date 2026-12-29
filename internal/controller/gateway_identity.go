@@ -63,5 +63,6 @@ func (e *Engine) save(ctx context.Context, g *api.NATGateway, prev api.NATGatewa
 		return errSync
 	}
 	*g = live
+	e.gatewayEvents(g, prev)
 	return nil
 }

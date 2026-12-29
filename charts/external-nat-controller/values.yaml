@@ -10,6 +10,14 @@ image:
 controllerUser: ""
 claimAccess: false
 
+# In-cluster only. HTTP metrics are unauthenticated. Restrict pod access
+# to trusted scrapers or disable the listener and Service together.
+metrics:
+  enabled: true
+serviceMonitor:
+  # Requires the Prometheus Operator ServiceMonitor CRD.
+  enabled: false
+
 webhook:
   # HTTPS origin only. Empty selects the dedicated in-cluster Service.
   url: ""

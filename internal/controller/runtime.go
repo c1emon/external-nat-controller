@@ -79,6 +79,9 @@ func NewManager(cfg *rest.Config, ns, probe string, w webhook.Server) (ctrl.Mana
 	if err != nil {
 		return nil, err
 	}
+	if err := m.AddHealthzCheck("live", healthz.Ping); err != nil {
+		return nil, err
+	}
 	return &runtimeManager{Manager: m}, nil
 }
 

@@ -41,4 +41,6 @@ openssl s_client -connect "$endpoint" -servername "$host" \
 
 使用 IP SAN 时去掉 `-servername` 并将 `-verify_hostname` 换为 `-verify_ip`。检查命令退出状态、验证结果、证书身份和有效期。
 
-本地执行 `go test -count=1 -tags=integration -run '^TestWebhookTLS$' ./internal/controller`。该测试用回环 TLS 和临时文件模拟投影目录切换与 VM 文件替换，覆盖冷启动错配、运行中错配、无重启恢复、双 CA、错误主机名和客户端时钟前移后的过期拒绝。实际 Secret 投影、cert-manager、Service 路由、VM 网络和多副本联合验证留给 M5A。
+本地执行 `go test -count=1 -tags=integration -run '^TestWebhookTLS$' ./internal/controller`。该测试用回环 TLS 和临时文件模拟投影目录切换与 VM 文件替换，覆盖冷启动错配、运行中错配、无重启恢复、双 CA、错误主机名和客户端时钟前移后的过期拒绝。
+
+[M5A 原候选](m5a.md)在隔离环境验证了集群内双副本和 VM 入口的准入往返，并确认轮换自备 TLS Secret 后两个原 Pod 都提供了新证书。该记录未覆盖 cert-manager 自动签发与 CA 注入，也不代表后续制品已联验。

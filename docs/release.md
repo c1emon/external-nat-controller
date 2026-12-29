@@ -1,4 +1,4 @@
-# C7.7 制品与发布手册
+# 制品与发布手册
 
 [工作流](../.github/workflows/release.yml)仅供默认分支手动触发。首版目标 1.0.0，允许 Controller 预发布版本。下文的版本号均为示例。当前未发布，配对插件已准备 [1.0.0 候选源码](../../opnsense-external-nat/docs/c7-compatibility.md#100-候选构建资格)，已完成[本地候选制品 M5A 限定验收](m5a.md)。发布草稿须核对实际制品差异。
 
@@ -10,7 +10,7 @@
 
 ## 本地制品
 
-在仓库根目录使用 go.mod 指定的 Go、Bash、tar、Helm（本地验证 4.3.3）、Docker Buildx、OpenSSL、jq、skopeo 和 sha256sum。使用干净的公共 CA 证书集合，必要时指定 CA_BUNDLE。以下命令仅写入本地新目录。
+在仓库根目录使用 go.mod 指定的 Go、Bash、tar、Helm（本地验证 4.3.3）、Docker Buildx、OpenSSL、jq、skopeo 和 sha256sum。使用干净的公共 CA 证书集合，必要时指定 CA_BUNDLE。以下命令只生成本地制品，不创建远程草稿。请使用全新的输出目录，先核对当前源码和工作树状态。
 
 ```sh
 set -eu
@@ -46,10 +46,10 @@ PATH="$KREW_ROOT/bin:$PATH" kubectl ext-nat --help
 
 ## 准备草稿
 
-1. 确认仓库为 c1emon/external-nat-controller，默认分支受保护。配置只读 LB 与插件仓库内容的 RELEASE_DEPENDENCIES_TOKEN。固定 LB v0.4.0（9094364）的 config/claims 和相邻 config/examples。当前 PHP 联测固定插件 be18bd5。工作流执行前须确认该提交已在插件远程仓库可读。准备正式候选前更新为可读取且经过复审的配对提交。插件仓按其独立发布手册生成 pkg 草稿。
+1. 确认仓库为 c1emon/external-nat-controller，默认分支受保护。配置只读 LB 与插件仓库内容的 RELEASE_DEPENDENCIES_TOKEN。固定 LB v0.4.0（9094364）的 config/claims 和相邻 config/examples。PHP 联测固定插件 `405c57a`。运行前确认该提交在插件远程仓库可读，与拟发布插件源码一致。若插件配对有变化，更新工作流固定提交并重新核对。插件仓按其独立发布手册生成 pkg 草稿。
 2. 预先配置 release 环境的审批人、禁止自审和默认分支限制，确保只有受信发布作业写入两个 GHCR 包，禁止并发人工改写。允许 Actions 对相应包写入。环境名称本身不提供审批。两仓发布作业使用干净、无额外登录行为的交互式 zsh。
 3. 选择 prepare 和 vX.Y.Z 或 vX.Y.Z-rc.N，主版本从 1 开始。测试作业只读，运行单测、竞态检测、vet、[VM 启动参数检查](../deploy/vm/check.sh)、envtest 和六项单列 PHP 联测（含 Resume），生成制品。独立草稿作业复验摘要，检查同名标签和 Release，再上传附件。记录运行、提交、草稿数字 ID 和摘要。上传失败时人工检查可能残留的草稿。
-4. 从草稿下载到空目录，使用独立记录的摘要执行 verify-release.sh，确认内容和同平台两种 CLI 安装。申请 M5A 授权，用同一批候选完成联合验收。替换草稿占位说明，写入插件配对、平台、环境、限制、升级恢复步骤和验收记录。保持默认分支提交不变，若已前进则重新准备并评估复验范围。
+4. 从草稿下载到空目录，使用独立记录的摘要执行 verify-release.sh，确认内容和同平台两种 CLI 安装。申请 M5A 授权，用同一批候选完成联合验收。按[英文发行说明模板](release-notes.md)逐项替换 `Pending M5A`，写入实际插件配对、平台、环境、限制、升级恢复步骤和验收记录。发布作业在下载和公开前都会拒绝保留该标记的草稿。保持默认分支提交不变，若已前进则重新准备并评估复验范围。
 
 ## 经批准后发布
 

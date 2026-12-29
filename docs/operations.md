@@ -140,8 +140,10 @@ kubectl ext-nat --help
 
 [候选制品流程](release.md)为 Linux 和 macOS 分别提供 amd64、arm64 预编译的 `kubectl ext-nat` 插件。四个目标平台为 `linux/amd64`、`linux/arm64`、`darwin/amd64` 和 `darwin/arm64`。
 
-- **手动安装**时，将对应平台的 `kubectl-ext_nat` 放入 `PATH` 中的目录并赋予执行权限。
+- **手动安装**时，按[附件校验步骤](install.md#从发布附件安装)核验对应平台的压缩包，将解压出的 `kubectl-ext_nat` 放入 `PATH` 中的目录并赋予执行权限。
 - **通过 Krew 安装**时，下载随版本发布的 [Krew 插件清单](https://krew.sigs.k8s.io/docs/developer-guide/plugin-manifest/) `ext-nat.yaml`，执行 [`kubectl krew install --manifest=ext-nat.yaml`](https://krew.sigs.k8s.io/docs/developer-guide/testing-locally/)。清单按平台指定同版本插件压缩包的下载地址、SHA-256 校验值和可执行文件路径。首版无需提交到 Krew 官方索引。
+
+使用 Krew 前同样核验清单。候选包尚未公开或主机离线时，核验本地压缩包并按[离线安装示例](release.md#本地制品)指定 `--no-update-index` 和 `--archive`。安装后运行 `kubectl ext-nat --version` 核对实际加载的版本。
 
 CLI 运维功能包括许可网关接入、冻结和解冻新增业务映射、网关恢复、显式退役、旧主隔离确认、[旧映射清理确认](lifecycle.md#设备状态持久化)和以下基础状态查询。提供基于已有状态的诊断和恢复建议。业务申请和网关配置通过清单或 GitOps 管理。
 
@@ -404,7 +406,7 @@ spec:
 kubectl ext-nat mapping confirm-cleanup web-public -n network-system --entry entry-01
 ```
 
-非交互模式每个 `--incident-id` 都用 `入口ID=异常ID` 显式配对，单条传一次，批量重复传入。缺少确认、配对不完整或入口重复时不提交。CLI 从指定的申请读取网关和 UID，不能补填未指定的入口或异常 ID。
+非交互模式每个 `--incident-id` 都用 `入口ID=异常ID` 显式配对，单条传一次，批量重复传入。每次最多确认 256 项，拆批时重新核实剩余入口的当前异常 ID。缺少确认、配对不完整或入口重复时不提交。CLI 从指定的申请读取网关和 UID，不能补填未指定的入口或异常 ID。
 
 ```sh
 kubectl ext-nat mapping confirm-cleanup web-public -n network-system \

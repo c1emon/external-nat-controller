@@ -34,4 +34,4 @@ test -n "$KUBEBUILDER_ASSETS" && go test -timeout=25m -mod=readonly -race -count
   -tags=integration,m4a2 ./api/... ./internal/controller/...
 ```
 
-M5A 后已做 Go 单测、竞态、vet、构建、定向 envtest、跨仓 PHP 和离线发布检查。未重跑全量 integration、远程工作流或设备联验，见[修复待验范围](m5a.md#复审修复待验)。
+M5A 后的 R1 本地检查通过 Go 单测、竞态、vet、全量 `make integration`、六项跨仓 PHP 联测及离线制品校验。联测使用 LB v0.4.0 的配置与插件 `405c57a` 对应的运行代码。未运行远程工作流、FreeBSD 新包构建或设备联验，见[修复待验范围](m5a.md#复审修复待验)。

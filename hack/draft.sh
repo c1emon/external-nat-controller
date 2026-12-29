@@ -13,8 +13,12 @@ github api "$api/git/matching-refs/tags/$tag" |
 if [[ $1 == create ]]; then
     github api --paginate --slurp "$api/releases?per_page=100" |
         jq -e --arg tag "$tag" 'all(.[][]; .tag_name != $tag)' >/dev/null
+    notes=$(cat docs/release-notes.md)
+    [[ $notes == *"Pending M5A"* ]]
     github release create "$tag" --draft --target "$GITHUB_SHA" --prerelease="$preview" \
-        --title "$tag" --notes "Pending M5A. Record paired plugin, tested environments, limitations and upgrade instructions. Source $GITHUB_SHA" dist/*
+        --title "$tag" --notes "$notes
+
+[Installation guide](https://github.com/$GH_REPO/blob/$GITHUB_SHA/docs/install.md) · [Operations](https://github.com/$GH_REPO/blob/$GITHUB_SHA/docs/operations.md) · Source $GITHUB_SHA" dist/*
     exit
 fi
 [[ ${DRAFT_ID:?} =~ ^[1-9][0-9]*$ ]]

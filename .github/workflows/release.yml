@@ -50,7 +50,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: c1emon/opnsense-external-nat
-          ref: be18bd575e68d037318bdafd5123f0a094353a98
+          ref: 405c57a7f9c93cc6c5d047cbb67df32cbb51d8ab
           path: opnsense-external-nat
           token: ${{ secrets.RELEASE_DEPENDENCIES_TOKEN }}
           persist-credentials: false

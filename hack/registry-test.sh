@@ -3,7 +3,8 @@
 set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-mkdir "$tmp/hack"
+mkdir "$tmp/hack" "$tmp/docs"
+cp docs/release-notes.md "$tmp/docs/"
 cp hack/{registry,draft,release-github,verify-release}.sh "$tmp/hack/"
 cd "$tmp"
 export TAG=v1.0.0
@@ -28,6 +29,10 @@ zsh() {
             jq -n --arg name "$branch" --arg oid "$sha" \
                 '{data:{repository:{defaultBranchRef:{name:$name,target:{oid:$oid}}}}}' ;;
         'api repos/org/example/git/matching-refs/tags/v1.0.0') echo '[]' ;;
+        'api --paginate --slurp repos/org/example/releases?per_page=100') echo '[[]]' ;;
+        'release create v1.0.0 --draft '*)
+            [[ ${10} == --notes && ${11} == *"Pending M5A"* && ${11} == *"/$GITHUB_SHA/docs/install.md"* ]]
+            printf '%s' "${11}" > draft-body ;;
         'api repos/org/example/releases/1') cat release.json ;;
         'api --method PATCH repos/org/example/releases/1 -F draft=false')
             echo publish >> actions
@@ -59,6 +64,7 @@ helm() {
 }
 run_registry() ( trap - EXIT; source hack/registry.sh )
 run_publish() ( trap - EXIT; source hack/draft.sh publish )
+run_create() ( trap - EXIT; source hack/draft.sh create )
 # Invoke each failure case outside an if so errexit stays enabled in the script.
 expect_failure() {
     set +e
@@ -105,6 +111,12 @@ expect_failure
 )
 APPROVED_SHA256=$(sha256sum dist/SHA256SUMS | cut -d' ' -f1)
 export APPROVED_SHA256
+run_create
+jq --rawfile notes draft-body '.body = $notes' release.json > pending.json
+mv release.json approved.json
+mv pending.json release.json
+expect_failure run_publish
+mv approved.json release.json
 for head_state in offline missing renamed moved; do expect_failure run_publish; done
 head_state=current
 run_publish > /dev/null

@@ -1,0 +1,15 @@
+External NAT Controller publishes Kubernetes LoadBalancer Services through a single OPNsense gateway. It supports IPv4 and IPv6 DNAT, direct IPv6 firewall access, and optional VIP reservations with incus-lb-controller v0.4.0.
+
+## Compatibility and validation
+
+- Paired OPNsense plugin and package checksum — Pending M5A
+- Tested Kubernetes, OPNsense, deployment modes and architectures — Pending M5A
+- Verified scenarios, evidence, known limitations and recovery notes — Pending M5A
+
+## Installation and upgrades
+
+Verify the attached files against the approved `SHA256SUMS`. Use the matching Helm chart or Kubernetes manifests. For an external Linux VM, use the controller archive and its systemd configuration. The `kubectl ext-nat` plugin is available for Linux and macOS. Both tools ship for amd64 and arm64.
+
+Install the gateway plugin separately. Choose endpoint protection before enabling mappings. Independent mode requires the operator to prevent early VIP reuse. Cooperative mode requires the LB Claim CRD, policy and permissions.
+
+For an existing installation, preserve gateway credentials, policy snapshots and mapping records. Update the three NAT CRDs before upgrading the controller. If verification fails, keep the cleanup path available and check pending operations before any rollback.

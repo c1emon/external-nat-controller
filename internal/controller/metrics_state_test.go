@@ -159,3 +159,16 @@ func TestStateMetricsReadyRequiresCurrentBinding(t *testing.T) {
 	m.observe(c, nil)
 	checkStateGauges(t, gatheredState(t, r), map[string]float64{"gateway_ready": 0})
 }
+
+func TestRetirementGauges(t *testing.T) {
+	r := prometheus.NewPedanticRegistry()
+	m := newStateMetrics(r)
+	g := &api.NATGateway{}
+	c := &cycle{batch: Batch{Gateway: g}}
+	g.Status.DeviceRetiring = true
+	m.observe(c, nil)
+	checkStateGauges(t, gatheredState(t, r), map[string]float64{"gateway_retiring": 1, "gateway_retired": 0})
+	g.Status.Retired = true
+	m.observe(c, nil)
+	checkStateGauges(t, gatheredState(t, r), map[string]float64{"gateway_retiring": 0, "gateway_retired": 1})
+}

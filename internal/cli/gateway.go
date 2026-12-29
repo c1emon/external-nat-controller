@@ -151,6 +151,9 @@ func gatewayIncident(ctx context.Context, c client.Client, g *api.NATGateway, o 
 	}
 	detail := fmt.Sprintf("暂停事件 %q，原因 %q，未排除风险的入口标识数 %d，Claim 释放阻塞 %t。非预期入口清理结果仍须核实。", selected.ID, reasonCode(selected.Reason), len(s.UnsafeEndpoints), s.ClaimDrainBlocked)
 	if o.verb == "resume" {
+		if s.DeviceRetiring {
+			return "", "", problem("设备已永久退役，无法恢复暂停事件")
+		}
 		spec.Action = "Resume"
 		return selected.ID, detail + "仅恢复此事件，其他暂停及隔离限制继续生效。请先核实可恢复新增映射。", nil
 	}

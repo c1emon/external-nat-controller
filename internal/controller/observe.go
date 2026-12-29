@@ -43,8 +43,15 @@ func (v *responsibility) checkRisk(f mapping.Facts, current bool) {
 		v.RiskUnknown = true
 		return
 	}
-	if !current || !v.risky() || o.Revision == nil || *o.Revision != f.Revision || !gateway.ValidVersion(f.Revision) ||
-		!clearView(o) || !gatewayProtectionActive(o.Protection) {
+	if !current || !v.risky() || o.Revision == nil || *o.Revision != f.Revision || !gateway.ValidVersion(f.Revision) || !clearView(o) {
+		return
+	}
+	if !gatewayProtectionActive(o.Protection) || reportsRetirement(f.Status.Protection) {
+		// Permanent retirement cannot produce another active view. Clear
+		// read uncertainty only for cleanup after every write is fenced.
+		if v.Cleaning && v.RiskUnknown && deviceRetirementEvidence(f) && v.pastWrites(o) {
+			v.RiskUnknown = false
+		}
 		return
 	}
 	for _, op := range []*operation{v.CreateOp, v.Op} {

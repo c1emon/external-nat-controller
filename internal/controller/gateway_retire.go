@@ -78,25 +78,40 @@ func (c *cycle) retirementClear(ctx context.Context) (bool, error) {
 	g := c.batch.Gateway
 	s := g.Status
 	f := c.input.Facts
+	if s.DeviceRetiring && !deviceRetirementEvidence(f) {
+		return false, nil
+	}
 	if !s.Paused || len(s.Incidents) == 0 || !slices.Equal(s.RetirementScope, incidentScope(s.Incidents)) || s.PendingRound != "" || s.Isolation != nil || f.InvalidatedRead || !clearView(f.Observation) || !f.Status.Protection.Complete || len(f.Observation.Mappings) > 0 {
 		return false, nil
 	}
 	return c.retirementDrained(ctx, g)
 }
 
-// DeviceRetiring is a sticky safety lock. Only the current, complete device
-// read can confirm local retirement. An incident still requires explicit Retire.
-func deviceRetirementEvidence(f mapping.Facts) bool {
+func reportsRetirement(p gateway.Protection) bool {
+	return p.Retiring != nil && *p.Retiring
+}
+
+func pairedRetirementRead(f mapping.Facts) bool {
 	if f.Failed || f.InvalidatedRead || f.Additional != nil || !gateway.ValidVersion(f.Revision) ||
 		f.Status.Revision == nil || *f.Status.Revision != f.Revision ||
 		f.Observation.Revision == nil || *f.Observation.Revision != f.Revision ||
-		!clearView(f.Observation) || len(f.Observation.Mappings) != 0 {
+		!clearView(f.Observation) {
 		return false
 	}
 	for _, p := range []gateway.Protection{f.Status.Protection, f.Observation.Protection} {
-		if !p.Complete || p.Retiring == nil || !*p.Retiring || len(p.Incidents) != 0 {
+		if !p.Complete || !reportsRetirement(p) {
 			return false
 		}
+	}
+	return true
+}
+
+// DeviceRetiring is a sticky safety lock. Only the current, complete device
+// read can confirm local retirement. An incident still requires explicit Retire.
+func deviceRetirementEvidence(f mapping.Facts) bool {
+	if !pairedRetirementRead(f) || len(f.Observation.Mappings) != 0 ||
+		len(f.Status.Protection.Incidents) != 0 || len(f.Observation.Protection.Incidents) != 0 {
+		return false
 	}
 	u := f.Status.Usage
 	return u.Mappings != nil && *u.Mappings == 0 && u.Endpoints != nil && *u.Endpoints == 0

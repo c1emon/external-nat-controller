@@ -50,7 +50,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: c1emon/opnsense-external-nat
-          ref: 49b1a8d6925839d3de029fa9ff2b1d0f38e1404f
+          ref: 813431dfcd6458274fb97057226a77bfd9d533a1
           path: opnsense-external-nat
           token: ${{ secrets.RELEASE_DEPENDENCIES_TOKEN }}
           persist-credentials: false
@@ -148,6 +148,8 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - name: Publish and compare registry artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bash hack/registry.sh
       - name: Publish approved GitHub Release
         env:

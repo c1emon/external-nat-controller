@@ -4,10 +4,21 @@
 
 ## 首次安装
 
-以 root 在 VM 上执行。先准备专用的无登录系统用户和同名组 `external-nat`。下例从仓库根目录安装，假设已通过 `make linux ARCH=arm64` 构建或复制了同版二进制。amd64 机器替换对应路径。
+先准备专用的无登录系统用户和同名组 `external-nat`。按[附件安装步骤](../../docs/install.md#从发布附件安装)校验同版 Linux 包。若另行传输，在 VM 上再次核对压缩包摘要。下例在只放入该包的空目录中解压，amd64 机器替换对应文件名。确认程序版本与集群侧 Chart 的 appVersion 一致。
 
 ```sh
-install -m 0755 bin/linux-arm64/controller /usr/local/bin/controller
+set -eu
+tar -xzf controller-linux-arm64.tar.gz
+./controller --version
+binary=./controller
+```
+
+归档根目录直接包含 `controller`，另有 `deploy/vm/controller.env.example`、`deploy/vm/external-nat-controller.service` 和供集群管理员修改的 `config/examples/vm-values.yaml`。若使用源码，在仓库根目录运行 `make linux ARCH=arm64` 并设 `binary=bin/linux-arm64/controller`，跳过解压。
+
+以 root 在解压目录或仓库根目录执行以下首次安装命令。确认没有需要保留的环境文件或单元。
+
+```sh
+install -m 0755 "$binary" /usr/local/bin/controller
 install -d -o root -g external-nat -m 0750 /etc/external-nat /etc/external-nat/tls
 install -m 0600 deploy/vm/controller.env.example /etc/external-nat/controller.env
 install -m 0644 deploy/vm/external-nat-controller.service /etc/systemd/system/
@@ -16,6 +27,8 @@ install -m 0644 deploy/vm/external-nat-controller.service /etc/systemd/system/
 1. 安全分发 `/etc/external-nat/kubeconfig`、`/etc/external-nat/tls/tls.crt` 和 `/etc/external-nat/tls/tls.key`，文件属主和组用 `root:external-nat`，权限用 `0640`。单元固定设置 `KUBECONFIG=/etc/external-nat/kubeconfig`，主目录不可访问。建议内嵌集群 CA 和客户端凭据。证书 SAN 覆盖入口主机名，按[证书说明](../../docs/webhook-tls.md)配置 CA 和续签分发。
 2. 执行 `kubectl --kubeconfig=/etc/external-nat/kubeconfig auth whoami`。在 `controller.env` 将 `CONTROLLER_USER` 和 Chart 的 `controllerUser` 均设为返回的用户名。填写 `GATEWAY` 为唯一受管 NATGateway 名，`NAMESPACE` 与发布命名空间一致。空网关或空身份会导致启动失败。
 3. 独立模式保持 `CLAIM_ACCESS=false`。启用协作前先按[Claim 初始化](../../docs/operations.md#claim-访问与初始化)配置 LB 依赖和授权，使用完整的 ServiceAccount 用户名，并同时启用 Chart 的 `claimAccess` 与 `CLAIM_ACCESS=true`。
+
+待[集群侧安装](../../docs/install.md#首次安装)、证书分发和 CA 注入或自备信任配置完成后再启动。
 
 ```sh
 systemctl daemon-reload

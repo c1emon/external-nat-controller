@@ -1,16 +1,43 @@
 #!/usr/bin/env bash
-# No network, tokens or daemon. Only shell fakes are available for registry calls.
+# Offline registry and GitHub publication tests. Never invoke gh or a registry.
 set -euo pipefail
-script="$PWD/hack/registry.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/hack"
+cp hack/{registry,draft,release-github,verify-release}.sh "$tmp/hack/"
 cd "$tmp"
 export TAG=v1.0.0
+export GITHUB_REPOSITORY=org/example GITHUB_REF=refs/heads/main
+export GITHUB_SHA=1111111111111111111111111111111111111111
+export DRAFT_ID=1
 mkdir dist
 printf chart > dist/external-nat-controller-1.0.0.tgz
+zsh() {
+    local branch=main sha=$GITHUB_SHA
+    shift 3 # -lic, command, argv[0]
+    case "$*" in
+        'api graphql -f owner=org -f name=example '*)
+            case "$head_state" in
+                offline) return 1 ;;
+                missing) echo '{"data":{"repository":{"defaultBranchRef":null}}}'; return ;;
+                renamed) branch=trunk ;;
+                moved) sha=2222222222222222222222222222222222222222 ;;
+                current) ;;
+                *) return 2 ;;
+            esac
+            jq -n --arg name "$branch" --arg oid "$sha" \
+                '{data:{repository:{defaultBranchRef:{name:$name,target:{oid:$oid}}}}}' ;;
+        'api repos/org/example/git/matching-refs/tags/v1.0.0') echo '[]' ;;
+        'api repos/org/example/releases/1') cat release.json ;;
+        'api --method PATCH repos/org/example/releases/1 -F draft=false')
+            echo publish >> actions
+            echo '{"draft":false,"tag_name":"v1.0.0","html_url":"offline"}' ;;
+        *) return 2 ;;
+    esac
+}
 skopeo() {
     case "$1:$3" in
-        copy:*) echo copy >> actions; printf image > image ;;
+        copy:*) echo copy >> actions; printf image > image; head_state=$after_copy ;;
         inspect:oci-archive:*) printf image ;;
         inspect:docker://*/charts/*) read_manifest chart ;;
         inspect:docker://*) read_manifest image ;;
@@ -30,22 +57,31 @@ helm() {
         *) return 2 ;;
     esac
 }
-# shellcheck disable=SC1090
-run_registry() ( trap - EXIT; source "$script" )
+run_registry() ( trap - EXIT; source hack/registry.sh )
+run_publish() ( trap - EXIT; source hack/draft.sh publish )
 # Invoke each failure case outside an if so errexit stays enabled in the script.
 expect_failure() {
     set +e
-    run_registry > /dev/null 2>&1
+    "${1:-run_registry}" > /dev/null 2>&1
     result=$?
     set -e
-    [[ $result != 0 && ! -s actions ]]
+    [[ $result != 0 && $(cat actions) == "${2:-}" ]]
 }
+: > actions
+after_copy=current
+for head_state in offline missing renamed moved; do expect_failure; done
+head_state=current
 touch offline
 expect_failure
 rm offline
 printf conflict > chart
 expect_failure
 rm chart
+after_copy=moved
+expect_failure run_registry copy
+rm image
+: > actions
+after_copy=current
 run_registry
 printf 'copy\npush\n' | cmp - actions
 : > actions
@@ -53,3 +89,23 @@ run_registry
 [[ ! -s actions ]]
 printf conflict > image
 expect_failure
+
+# A valid draft still matches the dispatch SHA after the live branch moves.
+(
+    cd dist
+    touch controller-linux-{amd64,arm64}.tar.gz kubectl-ext_nat-{darwin,linux}-{amd64,arm64}.tar.gz \
+        crds.yaml ext-nat.yaml install.yaml resources.yaml controller-image.oci.tar
+    LC_ALL=C
+    sha256sum -- *.tar.gz *.tgz *.yaml controller-image.oci.tar > SHA256SUMS
+    sha256sum -- * | jq -Rn --arg sha "$GITHUB_SHA" '
+        {draft:true,tag_name:"v1.0.0",target_commitish:$sha,prerelease:false,body:"Approved",
+         assets:[inputs | split("  ") |
+            {state:"uploaded",id:input_line_number,name:.[1],digest:("sha256:" + .[0])}]}
+    ' > ../release.json
+)
+APPROVED_SHA256=$(sha256sum dist/SHA256SUMS | cut -d' ' -f1)
+export APPROVED_SHA256
+for head_state in offline missing renamed moved; do expect_failure run_publish; done
+head_state=current
+run_publish > /dev/null
+printf 'publish\n' | cmp - actions

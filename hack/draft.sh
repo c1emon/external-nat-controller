@@ -2,10 +2,8 @@
 # Run only in the GitHub workflow with a job-scoped token.
 set -euo pipefail
 trap 'echo "Draft check or operation failed at line $LINENO" >&2' ERR
-export GH_REPO=${GITHUB_REPOSITORY:?}
+source hack/release-github.sh
 api="repos/$GH_REPO"
-# shellcheck disable=SC2016
-github() { zsh -lic 'gh "$@"' release "$@"; }
 tag=${TAG:?}
 [[ $tag =~ ^v[1-9][0-9]*\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.(0|[1-9][0-9]*))?$ ]]
 preview=false
@@ -45,6 +43,7 @@ while read -r digest name; do
     [[ $digest == "sha256:$(sha256sum "dist/$name" | cut -d' ' -f1)" ]]
 done < digests.tsv
 if [[ $1 == publish ]]; then
+    check_release_head
     github api --method PATCH "$release" -F draft=false |
         jq -er --arg tag "$tag" 'select(.draft == false and .tag_name == $tag) | .html_url'
 fi

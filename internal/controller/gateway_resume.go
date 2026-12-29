@@ -21,6 +21,11 @@ func captureIncidents(g *api.NATGateway, f mapping.Facts) {
 		protections = append(protections, f.Additional.Protection)
 	}
 	for _, p := range protections {
+		// Retirement is permanent for this gateway identity. Capture it
+		// before discarding mismatched reads or submitting a cleanup.
+		if reportsRetirement(p) {
+			s.DeviceRetiring = true
+		}
 		for _, event := range p.Incidents {
 			s.Paused = true
 			if slices.ContainsFunc(s.Incidents, func(x api.PauseIncident) bool { return x.EventID == event.EventID }) {
@@ -48,6 +53,16 @@ func (e *Engine) requestResume(ctx context.Context, g *api.NATGateway, x *api.NA
 			item := &g.Status.Incidents[i]
 			if item.ID != string(x.Spec.IncidentID) || item.ActionUID != "" && item.ActionUID != id {
 				continue
+			}
+			if g.Status.DeviceRetiring && (item.ActionUID == "" || item.Expected == "" && item.Term == "") {
+				if item.ActionUID != "" {
+					prev := g.DeepCopy().Status
+					item.ActionUID = ""
+					if err := e.save(ctx, g, prev); err != nil {
+						return err
+					}
+				}
+				return e.reject(ctx, x, "ResumeRejected")
 			}
 			prev := g.DeepCopy().Status
 			item.ActionUID = id
@@ -108,6 +123,16 @@ func (c *cycle) resume(ctx context.Context, cl *gateway.Client, f mapping.Facts)
 		if present != hasEvent(f.Status.Protection, item.EventID) {
 			continue
 		}
+		if s.DeviceRetiring || reportsRetirement(f.Status.Protection) || reportsRetirement(f.Observation.Protection) {
+			// Retirement can start after registration. Never unpause or
+			// resend. A recorded CAS still needs a newer paired read to
+			// exclude a delayed request before releasing its action UID.
+			if (item.Expected != "" || item.Term != "") && (!pairedRetirementRead(f) ||
+				!gateway.ValidVersion(item.Expected) || gateway.Compare(f.Revision, item.Expected) <= 0) {
+				continue
+			}
+			return c.resumeReceipt(ctx, i, false)
+		}
 		if !present {
 			if item.Expected != "" && gateway.Compare(f.Revision, item.Expected) <= 0 {
 				continue
@@ -119,7 +144,7 @@ func (c *cycle) resume(ctx context.Context, cl *gateway.Client, f mapping.Facts)
 			}
 			return c.resumeReceipt(ctx, i, true)
 		}
-		if !writable(g, f, false) || f.Capabilities.Compatibility != "Full" || s.ConfirmedBy == "" || s.DeviceRetiring || *f.Status.Protection.Retiring || *f.Observation.Protection.Retiring || *f.Status.Protection.EmergencyDisabled || *f.Observation.Protection.EmergencyDisabled {
+		if !writable(g, f, false) || f.Capabilities.Compatibility != "Full" || s.ConfirmedBy == "" || *f.Status.Protection.EmergencyDisabled || *f.Observation.Protection.EmergencyDisabled {
 			return nil
 		}
 		// A fresh paired read still shows the same event. Only one CAS can resolve it.
@@ -142,6 +167,13 @@ func (c *cycle) resume(ctx context.Context, cl *gateway.Client, f mapping.Facts)
 		}
 		if !c.writer.check(ctx) {
 			return errSync
+		}
+		if err == nil && reportsRetirement(out.Protection) {
+			prev := g.DeepCopy().Status
+			captureIncidents(g, mapping.Facts{Status: gateway.Status{Protection: out.Protection}})
+			if err := c.save(ctx, g, prev); err != nil {
+				return err
+			}
 		}
 		if err == nil && out.Outcome == "Rejected" {
 			return c.resumeReceipt(ctx, i, false)

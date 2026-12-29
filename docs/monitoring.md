@@ -45,7 +45,7 @@ histogram_quantile(0.95,
 | --- | --- |
 | `gateway_ready`、`gateway_paused`、`gateway_pending_confirmation` | 当前代次就绪、控制器暂停、接入绑定待确认 |
 | `gateway_frozen{scope}` | 整体和 Firewall 分别为 0 或 1，group 为冻结组数 |
-| `gateway_retiring`、`gateway_retired` | 退役中和已退役 |
+| `gateway_retiring`、`gateway_retired` | 任一侧进入退役时前者为 1。控制器确认完成后前者为 0、后者为 1，设备永久退役标记可继续保留 |
 | `gateway_isolation_required`、`gateway_pending_round` | 等待确认旧主隔离、轮次尚未核清。两者可独立存在 |
 | `mappings{state}`、`port_conflicts` | 当前代次已发布的逻辑映射条目和端口冲突数。每行独立按汇总规则判定，关联决定不重复计数。未公开、尚未展开及删除中的条目不计入 |
 | `pending_operations`、`cleanup_blocked`、`retrying_mappings` | 日志中未收尾的操作数、仍承担清理责任的条目数、核对时处于退避的条目数。清理责任包含正常清理中的条目 |

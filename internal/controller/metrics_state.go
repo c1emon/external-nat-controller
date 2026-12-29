@@ -86,7 +86,7 @@ func (m *stateMetrics) observe(c *cycle, failure error) {
 	s := &stateSnapshot{
 		uid: string(g.UID), connection: st.Connection,
 		paused: st.Paused, pending: st.ConfirmedBy == "" || st.GatewayUID != string(g.UID) || st.Connection != connection(g.Spec),
-		retiring: st.Retiring || st.DeviceRetiring, retired: st.Retired,
+		retiring: st.RetirementInProgress(), retired: st.Retired,
 		isolation: st.Isolation != nil && st.Isolation.ConfirmedBy == "", round: st.PendingRound != "",
 		states: make(map[string]float64),
 	}

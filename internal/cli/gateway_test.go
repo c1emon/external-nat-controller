@@ -107,3 +107,28 @@ func TestGatewayRetirePreflight(t *testing.T) {
 	g.Status.PendingRound = "r"
 	checkGatewayAction(t, o, "", g)
 }
+
+func TestGatewayRetirementProjection(t *testing.T) {
+	g := actionGatewayFixture()
+	g.Status.DeviceRetiring = true
+	checkGatewayAction(t, options{verb: "resume"}, "", g)
+	checkGatewayAction(t, options{verb: "retire"}, "Retire", g)
+	for _, tc := range []struct {
+		status     api.NATGatewayStatus
+		inProgress bool
+		advice     string
+	}{
+		{api.NATGatewayStatus{DeviceRetiring: true}, true, "整台网关"},
+		{api.NATGatewayStatus{DeviceRetiring: true, Paused: true}, true, "勿提交恢复"},
+		{api.NATGatewayStatus{Retiring: true}, true, "查询原退役操作"},
+		{api.NATGatewayStatus{DeviceRetiring: true, Retired: true}, false, "已完成退役"},
+	} {
+		g.Status = tc.status
+		g.Status.ObservedGeneration, g.Status.GatewayUID = g.Generation, string(g.UID)
+		list, detail := gatewayView(g, false), gatewayView(g, true)
+		advice, _ := detail["advice"].(string)
+		if list["retiring"] != tc.inProgress || detail["retiring"] != tc.inProgress || detail["deviceRetiring"] != g.Status.DeviceRetiring || list["retired"] != g.Status.Retired || !strings.Contains(advice, tc.advice) {
+			t.Errorf("unexpected gateway view %v, advice %q", list, advice)
+		}
+	}
+}

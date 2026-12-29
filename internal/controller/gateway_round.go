@@ -159,6 +159,16 @@ func (e *Engine) manage(ctx context.Context, g *api.NATGateway, requests []mappi
 	cl.Restrict(bounds(g.Status))
 	gen := g.Generation
 	facts := read(ctx, cl, requests)
+	// A restored pre-retirement backup may present an internally consistent
+	// active view. Never use it to clear prior risk, hand off or send writes.
+	statusRetiring := reportsRetirement(facts.Status.Protection)
+	observeRetiring := reportsRetirement(facts.Observation.Protection)
+	if facts.Revision != "" && (statusRetiring != observeRetiring || g.Status.DeviceRetiring && !statusRetiring) {
+		facts.InvalidatedRead = true
+		facts.Revision = ""
+		facts.Decisions = nil
+		facts.Reason = "ProtectionUnknown"
+	}
 	var runErr error
 	if run != nil {
 		runErr = run(cl, facts)

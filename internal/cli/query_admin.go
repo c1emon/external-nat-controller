@@ -16,7 +16,7 @@ func gatewayView(g *api.NATGateway, detail bool) view {
 		}
 		conditions = append(conditions, view{"type": c.Type, "status": c.Status, "reason": reasonCode(c.Reason), "observedGeneration": c.ObservedGeneration, "lastTransitionTime": c.LastTransitionTime})
 	}
-	r := view{"name": g.Name, "ready": ready, "compatibility": s.Compatibility, "paused": s.Paused, "retiring": s.Retiring, "retired": s.Retired, "reason": reasonCode(s.Reason), "stale": !current}
+	r := view{"name": g.Name, "ready": ready, "compatibility": s.Compatibility, "paused": s.Paused, "retiring": s.RetirementInProgress(), "retired": s.Retired, "reason": reasonCode(s.Reason), "stale": !current}
 	if !detail {
 		return r
 	}
@@ -55,6 +55,14 @@ func gatewayView(g *api.NATGateway, detail bool) view {
 		r["advice"] = "请隔离旧主并核实在途操作，再确认隔离。"
 	case s.Reason == "UnverifiedRound":
 		r["advice"] = "请从独立设备记录核实本轮所有请求已结束及 All、Write 两类退避截止时间，再按交接手册提供轮次证据。核清前勿重发或释放 VIP。"
+	case s.Retired:
+		r["advice"] = "控制器已完成退役。请复核退避、交接和设备侧卸载条件，勿恢复业务。"
+	case s.Retiring:
+		r["advice"] = "控制器正在核实退役条件，请查询原退役操作，勿重复提交。"
+	case s.DeviceRetiring && s.Paused:
+		r["advice"] = "设备已永久退役，勿提交恢复。请核清设备事件、引用和未决责任，再处理暂停网关的显式退役。"
+	case s.DeviceRetiring:
+		r["advice"] = "设备已永久退役。请确认整台网关已冻结，撤回申请并等待清理和 VIP 交接完成。"
 	case s.Paused:
 		r["advice"] = "请逐项核查暂停事件与设备保护状态，再决定是否恢复。"
 	case s.Reason == "GatewayUnknown":

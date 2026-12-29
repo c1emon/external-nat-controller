@@ -180,6 +180,12 @@ type NATGatewayStatus struct {
 	ObservedGeneration int64              `json:"observedGeneration,omitempty"`
 }
 
+// RetirementInProgress is the operator-facing state. DeviceRetiring may
+// remain set after handoff as evidence of permanent device retirement.
+func (s *NATGatewayStatus) RetirementInProgress() bool {
+	return !s.Retired && (s.Retiring || s.DeviceRetiring)
+}
+
 // +kubebuilder:object:root=true
 type NATGatewayList struct {
 	metav1.TypeMeta `json:",inline"`

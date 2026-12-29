@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Called after draft verification, inside the protected release job only.
 set -euo pipefail
+source hack/release-github.sh
 image="docker://ghcr.io/c1emon/external-nat-controller:${TAG:?}"
 local_image=oci-archive:dist/controller-image.oci.tar
 export HELM_REGISTRY_CONFIG="$HOME/.docker/config.json"
@@ -32,10 +33,12 @@ if [[ -f $work/image ]]; then cmp "$work/candidate" "$work/image"; fi
 if [[ -f $work/chart ]]; then check_chart; fi
 
 if [[ ! -f $work/image ]]; then
+    check_release_head
     skopeo copy --all --preserve-digests "$local_image" "$image"
 fi
 skopeo inspect --raw "$image" | cmp - "$work/candidate"
 if [[ ! -f $work/chart ]]; then
+    check_release_head
     helm push "dist/$chart" "$charts"
     check_chart
 fi

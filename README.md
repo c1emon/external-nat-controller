@@ -4,7 +4,7 @@
 
 **首版联合交付 Controller 和单网关 OPNsense 插件。** Controller 使用[统一 Gateway API](docs/gateway-api.md)提交逻辑映射，插件在持续授权下自主跟随接口地址，核对实际转发。三种 NAT 自有资源使用 `external-nat.clemon.icu/v1alpha1`。协作模式消费 LB 提供的 [VIPReservationClaim](docs/claim-design.md)，纯独立模式无需安装 Claim。已完成 [C1 本地验证](docs/acceptance.md#c1-本地结果与-p1-对照)，以及 [C2 隔离业务决策验证](docs/acceptance.md#c2-本地验证结果)。已用[隔离环境验证 C3 静态闭环](docs/acceptance.md#c3-本地验证结果)，并通过了[M2 静态 IPv4 联验](docs/m2.md)。[C4、C5 的恢复和共享端点保护](docs/c4-c5-design.md)已在本地隔离环境验证。[M3 单网关恢复和真实 LB 同址交接](docs/m3.md)已通过 IPv4 TCP 隔离联测，[M5A 最低方案](docs/m5a.md)限定通过，1.0.0 尚未发布。见[首版需求](docs/requirements.md)。
 
-[M4A 整体验收](docs/m4a-acceptance.md)在单网关 OPNsense 隔离场景限定通过，覆盖双栈、多入口和动态地址。[1.0.0 候选源码](docs/acceptance.md#100-候选本地准备)已按限定矩阵配置构建资格，新库默认不授权。M5A 和正式发布尚未完成。OpenWrt、多网关及跨网关交接后置。
+[M4A 整体验收](docs/m4a-acceptance.md)在单网关 OPNsense 隔离场景限定通过，覆盖双栈、多入口和动态地址。[1.0.0 候选源码](docs/acceptance.md#100-候选本地准备)已按限定矩阵配置构建资格，新库默认不授权。M5A 后的修复仍需用新制品复验。OpenWrt、多网关及跨网关交接后置。
 
 ## 阅读入口
 

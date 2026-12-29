@@ -247,6 +247,14 @@ Service、cert-manager 与可选 Claim 权限在此阶段验证模板渲染。�
 - 五项跨仓联测通过，覆盖双栈、Firewall、重绑定、Dynamic 和多入口。设备接口与 PF 使用替身。
 - 离线发布检查、ShellCheck 和 actionlint 通过。用原候选附件验证校验、解压和两种部署的模板渲染。未执行全量集成测试、远程工作流、正式打包或新的实机验收。
 
+### 结构复审后的本地回归
+
+2026-12-29，配对插件 be18bd5。共享 Claim 类型、身份和回执校验，核对独立授权与 Chart 的完整 Claim 规则。CLI 的受限清理读取复用控制器的日志校验。未变更 CRD、Gateway API、Claim 协议或插件数据库格式。
+
+- Go 全仓单测、竞态单测、vet、Controller 和 CLI 构建通过。定向竞态回归 57 项通过，包含本地 envtest 1.37.0、Claim、部署、清理期间 Ready、跨代管理轮、退役回退诊断、冲突和权限拒绝、失租与恢复。未执行全量 integration。
+- [Resume 联测](../internal/controller/resume_php_test.go)在既有五项之外验证真实 PHP 调度与临时 SQLite。模拟 PF 端口偏差，撤单后保留事件，通过 Controller 提交 Resume，等待下一轮读回后确认解除。六项均通过。
+- 插件禁网 PHP 本地回归 109 次、P8C 控制台、VM 服务参数检查、发布脚本离线测试及 actionlint 通过。未执行远程工作流、部署、发布或新的实机验收。
+
 ## 1.0.0 候选本地准备
 
 2026-12-29，配对插件 49b1a8d。当时的 Controller 工作流固定同一提交。两仓保持 Gateway API v1-d2，NAT CRD v1alpha1、LB v0.4.0 Claim 协议和插件 SQLite v11 未变。

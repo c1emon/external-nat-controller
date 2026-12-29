@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
+	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/gateway/gatewaytest"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -23,17 +24,23 @@ func emptyDeviceWithClaims(t *testing.T, claims bool) (*Engine, *api.NATGateway,
 	if claims {
 		mode = "Cooperative"
 	}
-	e := fixtureEngine(t, mode)
-	c, ctx := e.Client, t.Context()
 	d := gatewaytest.New()
 	cfg, auth := gatewaytest.TLS(t, d)
+	e, g := emptyDeviceWithPeer(t, mode, cfg, auth)
+	return e, g, d
+}
+
+func emptyDeviceWithPeer(t *testing.T, mode string, cfg gateway.Config, auth gateway.Credentials) (*Engine, *api.NATGateway) {
+	t.Helper()
+	e := fixtureEngine(t, mode)
+	c, ctx := e.Client, t.Context()
 	g := setupDevice(t, c, cfg, auth)
 	must(t, c.Create(ctx, g))
 	must(t, e.mark(ctx, g, true))
 	identity(g)
 	g.Status.ConfirmedBy = "test"
 	must(t, c.Status().Update(ctx, g))
-	return e, g, d
+	return e, g
 }
 
 func drive(t *testing.T, e *Engine, g *api.NATGateway) {

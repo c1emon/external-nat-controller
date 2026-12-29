@@ -67,7 +67,7 @@ func dualPHP(t *testing.T, mode string) (http.Handler, func(string)) {
 	})
 	var mu sync.Mutex
 	enc, dec := json.NewEncoder(in), json.NewDecoder(out)
-	methods := map[string]string{"capabilities": "GET", "status": "GET", "interfaces": "POST", "observe": "GET", "check": "POST", "apply": "POST"}
+	methods := map[string]string{"capabilities": "GET", "status": "GET", "interfaces": "POST", "observe": "GET", "check": "POST", "apply": "POST", "resume": "POST"}
 	var fixture string
 	setFixture := func(name string) {
 		mu.Lock()

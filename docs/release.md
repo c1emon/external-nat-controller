@@ -46,9 +46,9 @@ PATH="$KREW_ROOT/bin:$PATH" kubectl ext-nat --help
 
 ## 准备草稿
 
-1. 确认仓库为 c1emon/external-nat-controller，默认分支受保护。配置只读 LB 与插件仓库内容的 RELEASE_DEPENDENCIES_TOKEN。固定 LB v0.4.0（9094364）的 config/claims 和相邻 config/examples。当前 PHP 联测固定插件 813431d。工作流执行前须确认该提交已在插件远程仓库可读。准备正式候选前更新为可读取且经过复审的配对提交。插件仓按其独立发布手册生成 pkg 草稿。
+1. 确认仓库为 c1emon/external-nat-controller，默认分支受保护。配置只读 LB 与插件仓库内容的 RELEASE_DEPENDENCIES_TOKEN。固定 LB v0.4.0（9094364）的 config/claims 和相邻 config/examples。当前 PHP 联测固定插件 be18bd5。工作流执行前须确认该提交已在插件远程仓库可读。准备正式候选前更新为可读取且经过复审的配对提交。插件仓按其独立发布手册生成 pkg 草稿。
 2. 预先配置 release 环境的审批人、禁止自审和默认分支限制，确保只有受信发布作业写入两个 GHCR 包，禁止并发人工改写。允许 Actions 对相应包写入。环境名称本身不提供审批。两仓发布作业使用干净、无额外登录行为的交互式 zsh。
-3. 选择 prepare 和 vX.Y.Z 或 vX.Y.Z-rc.N，主版本从 1 开始。测试作业只读，运行单测、竞态检测、vet、envtest 和五项单列 PHP 联测，生成制品。独立草稿作业复验摘要，检查同名标签和 Release，再上传附件。记录运行、提交、草稿数字 ID 和摘要。上传失败时人工检查可能残留的草稿。
+3. 选择 prepare 和 vX.Y.Z 或 vX.Y.Z-rc.N，主版本从 1 开始。测试作业只读，运行单测、竞态检测、vet、[VM 启动参数检查](../deploy/vm/check.sh)、envtest 和六项单列 PHP 联测（含 Resume），生成制品。独立草稿作业复验摘要，检查同名标签和 Release，再上传附件。记录运行、提交、草稿数字 ID 和摘要。上传失败时人工检查可能残留的草稿。
 4. 从草稿下载到空目录，使用独立记录的摘要执行 verify-release.sh，确认内容和同平台两种 CLI 安装。申请 M5A 授权，用同一批候选完成联合验收。替换草稿占位说明，写入插件配对、平台、环境、限制、升级恢复步骤和验收记录。保持默认分支提交不变，若已前进则重新准备并评估复验范围。
 
 ## 经批准后发布

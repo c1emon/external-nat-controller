@@ -2,7 +2,7 @@
 
 [需求总览](requirements.md) · [验收场景](acceptance.md)
 
-**实现范围。** 下文保留完整部署和运维方案。首版仅联合交付单网关 OPNsense 与 Controller，部署方式、主备和 CLI 范围见 [C7.1 交付设计](c7-design.md)。C7.4 已提供[安装、升级与重装流程](install.md)，包括集群内和 VM 配置。当前仅完成本地验证，CLI 留给 C7.5。
+**实现范围。** 下文保留完整部署和运维方案。首版仅联合交付单网关 OPNsense 与 Controller，部署方式、主备和 CLI 范围见 [C7.1 交付设计](c7-design.md)。C7.4 已提供[安装、升级与重装流程](install.md)，包括集群内和 VM 配置。C7.5 已提供[运维 CLI](#管理员操作入口)。当前仅完成本地验证。
 
 ## 控制器部署方式
 
@@ -118,7 +118,23 @@ CRD Schema 处理类型、必填项、枚举、数值和长度约束。简单 CE
 
 **首版运维入口为 `kubectl ext-nat`。** 按 [kubectl 插件命名规则](https://kubernetes.io/docs/tasks/extend-kubectl/kubectl-plugins/#names-with-dashes-and-underscores)，可执行文件名为 `kubectl-ext_nat`。插件使用当前 kubeconfig 和调用者的 Kubernetes 权限。
 
-为 Linux 和 macOS 分别提供 amd64、arm64 预编译的 `kubectl ext-nat` 插件。四个目标平台为 `linux/amd64`、`linux/arm64`、`darwin/amd64` 和 `darwin/arm64`。
+在仓库根目录构建并验证插件发现，无需连接集群。
+
+```sh
+make cli
+export PATH="$PWD/bin:$PATH"
+kubectl ext-nat --help
+```
+
+可使用 `--kubeconfig FILE` 和 `--context NAME` 指定目标。调用者需要有效的 kubeconfig 上下文。运行变更命令前核对当前集群。标准输入和标准错误均为终端时，可阅读目标、事件和影响后输入 `yes` 并回车。其他输入或中断取消确认。多事件时可用 `--incident-id` 选定事件后交互确认。CLI 在交互确认后重读目标并核对展示内容和操作参数。非交互脚本必须显式传入 ID 和 `--yes`。每次提交只创建一份操作，不直接写业务对象或调用网关。
+
+**所需权限**
+
+- 查询只需对应资源的 `get` 或 `list`。Claim 默认按 `system:serviceaccount:external-nat-system:external-nat-controller` 及控制器的归属规则过滤。自定义部署用 `--requester system:serviceaccount:<命名空间>:<名称>` 指定实际请求者。过滤不改变调用者权限。列表一次读取匹配范围，映射较多时优先使用命名空间或名称限定范围。
+- 提交前通过 `SelfSubjectAccessReview` 检查集群级 `natgatewayactions` 的 `create`，默认等待还检查 `get`。实际权限和准入仍由 API Server 执行。网关操作需要读取指定网关，退役还需列出所有命名空间的映射和集群级操作。
+- 清理确认需要读取指定映射和网关。仅在选定入口的公开证据不足或动态地址为空时，按申请 UID 读取单份受限日志，默认控制器命名空间为 `external-nat-system`，可用 `--controller-namespace` 指定。只授权对应 Secret 的 `get`，无需列出 Secret 或读取设备凭据。
+
+发布阶段计划为 Linux 和 macOS 分别提供 amd64、arm64 预编译的 `kubectl ext-nat` 插件。四个目标平台为 `linux/amd64`、`linux/arm64`、`darwin/amd64` 和 `darwin/arm64`。
 
 - **手动安装**时，将对应平台的 `kubectl-ext_nat` 放入 `PATH` 中的目录并赋予执行权限。
 - **通过 Krew 安装**时，下载随版本发布的 [Krew 插件清单](https://krew.sigs.k8s.io/docs/developer-guide/plugin-manifest/) `ext-nat.yaml`，执行 [`kubectl krew install --manifest=ext-nat.yaml`](https://krew.sigs.k8s.io/docs/developer-guide/testing-locally/)。清单按平台指定同版本插件压缩包的下载地址、SHA-256 校验值和可执行文件路径。首版无需提交到 Krew 官方索引。
@@ -157,9 +173,9 @@ kubectl ext-nat action describe resume-edge-abc12
 
 ### 地址组与映射查询
 
-**M4A.5e 当前入口**　管理员读取 `NATGateway.status.interfaces`。与 Controller 同版安装更新后的 NATGateway CRD。接口诊断按逻辑接口和地址族列出状态、地址、类别、原因和观察时间。观测不完整时旧值标为 `stale`，不参与计算。完整枚举中消失的组合不再展示。诊断列表序列化超过 256 KiB 时整份省略，条件 `InterfaceStatusComplete=False`，原因 `StatusCapacityExceeded`。业务侧只使用本声明的 observe 结果。以下 CLI 为目标用法。
+**M4A.5e 当前入口**　管理员读取 `NATGateway.status.interfaces`。与 Controller 同版安装更新后的 NATGateway CRD。接口诊断按逻辑接口和地址族列出状态、地址、类别、原因和观察时间。观测不完整时旧值标为 `stale`，不参与计算。完整枚举中消失的组合不再展示。诊断列表序列化超过 256 KiB 时整份省略，条件 `InterfaceStatusComplete=False`，原因 `StatusCapacityExceeded`。业务侧只使用本声明的 observe 结果。下列查询只使用已有状态。
 
-**网关管理员**通过 gateway describe 查看获准接口及各族当前可用地址、等待稳定的候选、类别、原因和观察时间，未申请时亦可查看。按组展示模式、默认组、能力、接入确认、占用与两项额度、有效引用、冻结和未清责任。未知用过期标记保留上次结果。只展示规范化信息。
+**网关管理员**通过 gateway describe 查看获准接口及各族当前可用地址、等待稳定的候选、类别、原因和观察时间，未申请时亦可查看。展示地址组配置、能力、接入确认、网关额度、冻结范围、退避与未决轮次。当前网关 API 未单列每组实际占用、有效引用、全部未清责任、本地紧急停用状态或最近完整核对时间。请按需结合映射、操作和插件状态核实，不能从条件变化时间推断最近核对时间。
 
 **业务用户**只读 `NATMapping`。控制器仅向其 `status` 同步当前申请获准查看的组名、地址族、静态或动态模式、实际入口、相关等待或失败原因（含稳定、冻结及能力状态）、[四项条件](gateway-adapter-design.md#逐入口分层状态)和逐入口时间。不披露其他组、其他申请、管理端点、设备对象、内部规则或映射 Secret 内容。逐项遵守[授权与披露限制](api.md#授权规则)。
 
@@ -191,7 +207,7 @@ vpn-public   edge      vpn       0/0         1         Pending          -
 
 查询直接读取已有资源及其 `status`，不创建操作资源，不要求调用者具备提交恢复请求的权限，也不读取设备凭据或映射 Secret。详情应能查看网关暂停原因、映射逐项结果和操作执行结果。
 
-两种网关的 `gateway describe` 从网关状态展示兼容性、可用能力、本地停用、暂停事件、额度占用、异常及最近完整核对。业务查询只展示相关入口的脱敏结果。状态可能因控制器失联而滞后，最后访问时间不触发清理。
+`gateway describe` 按已有条件和事件提供排障建议。状态过期时查询不能作为操作许可。业务查询只展示相关入口的脱敏结果。状态可能因控制器失联而滞后，最后访问时间不触发清理。
 
 ## OPNsense 插件安装与维护
 
@@ -376,7 +392,7 @@ spec:
 
 ### 确认旧映射已清理
 
-完成必要的[旧主隔离](#旧主隔离与未决操作)后，管理员用 `kubectl ext-nat mapping describe web-public -n network-system` 查看旧入口、网关、申请 UID、入口 ID 和当前异常 ID，在网关侧逐项核实运行规则、持久化配置、未决提交、回滚及迟到写入，确认满足[清理判据](lifecycle.md#清理完成判据)。旧项因撤权不可见，或需要核实[空地址组的原生规则](api.md#管理员操作资源)时，有权限的管理员按申请 UID 读取控制器命名空间的[映射 Secret](lifecycle.md#设备状态持久化)。仅在执行清理确认需要补齐受限详情时，CLI 使用调用者权限读取指定记录，无法核实时拒绝提交。普通状态查询不读该记录。若 Secret 已丢失，先[核实并恢复能定位的旧责任](lifecycle.md#映射-secret-缺失或损坏)，禁止仅凭当前声明提交确认。以下命令和字段为候选约定。交互模式用 `--entry` 指定单条入口，CLI 展示完整目标和异常供确认。
+完成必要的[旧主隔离](#旧主隔离与未决操作)后，管理员用 `kubectl ext-nat mapping describe web-public -n network-system` 查看旧入口、网关、申请 UID、入口 ID 和当前异常 ID，在网关侧逐项核实运行规则、持久化配置、未决提交、回滚及迟到写入，确认满足[清理判据](lifecycle.md#清理完成判据)。旧项因撤权不可见，或需要核实[空地址组的原生规则](api.md#管理员操作资源)时，有权限的管理员按申请 UID 读取控制器命名空间的[映射 Secret](lifecycle.md#设备状态持久化)。仅在执行清理确认需要补齐受限详情时，CLI 使用调用者权限读取指定记录，无法核实时拒绝提交。普通状态查询不读该记录。若 Secret 已丢失，先[核实并恢复能定位的旧责任](lifecycle.md#映射-secret-缺失或损坏)，禁止仅凭当前声明提交确认。交互模式用 `--entry` 指定单条入口，CLI 展示完整目标和异常供确认。
 
 ```sh
 kubectl ext-nat mapping confirm-cleanup web-public -n network-system --entry entry-01
@@ -424,10 +440,10 @@ entry-02  incident-102  已拒绝，异常已过期
 
 已生效但结果尚未写回的操作，接管后按原依据补写，不重复执行。执行结果未知时保持 `Running` 并报告原因。全部条目都有结果后，按[操作状态](api.md#操作状态)持久化 `phase: Completed`、最终 `result` 和 `finishedAt`。详见[操作结果回写](implementation-notes.md#操作结果回写)。
 
-**CLI 默认同步等待执行结果。** 提交成功后输出 `NATGatewayAction` 名称，等待控制器回写最终结果。操作全部成功时以零退出码返回，失败或部分成功时显示失败项及原因并以非零退出码返回。
+**CLI 默认同步等待执行结果。** 提交成功后向标准错误输出 `NATGatewayAction` 名称，等待控制器回写最终结果。操作全部成功时以零退出码返回，失败或部分成功时显示失败项及原因并以非零退出码返回。
 
-- `--wait=false` 仅提交请求并返回操作名称。此时退出码为零只表示提交成功，执行结果以对应 `NATGatewayAction.status` 为准。
-- `--timeout` 限制 CLI 等待执行结果的时长。超时后 CLI 以非零退出码退出，说明结果尚未确认并显示操作名称。超时或 CLI 断开都不会取消已提交的操作。管理员可以用 `kubectl get natgatewayaction <名称> -o yaml` 查询原操作，无需重新提交。
+- `--wait=false` 提交成功后标准输出只返回操作名称，JSON 和 YAML 返回仅含 `name` 的对象。此时退出码为零只表示提交成功，执行结果以对应 `NATGatewayAction.status` 为准。
+- `--timeout` 限制提交后等待结果的时长，默认 `2m`。创建请求回复不明时也会给出预先生成的唯一操作名，先使用相同集群上下文执行 `kubectl ext-nat action describe <名称>` 核实。超时后 CLI 以非零退出码退出，说明结果尚未确认并显示操作名称。超时或 CLI 断开都不会取消已提交的操作。管理员可以用 `kubectl get natgatewayaction <名称> -o yaml` 查询原操作，无需重新提交。
 
 **已结束的 `NATGatewayAction` 默认保留 7 天，保留时长由管理员通过 ConfigMap 配置。** 成功、部分成功和失败的操作均从控制器记录的执行结束时间起算，保留期满后由控制器自动删除操作资源。等待中、执行中或无法确认结束时间的操作不参与自动清理。清理历史记录不改变网关和映射的当前状态。
 

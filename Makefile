@@ -9,9 +9,12 @@ export NAT_NAMESPACE ?= external-nat-system
 export MANIFEST_DIR ?= bin/manifests
 export VALUES
 
-.PHONY: build linux image manifests generate test integration
+.PHONY: build cli linux image manifests generate test integration
 build:
 	go build -o bin/controller ./cmd/controller
+
+cli:
+	go build -trimpath -o bin/kubectl-ext_nat ./cmd/kubectl-ext_nat
 
 linux:
 	@case "$$ARCH" in amd64|arm64) ;; *) echo "ARCH must be amd64 or arm64" >&2; exit 1;; esac

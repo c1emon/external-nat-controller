@@ -70,7 +70,7 @@ OPNsense 首版面向经验证的 26.7 Community Edition 补丁版本。网关�
 
 ## 本地开发
 
-使用 Go 1.27.5。运行 `make build` 构建 Manager 入口，`make generate` 生成 API 代码和 CRD，`make test` 运行单元测试，`make integration` 用 setup-envtest 获取 Kubernetes 1.37.0 并启动隔离测试。首次运行需要下载依赖。协作集成测试默认从同级 incus-lb-controller 仓库读取配置，其他布局可设 `LB_CLAIMS_DIR` 为该仓库 `config/claims` 的绝对路径，并保留相邻的 `config/examples`。单仓构建、单元测试与纯独立用例不需要这些材料。测试不使用现有集群。
+使用 Go 1.27.5。运行 `make build` 构建 Manager 入口，`make cli` 构建[运维插件](docs/operations.md#管理员操作入口)，`make generate` 生成 API 代码和 CRD，`make test` 运行单元测试，`make integration` 用 setup-envtest 获取 Kubernetes 1.37.0 并启动隔离测试。首次运行需要下载依赖。协作集成测试默认从同级 incus-lb-controller 仓库读取配置，其他布局可设 `LB_CLAIMS_DIR` 为该仓库 `config/claims` 的绝对路径，并保留相邻的 `config/examples`。单仓构建、单元测试与纯独立用例不需要这些材料。测试不使用现有集群。
 
 如已安装 1.37.0 的 envtest 程序，将 `KUBEBUILDER_ASSETS` 设为包含 kube-apiserver、etcd 和 kubectl 的目录，`make integration` 会直接使用该目录。测试在隔离 API Server 注册 `/validate` Webhook，并使用合成凭据和本地 TLS 替身。
 

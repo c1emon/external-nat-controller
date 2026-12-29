@@ -24,7 +24,14 @@ func (s VIPReservationClaimSpec) validTarget() bool {
 }
 
 func (e *Engine) ownsClaim(x *VIPReservationClaim) bool {
-	if x == nil || !e.ClaimAccess || !e.validController() || x.Spec.Requester != e.Controller || !x.Spec.validTarget() ||
+	return e.ClaimAccess && ClaimBelongsTo(x, e.Controller)
+}
+
+// ClaimBelongsTo checks a stored claim's identity without granting access
+// or interpreting the load balancer's receipt.
+func ClaimBelongsTo(x *VIPReservationClaim, requester string) bool {
+	s := Store{Controller: requester}
+	if x == nil || !s.validController() || x.Spec.Requester != requester || !x.Spec.validTarget() ||
 		x.UID == "" || x.Generation < 1 || x.Annotations[termKey] == "" || x.Annotations[purpose] == "" {
 		return false
 	}

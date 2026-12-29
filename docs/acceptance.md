@@ -200,6 +200,15 @@ Service、cert-manager 与可选 Claim 权限在此阶段验证模板渲染。�
 - 构建 Linux amd64 和 arm64 静态程序。仅在本地 Linux arm64 容器验证镜像入口、UID/GID 65532、CA 包和断网只读条件下的帮助命令。VM 单元通过本地参数检查和临时根目录下的 systemd-analyze 静态检查，未引导 VM。
 - 未执行全量 integration、实际部署、私钥分发、CA 外部连接或实机验证。双架构发行制品及真实安装、升级和恢复仍待后续验收。
 
+## C7.5 本地验证结果
+
+[运维 CLI](operations.md#管理员操作入口)使用当前调用者权限。使用 Go 1.27.5、本机 kubectl 和隔离 Kubernetes 1.37.0 envtest，Claim CRD 来自同级 LB 仓库 `ac1a564`。
+
+- 本机通过 `make cli` 构建，核对 `kubectl ext-nat --help` 插件发现。交叉构建 Linux 和 macOS 各 amd64、arm64，检查二进制类型。仅运行本机平台程序。
+- 单测覆盖四类投影视图、映射展开、过期代次与撤权、删除中可见的清理记录、Claim 归属、脱敏、各操作类型和范围、受限记录、确认取消与重读、异步名称、部分成功、丢失回复和同名替换。交互中断通过管道和上下文取消模拟。
+- `TestCLIActionAfterTimeout` 在隔离 API Server 上运行插件子进程。只获指定映射读取权限的身份可查询详情，不能列出 Claim 或提交冻结。过期 ID 不提交。有效请求超时后仅保留一个操作，测试直接调用控制器实际操作处理函数完成冻结，重启 CLI 按原名称查询得到 Succeeded。未启动完整管理器或调用设备。
+- Go 单测、竞态单测、vet、构建及定向竞态集成回归通过。覆盖上述 CLI 路径、清理确认和撤权、清理保护、暂停退役、Claim 身份与准入权限。未执行全量 integration、Krew 发行安装、真实终端信号或实机联合验收。
+
 ## 目标网关接入
 
 

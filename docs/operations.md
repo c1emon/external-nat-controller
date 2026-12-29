@@ -2,13 +2,13 @@
 
 [需求总览](requirements.md) · [验收场景](acceptance.md)
 
-**实现范围。** 下文描述首版目标。当前仓库提供三个 NAT CRD 和可选的 Claim 消费者授权示例，完整 Chart、运维 CLI 及其查询字段尚未交付。当前接入步骤见[访问与初始化](#claim-访问与初始化)，隔离验证见[验收记录](acceptance.md#claim-隔离验证结果)。
+**实现范围。** 下文保留完整部署和运维方案。首版仅联合交付单网关 OPNsense 与 Controller，部署方式、主备和 CLI 范围以 [C7 定稿](../ROADMAP.md)为准。当前仓库提供三个 NAT CRD 和可选的 Claim 消费者授权示例，完整 Chart、运维 CLI 及其查询字段尚未交付。当前接入步骤见[访问与初始化](#claim-访问与初始化)，隔离验证见[验收记录](acceptance.md#claim-隔离验证结果)。
 
 ## 控制器部署方式
 
-**默认在集群内以 Deployment 运行，也支持在集群外的独立 VM 上运行。** 两种方式共用同一控制器程序和映射管理逻辑。
+**候选方式为集群内 Deployment 和集群外独立 VM。** 两种方式共用同一控制器程序和映射管理逻辑。
 
-首版控制器镜像和 VM 二进制均支持 `linux/amd64` 和 `linux/arm64`。每次发布为这两种架构提供同一版本标签的多架构镜像，并按架构分别提供 VM 二进制。
+控制器镜像和 VM 二进制的目标架构均为 `linux/amd64` 和 `linux/arm64`。若交付集群内部署，提供同一版本标签的多架构镜像。若交付 VM 部署，按架构分别提供二进制。
 
 | 部署位置 | 连接 Kubernetes 的方式 | 控制器命名空间 |
 | --- | --- | --- |
@@ -19,7 +19,7 @@
 
 ## 集群内安装与发布
 
-**首版同时提供 Helm Chart 和原生 Kubernetes YAML。** 仓库只维护一套 Chart 模板。每次发布从同版本 Chart 按默认配置渲染原生 YAML，供 `kubectl apply` 或 GitOps 使用。需要自定义配置时，可通过 Helm values 调整。
+**集群内部署方案包含 Helm Chart 和原生 Kubernetes YAML。** 仓库只维护一套 Chart 模板。每次发布从同版本 Chart 按默认配置渲染原生 YAML，供 `kubectl apply` 或 GitOps 使用。需要自定义配置时，可通过 Helm values 调整。
 
 按[新版接入设计](claim-design.md)，主 Chart 的 `crds/` 目录统一维护 `NATGateway`、`NATMapping` 和 `NATGatewayAction` 三个自有 CRD。每次发布从该目录生成独立的 `crds.yaml`。RBAC、策略 ConfigMap、Deployment、准入 Service 和 `ValidatingWebhookConfiguration` 由 Chart 模板渲染。协作所需的 Claim CRD、准入策略和 Binding 由 LB 提供，集群管理员统一维护。先完成[切换核查](claim-design.md#切换与待协调)，NAT 不覆盖或卸载共享资源。
 
@@ -29,7 +29,7 @@
 
 ## 集群外 VM 安装与运行
 
-首版为集群外 VM 提供以下内容。
+若交付集群外 VM 部署，提供以下内容。
 
 - 控制器二进制。
 - 配置示例，演示如何指定 kubeconfig 文件路径和目标集群中的控制器命名空间。实际凭据由管理员提供。
@@ -80,14 +80,14 @@ CRD Schema 处理类型、必填项、枚举、数值和长度约束。简单 CE
 
 ## 管理员操作入口
 
-**首版运维入口为 `kubectl ext-nat`。** 按 [kubectl 插件命名规则](https://kubernetes.io/docs/tasks/extend-kubectl/kubectl-plugins/#names-with-dashes-and-underscores)，可执行文件名为 `kubectl-ext_nat`。插件使用当前 kubeconfig 和调用者的 Kubernetes 权限。
+**候选运维入口为 `kubectl ext-nat`。** 按 [kubectl 插件命名规则](https://kubernetes.io/docs/tasks/extend-kubectl/kubectl-plugins/#names-with-dashes-and-underscores)，可执行文件名为 `kubectl-ext_nat`。插件使用当前 kubeconfig 和调用者的 Kubernetes 权限。
 
-每次发布为 Linux 和 macOS 分别提供 amd64、arm64 预编译的 `kubectl ext-nat` 插件。四个目标平台为 `linux/amd64`、`linux/arm64`、`darwin/amd64` 和 `darwin/arm64`。
+若选择完整 CLI 交付方案，为 Linux 和 macOS 分别提供 amd64、arm64 预编译的 `kubectl ext-nat` 插件。四个目标平台为 `linux/amd64`、`linux/arm64`、`darwin/amd64` 和 `darwin/arm64`。
 
 - **手动安装**时，将对应平台的 `kubectl-ext_nat` 放入 `PATH` 中的目录并赋予执行权限。
 - **通过 Krew 安装**时，下载随版本发布的 [Krew 插件清单](https://krew.sigs.k8s.io/docs/developer-guide/plugin-manifest/) `ext-nat.yaml`，执行 [`kubectl krew install --manifest=ext-nat.yaml`](https://krew.sigs.k8s.io/docs/developer-guide/testing-locally/)。清单按平台指定同版本插件压缩包的下载地址、SHA-256 校验值和可执行文件路径。首版无需提交到 Krew 官方索引。
 
-首版支持许可网关接入、冻结和解冻新增业务映射、网关恢复、显式退役、旧主隔离确认、[旧映射清理确认](lifecycle.md#设备状态持久化)和以下基础状态查询。主动探测、配置诊断等功能留待后续评估。
+CLI 候选功能包括许可网关接入、冻结和解冻新增业务映射、网关恢复、显式退役、旧主隔离确认、[旧映射清理确认](lifecycle.md#设备状态持久化)和以下基础状态查询。主动探测、配置诊断等功能留待后续评估。
 
 ```sh
 kubectl ext-nat gateway list
@@ -170,7 +170,7 @@ vpn-public   edge      vpn       0/0         1         Pending          -
 
 1. 验证部署来源到 HTTPS 接口的路由、TLS 身份、专用凭据权限和 VIP 路由。核实受管范围独占、管理服务和预留占用、管理员拒绝顺序、共享提交及其他写入方的协调。记录只读接口能看到的范围及权限风险。
 2. 对启用的地址族、模式、协议和端口组合进行代表性验证。比较保存、提交、持久化和运行效果，覆盖固定端口冲突、撤销、重载和迟到执行。确认 IPv6 转换没有额外开放直连。分别验证新流关闭及旧 TCP、UDP 会话在端点复用时的风险。网关自行管理连接状态，管理员无法接受残留风险时不开放该范围。
-3. 在本地验证 OPNsense 独立 Anchor 和 OpenWrt 插件各自的应用、恢复与运行核对。按启用范围核实同端口不同地址隔离、共享入口独立撤销、动态空集预建、换址及未批准地址无提前曝光。设备管理员只在本地启用已验证组合。
+3. 在本地验证 OPNsense 独立 Anchor 的应用、恢复与运行核对。按启用范围核实同端口不同地址隔离、共享入口独立撤销、动态空集预建、换址及未批准地址无提前曝光。设备管理员只在本地启用已验证组合。
 
 ## 网关暂停与退避
 

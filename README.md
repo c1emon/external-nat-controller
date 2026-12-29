@@ -2,9 +2,9 @@
 
 让 Kubernetes 应用通过 `NATMapping` 自定义资源引用已有的 `LoadBalancer` Service，申请公网入口。多个服务可以共用一个公网 IPv4 地址，各自申请需要的 TCP 或 UDP 端口。平台管理员在 `NATGateway` 上按目标 VIP 网段配置 IPv6 防火墙放行或 DNAT。目标 IPv6 地址未匹配任何规则时，控制器报错并拒绝该项申请。
 
-**首版的 OPNsense 和 OpenWrt 均须安装网关插件。** Controller 使用[统一 Gateway API](docs/gateway-api.md)提交逻辑映射，插件在持续授权下自主跟随接口地址，核对实际转发。三种 NAT 自有资源使用 `external-nat.clemon.icu/v1alpha1`。协作模式消费 LB 提供的 [VIPReservationClaim](docs/claim-design.md)，纯独立模式无需安装 Claim。已完成 [C1 本地验证](docs/acceptance.md#c1-本地结果与-p1-对照)，以及 [C2 隔离业务决策验证](docs/acceptance.md#c2-本地验证结果)。已用[隔离环境验证 C3 静态闭环](docs/acceptance.md#c3-本地验证结果)，并通过了[M2 静态 IPv4 联验](docs/m2.md)。[C4、C5 的恢复和共享端点保护](docs/c4-c5-design.md)已在本地隔离环境验证。[M3 单网关恢复和真实 LB 同址交接](docs/m3.md)已通过 IPv4 TCP 隔离联测，尚无可部署版本。见[首版需求](docs/requirements.md)。
+**首版联合交付 Controller 和单网关 OPNsense 插件。** Controller 使用[统一 Gateway API](docs/gateway-api.md)提交逻辑映射，插件在持续授权下自主跟随接口地址，核对实际转发。三种 NAT 自有资源使用 `external-nat.clemon.icu/v1alpha1`。协作模式消费 LB 提供的 [VIPReservationClaim](docs/claim-design.md)，纯独立模式无需安装 Claim。已完成 [C1 本地验证](docs/acceptance.md#c1-本地结果与-p1-对照)，以及 [C2 隔离业务决策验证](docs/acceptance.md#c2-本地验证结果)。已用[隔离环境验证 C3 静态闭环](docs/acceptance.md#c3-本地验证结果)，并通过了[M2 静态 IPv4 联验](docs/m2.md)。[C4、C5 的恢复和共享端点保护](docs/c4-c5-design.md)已在本地隔离环境验证。[M3 单网关恢复和真实 LB 同址交接](docs/m3.md)已通过 IPv4 TCP 隔离联测，尚无可部署版本。见[首版需求](docs/requirements.md)。
 
-[M4A 整体验收](docs/m4a-acceptance.md)在单网关 OPNsense 隔离场景限定通过，覆盖双栈、多入口和动态地址。默认设备资格仍关闭，OpenWrt 与发布验收尚未完成。
+[M4A 整体验收](docs/m4a-acceptance.md)在单网关 OPNsense 隔离场景限定通过，覆盖双栈、多入口和动态地址。默认设备资格仍关闭，正式发布尚未验收。OpenWrt、多网关及跨网关交接后置。
 
 ## 阅读入口
 
@@ -57,9 +57,9 @@
 
 ## 首版交付计划
 
-默认在集群内以 Deployment 运行，也支持集群外 VM。默认单副本，按需用 Kubernetes Lease 选主。计划提供 Helm Chart、原生 YAML、独立 CRD 清单、Linux 控制器、Linux 和 macOS 的 `kubectl ext-nat` 插件、状态查询及监控指标。安装方式、架构和管理命令见[部署与运维](docs/operations.md)。
+C7 将确定首版采用的部署方式、主备支持范围及 CLI 交付清单。候选部署包括集群内 Deployment 和集群外 VM，候选交付物包括 Helm Chart、原生 YAML、独立 CRD 清单、Linux 控制器、Linux 和 macOS 的 `kubectl ext-nat` 插件、状态查询及监控指标。安装方式、架构和管理命令见[部署与运维](docs/operations.md)。
 
-OPNsense 首版面向经验证的 26.7 Community Edition 补丁版本。网关插件由管理员[单独安装和升级](docs/operations.md#opnsense-插件安装与维护)，与 `kubectl ext-nat` 命令行插件分别交付。OPNsense 仅使用精确地址匹配，不自动回退到普通防火墙 API。
+OPNsense 首版面向经验证的 26.7 Community Edition 补丁版本。网关插件由管理员[单独安装和升级](docs/operations.md#opnsense-插件安装与维护)，与控制器运维 CLI 分开管理。OPNsense 仅使用精确地址匹配，不自动回退到普通防火墙 API。
 
 ## 验证与历史资料
 

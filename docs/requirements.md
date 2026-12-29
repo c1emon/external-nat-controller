@@ -1,8 +1,10 @@
 # External NAT Controller 首版需求基线
 
-**2026-12-26 修订。** 首版统一采用网关插件。Controller 负责业务决策，插件负责持续执行。两端遵循 [Gateway API v1-d2](gateway-api.md) 及[同版样例](../contracts/gateway/v1/examples/README.md)。
+**2026-12-29 修订。** 首版统一采用网关插件。Controller 负责业务决策，插件负责持续执行。两端遵循 [Gateway API v1-d2](gateway-api.md) 及[同版样例](../contracts/gateway/v1/examples/README.md)。
 
 ## 基线范围
+
+首版按[联合验收节点](../ROADMAP.md#联合验收节点)限定为单网关 OPNsense 与 Controller。多网关、跨网关交接及 OpenWrt 留作后续扩展。部署方式、主备与 CLI 的首版范围由 C7 定稿。下文及关联文档保留扩展场景的行为约束。
 
 - 本文及[资源与策略](api.md)、[公网地址组](external-addresses.md)、[映射生命周期](lifecycle.md)、[端点保留](vip-reservation.md)、[网关适配与入口状态](gateway-adapter-design.md)、[OPNsense 插件接入契约](opnsense.md)和[部署与运维](operations.md)共同规定首版功能、对外行为、职责边界和交付范围。
 - [验收场景](acceptance.md)规定核心验收、代表性异常和扩展回归。实际网关须按接入范围确认，[隔离实验](gateway-api-validation.md)只记录已有证据。
@@ -38,7 +40,7 @@
 4. 每份申请仅一份[映射 Secret](lifecycle.md#设备状态持久化)，先登记身份、保护和未决风险，重启或切主先核清。默认每 30 秒轻查插件变化，每 5 分钟完整核对，声明及依赖变化即时排队。所有调用均受[兼容性和权限](gateway-api.md#兼容性与操作范围)及[退避范围](gateway-api.md#错误与退避)限制。控制器限制每份申请的逻辑条数，插件分别限制网关逻辑和实际数量。
 5. 按入口报告 `Eligible`、`ConfigSynced`、`Applied`、`RuntimeVerified` 及最近成功核对和确认提交时间。状态不按时间自动失效，遵守[披露限制](api.md#授权规则)。详见[分层状态](gateway-adapter-design.md#逐入口分层状态)。
 6. 运维人员通过 [kubectl ext-nat](operations.md#管理员操作入口) 查询或提交管理操作。控制器核对范围、执行并记录结果。集群内部署和 VM 部署遵循同一契约。支持按网关、地址组或 Firewall [冻结新增业务映射](operations.md#冻结和解除冻结)，已有合法映射可跟随动态公网地址变化。
-7. OPNsense 与 OpenWrt 均由独立插件执行规则操作和本地核实。控制器只接统一协议，无厂商防火墙直连、旁路或外置代理。持久接纳后持续授权，无租约。离线期间插件可首次开放、增删地址、换址、恢复及普通重试，不得新建业务或扩大逻辑授权。撤权未送达前可能继续开放，紧急时由管理员本地停用或隔离。无地址时也保护原端点，核清删除及所有责任后才交接释放。
+7. OPNsense 由独立插件执行规则操作和本地核实。控制器只接统一协议，无厂商防火墙直连、旁路或外置代理。持久接纳后持续授权，无租约。离线期间插件可首次开放、增删地址、换址、恢复及普通重试，不得新建业务或扩大逻辑授权。撤权未送达前可能继续开放，紧急时由管理员本地停用或隔离。无地址时也保护原端点，核清删除及所有责任后才交接释放。
 
 ## 职责边界
 
@@ -81,7 +83,7 @@
 
 管理员可与控制器共用设备，但须独占预留受管范围并协调共享提交。管理员负责固件或网络变化后的隔离和复验、不可见占用、已有连接及永久丢失集群时的处置。不能保证发现不可见的并发修改、运行规则单独漂移或设备错误报告成功。实际公网可达性由部署方验证。
 
-OPNsense 仅支持通过验证的 26.7 Community Edition 补丁版本。OpenWrt 插件须独立验证。网关管理员手动安装升级，按[接入要求](operations.md#接入验证)核实设备和链路，多入口默认关闭，验证后在插件本地启用。[历史实验](gateway-api-validation.md)和[Anchor 原型](opnsense-firewall-hooks.md)不代表正式插件联动验收。VyOS 仅作对照。
+OPNsense 仅支持通过验证的 26.7 Community Edition 补丁版本。后续 OpenWrt 插件须独立验证。网关管理员手动安装升级，按[接入要求](operations.md#接入验证)核实设备和链路，多入口默认关闭，验证后在插件本地启用。[历史实验](gateway-api-validation.md)和[Anchor 原型](opnsense-firewall-hooks.md)不代表正式插件联动验收。VyOS 仅作对照。
 
 不包含动态分配公网端口、多 WAN、非 Kubernetes 来源、控制器运行时动态加载插件、通用防火墙管理或同一受管范围多方写入。OPNsense 不回退到普通防火墙 API 或全局提交。[PCP 协议](pcp.md)、[Debian 实验](pcp-lab.md)和[OPNsense PCP 验证](pcp-opnsense-validation.md)仅作后续研究参考，不作为首版依赖或自动回退。
 

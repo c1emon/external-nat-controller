@@ -14,7 +14,7 @@
 
 ## Controller 开发阶段
 
-按以下顺序组织工作。各阶段用本仓测试或替身验证交付结果，联合验收另记。C1 已完成[本地验证](docs/acceptance.md#c1-本地结果与-p1-对照)，C2 已完成[隔离决策验证](docs/acceptance.md#c2-本地验证结果)，C3 已完成[隔离静态闭环验证](docs/acceptance.md#c3-本地验证结果)，[C4、C5 方案与分步验收](docs/c4-c5-design.md)已完成本地验证，C6 已完成 [M4A 的 OPNsense 联合验收](docs/m4a-acceptance.md)，跨平台能力留给 M4B，C7.1 已完成设计审查，C7.2 已实现[正式入口与主备运行](docs/operations.md#c72-启动参数)，C7.3 已完成[准入、权限和证书本地验证](docs/acceptance.md#c73-本地验证结果)，C7.4 已完成[安装与升级本地验证](docs/acceptance.md#c74-本地验证结果)，C7.5 已完成[运维 CLI 本地验证](docs/acceptance.md#c75-本地验证结果)，C7.6 已完成[可观测性本地验证](docs/acceptance.md#c76-本地验证结果)，C7.7 已完成[制品与发布流程本地准备](docs/release.md)，C7.8 已完成[独立复审与本地回归](docs/acceptance.md#c78-本地验证结果)。[M5A 交接](docs/c7-design.md#c78-独立复审与交接)已完成[候选源码与本地制品检查](docs/acceptance.md#100-候选本地准备)，实际 pkg 构建和联合验收仍待授权。
+按以下顺序组织工作。各阶段用本仓测试或替身验证交付结果，联合验收另记。C1 已完成[本地验证](docs/acceptance.md#c1-本地结果与-p1-对照)，C2 已完成[隔离决策验证](docs/acceptance.md#c2-本地验证结果)，C3 已完成[隔离静态闭环验证](docs/acceptance.md#c3-本地验证结果)，[C4、C5 方案与分步验收](docs/c4-c5-design.md)已完成本地验证，C6 已完成 [M4A 的 OPNsense 联合验收](docs/m4a-acceptance.md)，跨平台能力留给 M4B，C7.1 已完成设计审查，C7.2 已实现[正式入口与主备运行](docs/operations.md#c72-启动参数)，C7.3 已完成[准入、权限和证书本地验证](docs/acceptance.md#c73-本地验证结果)，C7.4 已完成[安装与升级本地验证](docs/acceptance.md#c74-本地验证结果)，C7.5 已完成[运维 CLI 本地验证](docs/acceptance.md#c75-本地验证结果)，C7.6 已完成[可观测性本地验证](docs/acceptance.md#c76-本地验证结果)，C7.7 已完成[制品与发布流程本地准备](docs/release.md)，C7.8 已完成[独立复审与本地回归](docs/acceptance.md#c78-本地验证结果)。[M5A 交接](docs/c7-design.md#c78-独立复审与交接)已完成[候选源码与本地制品检查](docs/acceptance.md#100-候选本地准备)，已完成[实际 pkg 构建与最低方案联合验收](docs/m5a.md)。
 
 | 阶段 | 开发内容 | 本仓完成判据 |
 | --- | --- | --- |
@@ -87,7 +87,7 @@ C1 限本地单元测试、隔离 envtest 和测试替身。业务调谐、实�
 | M4B 跨平台（暂缓） | C6 | OpenWrt 独立插件 | 同一客户端与样例在两平台得出一致业务结论 |
 | M5A 首版联合验收 | C7 | OPNsense P7、P8 | 单网关下分别验证集群内与 VM 安装、主备接管、维护、升级和退役 |
 
-表中列出各节点新增的开发前置，沿用前序成果。M1 通过后验 M2，M2 通过后验 M3。M5A 沿用 M3、M4A 单网关范围，不依赖 M4B。M1 静态分测与 M2 隔离联验已通过，M3 已覆盖单网关 IPv4 TCP 恢复与同址交接，M4A 在单网关隔离范围限定通过，M4B 与 M5A 尚未验收。
+表中列出各节点新增的开发前置，沿用前序成果。M1 通过后验 M2，M2 通过后验 M3。M5A 沿用 M3、M4A 单网关范围，不依赖 M4B。M1 静态分测与 M2 隔离联验已通过，M3 已覆盖单网关 IPv4 TCP 恢复与同址交接，M4A 在单网关隔离范围限定通过，[M5A 最低方案](docs/m5a.md)限定通过。M4B 尚未验收。
 
 ## M1 先验证两端契约
 

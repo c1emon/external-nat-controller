@@ -235,6 +235,10 @@ Service、cert-manager 与可选 Claim 权限在此阶段验证模板渲染。�
 - 插件 b86781f 的禁网 PHP 回归 106 次、模拟浏览器 47 项通过。双栈、Firewall、重绑定、Dynamic 和多入口五项跨仓联测全部通过。测试范围提示与设备资格分离，默认 0.10.0 仍为 Unsupported。合格构建、PF 和管理页面均使用本地替身。
 - 未新增真实平台覆盖，未运行 FreeBSD 正式构建、远程工作流、M5A 或正式发布。接续条件见[交接说明](c7-design.md#c78-独立复审与交接)。
 
+## M5A 隔离验收
+
+[单网关最低方案限定通过](m5a.md)。以下本地结果保留原阶段边界。
+
 ## 1.0.0 候选本地准备
 
 2026-12-29，配对插件 49b1a8d。Controller 工作流固定同一提交。两仓保持 Gateway API v1-d2，NAT CRD v1alpha1、LB v0.4.0 Claim 协议和插件 SQLite v11 未变。

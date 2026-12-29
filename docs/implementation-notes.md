@@ -6,7 +6,7 @@
 
 ## C1 工程基线
 
-采用 Go 和 controller-runtime，手动组织工程，用 controller-gen 生成代码和 CRD，不引入完整 Kubebuilder 脚手架。Kubernetes 1.37 是本地开发基线。本地固定为 Go 1.27.5、controller-runtime v0.25.3、Kubernetes Go 模块 v0.37.0、envtest 1.37.0。Makefile 固定 controller-gen v0.23.0 和 setup-envtest v0.25.3，C7 根据实测公布支持范围。
+采用 Go 和 controller-runtime，手动组织工程，用 controller-gen 生成代码和 CRD，不引入完整 Kubebuilder 脚手架。Kubernetes 1.37 是本地开发基线。本地固定为 Go 1.27.5、controller-runtime v0.25.3、Kubernetes Go 模块 v0.37.0、envtest 1.37.0。Makefile 固定 controller-gen v0.23.0 和 setup-envtest v0.25.4-0.20261123171039-055e78270477，C7 根据实测公布支持范围。
 
 C1 历史基线有四种资源。[新版协作设计](claim-design.md)将 NAT 自有资源减为三种，Claim API 和安装材料由 LB 提供。
 

@@ -1,6 +1,6 @@
 # 安装、升级与重装
 
-当前为本地构建流程，尚无首版正式镜像和发行包。以下命令从仓库根目录运行。安装会注册失败关闭的准入规则，选中的网关满足接入条件后可收到真实请求。操作前核实目标集群、命名空间、身份及设备。每个集群只安装一套，集群级资源使用固定名称。
+当前为本地构建流程，尚无首版正式镜像和发行包。[发布手册](release.md)说明双架构候选制品和校验方法。以下命令从仓库根目录运行。安装会注册失败关闭的准入规则，选中的网关满足接入条件后可收到真实请求。操作前核实目标集群、命名空间、身份及设备。每个集群只安装一套，集群级资源使用固定名称。
 
 ## 准备构建和配置
 
@@ -9,7 +9,7 @@
 - 两种方式默认关闭 Claim。启用前完成 [LB 依赖、共享准入和身份核验](operations.md#claim-访问与初始化)，设 `claimAccess: true`，VM 同步设置环境文件。
 - 按[证书手册](webhook-tls.md)准备 cert-manager、cainjector 和已有签发者（默认同命名空间的 Issuer `external-nat-webhook-ca`）。自备证书时在 values 中设置 `webhook.certManager.enabled: false` 和 `webhook.caBundle` 的 PEM 多行文本，另行配置同命名空间的 TLS Secret `external-nat-webhook-tls` 或 VM 文件。私钥不得写入 values。使用 cert-manager 的 VM 需要分发和续签同步。
 
-本机构建示例，按目标选择 amd64 或 arm64。镜像每次构建一个架构。为网关的 `@system` 校验指定审核过的公开 CA 包，默认路径为 `/etc/ssl/certs/ca-certificates.crt`，macOS 可指定 `CA_BUNDLE=/etc/ssl/cert.pem`。根证书更新后重建镜像。构建只产生本地制品。
+本机构建示例，按目标选择 amd64 或 arm64。镜像每次构建一个架构。为网关的 `@system` 校验指定审核过的公开 CA 包，默认路径为 `/etc/ssl/certs/ca-certificates.crt`，macOS 默认路径为 `/etc/ssl/cert.pem`，可用 `CA_BUNDLE` 覆盖。根证书更新后重建镜像。构建只产生本地制品。
 
 ```sh
 make linux ARCH=amd64

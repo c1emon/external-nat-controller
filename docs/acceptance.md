@@ -218,6 +218,14 @@ Service、cert-manager 与可选 Claim 权限在此阶段验证模板渲染。�
 - 集群内默认配置、启用 ServiceMonitor 以及 VM 配置通过 Helm lint。默认清单无需监控 CRD，关闭采集时移除指标 Service 并禁用监听。检查 VM 单元参数。使用 promtool 3.17.0 验证三条规则和合成数据下的触发与消退。
 - Go 全仓单测、竞态单测、vet 和本机构建通过。未运行全量 integration，未安装 Prometheus Operator、真实监控栈或部署到外部环境。指标不证明设备实际转发或生产容量。
 
+## C7.7 本地验证结果
+
+2026-12-29，macOS arm64，按[发布手册](release.md)检查本地候选。版本参数仅用于测试，没有打标签或发布。
+
+- Go 全仓单测、竞态单测、vet、make build 通过。make integration 在 Kubernetes 1.37.0 envtest 使用 LB v0.4.0 提交 9094364 的 claims 和 examples 通过。单列 PHP 联测通过双栈、Firewall、重绑定、Dynamic 和多入口五项，插件使用 dcdc57d 的 net 和 tests。
+- 稳定版和 RC 示例均生成两份 Controller、四份 CLI 归档、Chart、清单和 OCI 镜像。检查 Go 平台元数据、Chart 版本及渲染、Krew 清单、两架构镜像索引、非 root 用户、入口和摘要。RC 镜像用 skopeo 保持摘要复制到本地 OCI 目录。macOS arm64 手动安装和 Krew 0.5.0 离线安装同批 RC 后，kubectl ext-nat --help 输出一致。
+- 两仓工作流通过 actionlint，脚本通过 ShellCheck。摘要错误、附件变更或缺失均拒绝。离线替身验证仓库已有版本冲突、查询失败和重复执行。尚未实际运行 GitHub Actions、FreeBSD 构建、上传、公开下载或外部部署。其他目标平台的归档检查不代表原生运行验证，M5A 另行授权。
+
 ## 目标网关接入
 
 

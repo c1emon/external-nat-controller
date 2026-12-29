@@ -1,0 +1,51 @@
+# C7.7 制品与发布手册
+
+[工作流](../.github/workflows/release.yml)仅供默认分支手动触发。首版目标 1.0.0，允许 Controller 预发布版本。下文的版本号均为示例。当前未发布，配对插件仍为实验构建，不能用于正式验收。
+
+## 本地制品
+
+在仓库根目录使用 go.mod 指定的 Go、Bash、tar、Helm（本地验证 4.3.3）、Docker Buildx、OpenSSL、jq、skopeo 和 sha256sum。使用干净的公共 CA 证书集合，必要时指定 CA_BUNDLE。以下命令仅写入本地新目录。
+
+```sh
+set -eu
+tag=v1.0.0-rc.1
+bash hack/release.sh "$tag" dist
+bash hack/image.sh dist dist/controller-image.oci.tar
+(cd dist && sha256sum controller-image.oci.tar >> SHA256SUMS)
+digest=$(sha256sum dist/SHA256SUMS | cut -d' ' -f1)
+bash hack/verify-release.sh dist "$tag" "$digest"
+```
+
+| 附件 | 用法 |
+| --- | --- |
+| controller-linux-{amd64,arm64}.tar.gz | 解压对应架构的 controller、systemd 单元、环境文件样例和 VM values，按[部署说明](install.md)核实路径与权限 |
+| controller-image.oci.tar | 从上述两份程序构建，含两个 Linux 平台。供候选验证及原样推送，使用支持 OCI 索引的工具读取 |
+| kubectl-ext_nat-{linux,darwin}-{amd64,arm64}.tar.gz、ext-nat.yaml | 解压到 PATH 或使用本地 Krew 清单。正式公开前用下列离线参数 |
+| external-nat-controller-1.0.0-rc.1.tgz | Helm Chart 版本去掉 v，镜像标签保留 v。安装时必须指定 gateway |
+| crds.yaml、resources.yaml、install.yaml | 三个自有 CRD、示例资源、二者合并清单。默认双副本、cert-manager、独立模式。务必替换示例网关 edge 并核实准入与证书。升级先单独处理 CRD |
+| SHA256SUMS | 其余 12 份附件的摘要。批准前另核对工作流摘要中的 SHA256SUMS 自身摘要 |
+
+在同一平台分别使用独立 PATH 和 KREW_ROOT 进行安装，避免已有插件影响结果。以下以 macOS arm64 为例，需已安装 kubectl 和 Krew。
+
+```sh
+tmp=$(mktemp -d)
+tar -xzf dist/kubectl-ext_nat-darwin-arm64.tar.gz -C "$tmp" kubectl-ext_nat
+PATH="$tmp:$PATH" kubectl ext-nat --help
+export KREW_ROOT="$tmp/krew"
+kubectl krew install --no-update-index --manifest=dist/ext-nat.yaml --archive=dist/kubectl-ext_nat-darwin-arm64.tar.gz
+PATH="$KREW_ROOT/bin:$PATH" kubectl ext-nat --help
+```
+
+## 准备草稿
+
+1. 确认仓库为 c1emon/external-nat-controller，默认分支受保护。配置只读 LB 与插件仓库内容的 RELEASE_DEPENDENCIES_TOKEN。固定 LB v0.4.0（9094364）的 config/claims 和相邻 config/examples。当前 PHP 联测固定插件 dcdc57d。准备正式候选前更新为可读取且经过复审的配对提交。插件仓按其独立发布手册生成 pkg 草稿。
+2. 预先配置 release 环境的审批人、禁止自审和默认分支限制，确保只有受信发布作业写入两个 GHCR 包，禁止并发人工改写。允许 Actions 对相应包写入。环境名称本身不提供审批。两仓发布作业使用干净、无额外登录行为的交互式 zsh。
+3. 选择 prepare 和 vX.Y.Z 或 vX.Y.Z-rc.N，主版本从 1 开始。测试作业只读，运行单测、竞态检测、vet、envtest 和五项单列 PHP 联测，生成制品。独立草稿作业复验摘要，检查同名标签和 Release，再上传附件。记录运行、提交、草稿数字 ID 和摘要。上传失败时人工检查可能残留的草稿。
+4. 从草稿下载到空目录，使用独立记录的摘要执行 verify-release.sh，确认内容和同平台两种 CLI 安装。申请 M5A 授权，用同一批候选完成联合验收。替换草稿占位说明，写入插件配对、平台、环境、限制、升级恢复步骤和验收记录。保持默认分支提交不变，若已前进则重新准备并评估复验范围。
+
+## 经批准后发布
+
+- M5A 通过且另获正式发布授权后，选择 publish，输入相同 tag、draft_id 和 approved_sha256（已验收的 SHA256SUMS 文件摘要）。环境审批人复核提交、摘要、配对及授权。作业下载指定草稿，复验附件和 GitHub 记录的摘要，不重新构建。
+- 同时检查 ghcr.io/c1emon/external-nat-controller 和 ghcr.io/c1emon/charts/external-nat-controller 的版本。仅明确不存在才推送，已有内容须与候选一致。回读镜像索引及 Chart，重新核对草稿再公开 GitHub Release。插件由其负责人单独批准公开。
+- 两个包与 Release 无法原子发布。中断时记录已经公开的内容，排除权限或网络问题后仅重试原草稿。内容冲突、分支变化或已出现标签时停止并人工核对，禁止覆盖已有版本。已发布版本的问题用新补丁版本处理。
+- 公开后核实标签实际指向、Release 状态、下载权限、全部附件摘要和两种安装。使用公开 URL 验证 Krew 下载，按正式地址拉取两个平台镜像及 Chart 并比对。记录结果和适用范围。

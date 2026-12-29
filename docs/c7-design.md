@@ -55,6 +55,8 @@
 
 ### C7.7 制品与发布准备
 
+[制品与发布手册](release.md)记录本地构建、两次手动触发、批准条件和失败处理。
+
 - GitHub Release 提供 Controller linux/amd64、linux/arm64 和 CLI Linux、macOS 各 amd64、arm64 归档，附清单、Krew 本地 manifest 和 SHA256。验证手工安装与 Krew 安装。无 Windows 原生包或官方索引承诺。GHCR 承载多架构镜像及 Helm OCI Chart。插件仓在兼容 FreeBSD 环境构建独立 pkg 并提供校验值。
 - 采用发布前触发，普通提交无需全量构建。固定 LB v0.4.0 Claim 输入，显式指定 LB_CLAIMS_DIR，运行单测和 integration，跨仓 PHP 联测另列。自动构建并核对平台、清单和摘要，两仓生成草稿。M5A 通过并经人工批准才发布正式镜像、Chart 和 Release。公开后复验下载链路。首版不要求自建签名或 SBOM 流程。
 

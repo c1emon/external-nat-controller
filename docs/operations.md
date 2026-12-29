@@ -134,7 +134,7 @@ kubectl ext-nat --help
 - 提交前通过 `SelfSubjectAccessReview` 检查集群级 `natgatewayactions` 的 `create`，默认等待还检查 `get`。实际权限和准入仍由 API Server 执行。网关操作需要读取指定网关，退役还需列出所有命名空间的映射和集群级操作。
 - 清理确认需要读取指定映射和网关。仅在选定入口的公开证据不足或动态地址为空时，按申请 UID 读取单份受限日志，默认控制器命名空间为 `external-nat-system`，可用 `--controller-namespace` 指定。只授权对应 Secret 的 `get`，无需列出 Secret 或读取设备凭据。
 
-发布阶段计划为 Linux 和 macOS 分别提供 amd64、arm64 预编译的 `kubectl ext-nat` 插件。四个目标平台为 `linux/amd64`、`linux/arm64`、`darwin/amd64` 和 `darwin/arm64`。
+[候选制品流程](release.md)为 Linux 和 macOS 分别提供 amd64、arm64 预编译的 `kubectl ext-nat` 插件。四个目标平台为 `linux/amd64`、`linux/arm64`、`darwin/amd64` 和 `darwin/arm64`。
 
 - **手动安装**时，将对应平台的 `kubectl-ext_nat` 放入 `PATH` 中的目录并赋予执行权限。
 - **通过 Krew 安装**时，下载随版本发布的 [Krew 插件清单](https://krew.sigs.k8s.io/docs/developer-guide/plugin-manifest/) `ext-nat.yaml`，执行 [`kubectl krew install --manifest=ext-nat.yaml`](https://krew.sigs.k8s.io/docs/developer-guide/testing-locally/)。清单按平台指定同版本插件压缩包的下载地址、SHA-256 校验值和可执行文件路径。首版无需提交到 Krew 官方索引。
@@ -211,7 +211,7 @@ vpn-public   edge      vpn       0/0         1         Pending          -
 
 ## OPNsense 插件安装与维护
 
-1. 仅接入兼容性验证已覆盖的 OPNsense 26.7 Community Edition 补丁版本。网关管理员核验独立 pkg 安装包及校验信息，手动安装和升级。插件与控制器独立发布，既不随 Chart 安装，也不由 CLI 远程安装。现有 amd64 隔离实验证据不等于版本或架构支持承诺。
+1. 首版按实际测试环境公布覆盖范围，当前隔离基线为 OPNsense 26.7 CE Nano amd64。未测试版本的提示与资格分离尚待插件实现。网关管理员核验独立 pkg 安装包及校验信息，手动安装和升级。插件与控制器独立发布，既不随 Chart 安装，也不由 CLI 远程安装。现有 amd64 隔离实验证据不等于版本或架构支持承诺。
 2. 管理员预留受管范围和标签，确认 rdr、过滤两个固定尾部调用点，配置本地允许规则和容量限制。一个实际网关只交由一个管理实例写入。使用原生 API 认证与专用 ACL 分离读取、受管写入和本地管理。不得把紧急停用或孤儿强制清理权限交给控制器。
 3. 控制器在运行时核实 API 版本、ACL 和能力，按[兼容等级](gateway-api.md#兼容性与操作范围)限制读取与写入。CleanupOnly 可查健康和接口，只可按 ID 纯删除。Unsupported 只复查 capabilities，告警并保留原责任，旧视图标记过期。插件缺失或状态不明时也不得假定设备已停转或本地保护有效。正常升级保留声明和限制，能力或接入条件变化时复验。
 4. 恢复历史备份前隔离网络与旧写入方，防止配置版本回退和旧声明恢复。控制器先全量核对。归属无法还原时，按[历史恢复与孤儿处置](opnsense.md#历史恢复与孤儿处置)逐项核清。管理员复验后才解除隔离。

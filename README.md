@@ -10,6 +10,7 @@
 
 | 想了解的内容 | 文档 |
 | --- | --- |
+| 候选制品、草稿与人工批准 | [发布手册](docs/release.md) |
 | 当前进度、下一步开发任务和各阶段验收条件 | [首版开发路线图](ROADMAP.md) |
 | IPv4 TCP 和 UDP 同号联测、重启与独立撤销 | [M4A.1d 结果](docs/m4a1.md) · [M4A 开发交接](docs/m4a-handoff.md) |
 | 双栈 VIP 与 IPv6 静态 DNAT | [M4A.2a 至 2e 本地结果](docs/m4a2.md) · [2f 隔离联测](docs/m4a2-lab.md) |

@@ -39,6 +39,24 @@ func management(g *api.NATGateway, f mapping.Facts) {
 				Mappings: count(f.Status.Usage.Mappings), Endpoints: count(f.Status.Usage.Endpoints)}
 		}
 	}
+	gatewayConditions(g, f, g.Generation, false)
+}
+
+// Before a possible write, persist only restrictions. The observation may
+// authorize cleanup but cannot publish a recovery, revision or capacity.
+func retainGatewayRestrictions(g *api.NATGateway, f mapping.Facts, generation int64) {
+	if generation != g.Generation {
+		// A delayed closure still owns its incidents, never a clean bill of
+		// health or permission to clear risks for the newer specification.
+		f.InvalidatedRead = true
+	}
+	captureIncidents(g, f)
+	trackUnsafe(g, f)
+	gatewayConditions(g, f, generation, true)
+}
+
+func gatewayConditions(g *api.NATGateway, f mapping.Facts, generation int64, negativeOnly bool) {
+	s, c := &g.Status, f.Capabilities
 	set := func(name string, value, known bool) {
 		state := v.ConditionUnknown
 		if known {
@@ -51,11 +69,32 @@ func management(g *api.NATGateway, f mapping.Facts) {
 		if reason == "" {
 			reason = "Evaluated"
 		}
-		meta.SetStatusCondition(&s.Conditions, v.Condition{Type: name, Status: state, Reason: reason, ObservedGeneration: g.Generation})
+		meta.SetStatusCondition(&s.Conditions, v.Condition{Type: name, Status: state, Reason: reason, ObservedGeneration: generation})
 	}
 	connected := c.Compatibility != ""
 	confirmed := s.ConfirmedBy != "" && s.Connection == connection(g.Spec) && s.GatewayUID == string(g.UID)
 	permissions := slices.Contains(c.Permissions, "Read") && slices.Contains(c.Permissions, "Write")
+	inhibited := false
+	for _, p := range []gateway.Protection{f.Status.Protection, f.Observation.Protection} {
+		if p.EmergencyDisabled != nil && *p.EmergencyDisabled {
+			inhibited = true
+		}
+	}
+	disabled := s.DeviceRetiring || inhibited || !confirmed || s.Paused || s.Retired || s.Retiring || connected && (!permissions || c.Compatibility != "Full")
+	ok := connected && !f.Failed && !f.InvalidatedRead && f.Reason != "GatewayUnknown" && f.Reason != "ProtectionUnknown" && !disabled &&
+		gatewayProtectionActive(f.Status.Protection) && gatewayProtectionActive(f.Observation.Protection) && f.Status.Health == "Ready"
+	if negativeOnly {
+		if s.Paused {
+			set("Paused", true, true)
+		}
+		if !ok {
+			set("Ready", false, disabled)
+			if f.Reason != "" && generation == g.Generation {
+				s.Reason = f.Reason
+			}
+		}
+		return
+	}
 	if len(f.Interfaces) != 0 && f.Revision != "" && !f.InvalidatedRead && slices.Contains(c.Permissions, "Read") && s.Interfaces == nil {
 		meta.SetStatusCondition(&s.Conditions, v.Condition{Type: "InterfaceStatusComplete", Status: v.ConditionFalse,
 			Reason: "StatusCapacityExceeded", ObservedGeneration: g.Generation})
@@ -68,14 +107,5 @@ func management(g *api.NATGateway, f mapping.Facts) {
 	set("PermissionsValid", permissions, connected)
 	set("Paused", s.Paused, true)
 	set("Retired", s.Retired, true)
-	inhibited := false
-	for _, p := range []gateway.Protection{f.Status.Protection, f.Observation.Protection} {
-		if p.EmergencyDisabled != nil && *p.EmergencyDisabled {
-			inhibited = true
-		}
-	}
-	disabled := s.DeviceRetiring || inhibited || !confirmed || s.Paused || s.Retired || s.Retiring || connected && (!permissions || c.Compatibility != "Full")
-	ok := connected && !f.Failed && f.Reason != "GatewayUnknown" && f.Reason != "ProtectionUnknown" && !disabled &&
-		gatewayProtectionActive(f.Status.Protection) && gatewayProtectionActive(f.Observation.Protection) && f.Status.Health == "Ready"
 	set("Ready", ok, ok || disabled)
 }

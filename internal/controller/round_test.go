@@ -24,7 +24,8 @@ func (e *Engine) poll(ctx context.Context, g *api.NATGateway, requests []mapping
 
 type faulty struct {
 	client.Client
-	mode string
+	beforeUpdate func(*api.NATGateway) error
+	mode         string
 }
 
 type faultWriter struct {
@@ -34,6 +35,11 @@ type faultWriter struct {
 
 func (f *faulty) Status() client.SubResourceWriter { return faultWriter{f.Client.Status(), f} }
 func (w faultWriter) Update(ctx context.Context, o client.Object, opts ...client.SubResourceUpdateOption) error {
+	if w.f.beforeUpdate != nil {
+		if err := w.f.beforeUpdate(o.(*api.NATGateway)); err != nil {
+			return err
+		}
+	}
 	begin := o.(*api.NATGateway).Status.PendingRound != ""
 	if begin && w.f.mode == "register" || !begin && w.f.mode == "save" {
 		return errSync

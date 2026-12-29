@@ -90,8 +90,10 @@ func (c *cycle) offlineExit(ctx context.Context) (bool, error) {
 func (c *cycle) run(ctx context.Context, cl *gateway.Client, f mapping.Facts) error {
 	g := c.batch.Gateway
 	prev := g.DeepCopy().Status
-	captureIncidents(g, f)
-	trackUnsafe(g, f)
+	retainGatewayRestrictions(g, f, g.Generation)
+	if !c.writer.check(ctx) {
+		return errSync
+	}
 	if err := c.save(ctx, g, prev); err != nil {
 		return err
 	}

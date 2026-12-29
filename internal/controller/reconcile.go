@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"log/slog"
 	"slices"
 	"time"
 
@@ -10,6 +9,7 @@ import (
 	check "external-nat.clemon.icu/controller/internal/admission"
 	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/mapping"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -18,7 +18,7 @@ type cycle struct {
 	writeEnabled bool
 	usable       bool
 	submitted    bool
-	retry        bool
+	retryErr     error
 	after        time.Duration
 	observedAt   time.Time
 	*Engine
@@ -145,8 +145,8 @@ func (c *cycle) reconcile(ctx context.Context, onPlans func(string, []mapping.Pl
 		return 0, err
 	}
 	if c.submitted {
-		if c.retry {
-			return 0, errSync
+		if c.retryErr != nil {
+			return 0, c.retryErr
 		}
 		return time.Second, nil
 	}
@@ -159,17 +159,17 @@ func (c *cycle) reconcile(ctx context.Context, onPlans func(string, []mapping.Pl
 	}
 	// Device observation may have taken several request timeouts. Recheck
 	// before processing receipts, renewals or new journal preparations.
-	if c.writeEnabled && !c.retry && !c.batch.CleanupOnly && !c.admissionAllowed(ctx) {
+	if c.writeEnabled && c.retryErr == nil && !c.batch.CleanupOnly && !c.admissionAllowed(ctx) {
 		c.batch.CleanupOnly = true
 	}
-	if c.writer != nil && !c.retry && !c.batch.CleanupOnly {
+	if c.writer != nil && c.retryErr == nil && !c.batch.CleanupOnly {
 		if err := c.finishRetirement(ctx); err != nil {
 			return 0, err
 		}
 	}
 	if c.writeEnabled {
-		if c.retry {
-			return 0, errSync
+		if c.retryErr != nil {
+			return 0, c.retryErr
 		}
 		if !c.batch.CleanupOnly {
 			if err := c.cleanupActions(ctx); err != nil {
@@ -185,8 +185,8 @@ func (c *cycle) reconcile(ctx context.Context, onPlans func(string, []mapping.Pl
 	if err := c.publishPlans(ctx, onPlans); err != nil {
 		return 0, err
 	}
-	if c.retry {
-		return 0, errSync
+	if c.retryErr != nil {
+		return 0, c.retryErr
 	}
 	if c.writeEnabled {
 		c.saveSources(ctx)
@@ -294,13 +294,13 @@ func (c *cycle) resolveGateway(ctx context.Context) error {
 
 // On a management failure discard optimistic local state. Read-only
 // reconciliation may still publish local decisions before retrying.
-func (c *cycle) fallback(ctx context.Context) error {
-	c.retry = true
+func (c *cycle) fallback(ctx context.Context, expected meta.ObjectMeta, cause error) error {
+	c.retryErr = cause
 	c.input.Facts = mapping.Facts{Reason: "ManagementUnknown"}
 	*c.refs = authVersions{}
 	g := c.batch.Gateway
 	var live api.NATGateway
-	if c.Reader.Get(ctx, client.ObjectKeyFromObject(g), &live) != nil || live.UID != g.UID || live.Generation != g.Generation {
+	if c.Reader.Get(ctx, client.ObjectKey{Name: expected.Name}, &live) != nil || live.UID != expected.UID || live.Generation != expected.Generation {
 		return errSync
 	}
 	*g = live
@@ -318,21 +318,24 @@ func (c *cycle) runManagementRound(ctx context.Context) error {
 	}
 	// Serialize all recovery, registration and closure updates. Only
 	// release the journal lock for network reads on independent gateways.
-	read := func(ctx context.Context, r reads, requests []mapping.Request) mapping.Facts {
+	read := func(d *probeDiagnostic, ctx context.Context, r reads, requests []mapping.Request) mapping.Facts {
 		if c.serialized {
 			c.serial.Unlock()
 			defer c.serial.Lock()
 		}
-		var d probeDiagnostic
 		f := d.probe(ctx, r, requests)
 		c.observedAt = d.observedAt
-		c.metrics.probe(f)
-		c.reportProbe(slog.Default(), g, d, f)
 		return f
 	}
+	// Closing a round can replace *g with a later generation. All resolved
+	// requests still belong to the gateway that entered management.
+	expected := g.ObjectMeta
 	facts, err := c.manage(ctx, g, c.input.Requests, c.refs, run, read)
-	if err != nil || !c.refs.current(ctx, c.Engine, g) {
-		return c.fallback(ctx)
+	if err != nil {
+		return c.fallback(ctx, expected, err)
+	}
+	if !c.refs.current(ctx, c.Engine, g) {
+		return c.fallback(ctx, expected, errSync)
 	}
 	if facts.InvalidatedRead {
 		prev := g.DeepCopy().Status
@@ -349,11 +352,12 @@ func (c *cycle) runManagementRound(ctx context.Context) error {
 
 func (c *cycle) updateManagement(ctx context.Context) error {
 	g := c.batch.Gateway
-	if !c.retry && g != nil && g.DeletionTimestamp == nil {
+	if c.retryErr == nil && g != nil && g.DeletionTimestamp == nil {
+		expected := g.ObjectMeta
 		prev := g.DeepCopy().Status
 		management(g, c.input.Facts)
 		if err := c.save(ctx, g, prev); err != nil {
-			if err := c.fallback(ctx); err != nil {
+			if err := c.fallback(ctx, expected, err); err != nil {
 				return err
 			}
 		}

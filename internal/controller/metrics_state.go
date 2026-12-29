@@ -94,7 +94,7 @@ func (m *stateMetrics) observe(c *cycle, failure error) {
 	// not mask a newly persisted pause, pending round or changed binding.
 	condition := meta.FindStatusCondition(st.Conditions, "Ready")
 	s.ready = failure == nil && condition != nil && condition.Status == "True" && condition.ObservedGeneration == g.Generation &&
-		!c.retry && g.DeletionTimestamp == nil && !s.pending && !s.paused && !s.retiring && !s.retired && !s.isolation && !s.round
+		c.retryErr == nil && g.DeletionTimestamp == nil && !s.pending && !s.paused && !s.retiring && !s.retired && !s.isolation && !s.round
 	for _, scope := range st.Frozen {
 		switch scope {
 		case "*":

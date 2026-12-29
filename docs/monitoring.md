@@ -23,7 +23,7 @@ VM [服务单元](../deploy/vm/external-nat-controller.service)把两个监听�
 | `writer_active` | 已取得 Lease 且本地续租仍在 5 秒新鲜度内为 1。计划排空时仍可能为 1。这个值不授权设备写入 |
 | `writer_renew_failures_total` | 导致任期终止的 Lease 验证或续租失败。进程可能在下次采集前退出，需同时检查日志和副本重启 |
 | `reconcile_failures_total` | 选定网关进入调谐后返回错误的次数，包含需要重读或重试的轮次 |
-| `gateway_probe_failures_total` | 核对失败、保护证据不完整、健康异常或读结果失效的轮次 |
+| `gateway_probe_failures_total` | 核对失败、保护证据不完整、健康异常或读结果失效的轮次。包括已记录永久退役后再次读到未退役状态的情况 |
 | `gateway_submission_failures_total` | Apply 或 Resume 返回错误、拒绝、失败或未确认的调用数，一批最多计一次。不据此断言设备未执行 |
 | `gateway_request_duration_seconds` | 实际 HTTP 尝试至响应读取和协议校验的直方图。按 `operation` 和 `result` 分组。用 `_count` 统计尝试次数。发送前被禁止的请求不计入 |
 | `gateway_retries_total` | 同轮显式重读的 HTTP 尝试，当前为部分 Check 回复后重读 Observe。跨轮重算单独反映在调谐和退避指标 |

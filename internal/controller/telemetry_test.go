@@ -103,7 +103,7 @@ func TestTransitionEvents(t *testing.T) {
 	prev := a.Status
 	a.Status.Summary = &api.MappingSummary{State: "Ready"}
 	e.mappingEvents(a, prev)
-	for _, want := range []string{"GatewayPaused", "MappingImpaired", "MappingReady"} {
+	for _, want := range []string{"GatewayPaused", "GatewayNotReady", "MappingImpaired", "MappingReady"} {
 		select {
 		case got := <-r.Events:
 			if strings.Contains(got, "private") || !strings.Contains(got, want) {

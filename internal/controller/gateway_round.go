@@ -2,12 +2,15 @@ package controller
 
 import (
 	"context"
+	"log/slog"
+	"time"
+
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/gateway"
 	"external-nat.clemon.icu/controller/internal/mapping"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"time"
 )
 
 // Only a completed local round or independently verified evidence can
@@ -15,6 +18,7 @@ import (
 type closure struct {
 	independent         bool
 	observed            *mapping.Facts
+	generation          int64
 	uid, connection, id string
 	limits              gateway.Backoff
 }
@@ -39,13 +43,19 @@ func bounds(s api.NATGatewayStatus) gateway.Backoff {
 func bound(g *api.NATGateway, c closure) bool {
 	return c.uid != "" && c.uid == string(g.UID) && g.Status.GatewayUID == c.uid && c.connection == connection(g.Spec) && c.connection == g.Status.Connection && c.id != ""
 }
+
+// Only a verified, unapplied write may retain its API rejection class.
+func roundRejected(err error) bool {
+	return apierrors.IsConflict(err) || apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err)
+}
+
 func (e *Engine) begin(ctx context.Context, g *api.NATGateway) (closure, error) {
 	// A reconcile may have entered before shutdown but still be preparing
 	// its first device request. Only drain rounds already admitted.
 	if e.writer != nil && !e.writer.accepting() {
 		return closure{}, errSync
 	}
-	c := closure{uid: string(g.UID), connection: connection(g.Spec), id: fresh(), limits: bounds(g.Status)}
+	c := closure{uid: string(g.UID), generation: g.Generation, connection: connection(g.Spec), id: fresh(), limits: bounds(g.Status)}
 	if e.writer != nil && !hasNATFinalizer(g) || !bound(g, c) || g.DeletionTimestamp != nil || g.Status.PendingRound != "" || c.limits.All.After(time.Now()) {
 		return c, errSync
 	}
@@ -55,22 +65,29 @@ func (e *Engine) begin(ctx context.Context, g *api.NATGateway) (closure, error) 
 		obj.Status.RoundTerm = e.writer.term
 	}
 	// A timeout can mean either outcome. Always check the exact token live.
-	_ = e.Client.Status().Update(ctx, obj)
+	writeErr := e.Client.Status().Update(ctx, obj)
 	var live api.NATGateway
 	if err := e.Reader.Get(ctx, client.ObjectKeyFromObject(g), &live); err != nil {
-		return c, err
+		return c, errSync
 	}
-	if e.writer != nil && !hasNATFinalizer(&live) || !bound(&live, c) || live.Status.PendingRound != c.id || live.Generation != g.Generation || live.DeletionTimestamp != nil || until(live.Status.AllUntil).After(time.Now()) {
+	if e.writer != nil && !hasNATFinalizer(&live) || !bound(&live, c) || live.Generation != c.generation || live.DeletionTimestamp != nil || until(live.Status.AllUntil).After(time.Now()) {
+		return c, errSync
+	}
+	if live.Status.PendingRound == "" && roundRejected(writeErr) {
+		return closure{}, writeErr
+	}
+	if live.Status.PendingRound != c.id || e.writer != nil && live.Status.RoundTerm != e.writer.term {
 		return c, errSync
 	}
 	*g = live
 	return c, nil
 }
 func (e *Engine) finish(ctx context.Context, g *api.NATGateway, c closure) error {
-	for range 3 {
+	var writeErr error
+	for attempt := 0; ; attempt++ {
 		var live api.NATGateway
 		if err := e.Reader.Get(ctx, client.ObjectKeyFromObject(g), &live); err != nil {
-			return err
+			return errSync
 		}
 		if !bound(&live, c) {
 			return errSync
@@ -84,40 +101,48 @@ func (e *Engine) finish(ctx context.Context, g *api.NATGateway, c closure) error
 		if s.PendingRound != c.id || s.Isolation != nil && s.Isolation.ConfirmedBy == "" || e.writer != nil && (!c.independent && s.RoundTerm != e.writer.term || !e.writer.check(ctx)) {
 			return errSync
 		}
-		prev := live.Status
+		// Check the last attempt too. A lost reply can hide a committed
+		// closure, or the token may now belong to a different round.
+		if attempt == 3 {
+			if live.Generation == g.Generation && roundRejected(writeErr) {
+				return writeErr
+			}
+			return errSync
+		}
+		prev := live.DeepCopy().Status
 		if c.independent {
 			// The previous process may have lost a negative observation before
 			// persisting it. Recheck the device before any endpoint is reused.
 			s.UnsafeEndpoints = []string{"*"}
 		}
 		if c.observed != nil {
-			captureIncidents(&live, *c.observed)
-			trackUnsafe(&live, *c.observed)
+			retainGatewayRestrictions(&live, *c.observed, c.generation)
 		}
 		s.AllUntil = later(s.AllUntil, c.limits.All)
 		s.WriteUntil = later(s.WriteUntil, c.limits.Write)
 		s.PendingRound = ""
 		s.RoundTerm = ""
 		s.Isolation = nil
-		if err := e.Client.Status().Update(ctx, &live); err == nil {
+		writeErr = e.Client.Status().Update(ctx, &live)
+		if writeErr == nil {
 			e.gatewayEvents(&live, prev)
 			*g = live
 			e.closing.Delete(c.id)
 			return nil
 		}
 	}
-	return errSync
 }
 
 type onRound func(*gateway.Client, mapping.Facts) error
 
 func (e *Engine) managed(ctx context.Context, g *api.NATGateway, requests []mapping.Request, refs *authVersions, run onRound) (mapping.Facts, error) {
-	return e.manage(ctx, g, requests, refs, run, probe)
+	return e.manage(ctx, g, requests, refs, run, (*probeDiagnostic).probe)
 }
 
-type readRound func(context.Context, reads, []mapping.Request) mapping.Facts
+type readRound func(*probeDiagnostic, context.Context, reads, []mapping.Request) mapping.Facts
 
 func (e *Engine) manage(ctx context.Context, g *api.NATGateway, requests []mapping.Request, refs *authVersions, run onRound, read readRound) (mapping.Facts, error) {
+	gen := g.Generation
 	s := g.Status
 	if s.PendingRound != "" {
 		if s.Isolation != nil && s.Isolation.ConfirmedBy == "" {
@@ -135,6 +160,9 @@ func (e *Engine) manage(ctx context.Context, g *api.NATGateway, requests []mappi
 			s = g.Status
 		} else {
 			return mapping.Facts{Reason: "UnverifiedRound"}, nil
+		}
+		if g.Generation != gen {
+			return mapping.Facts{}, errSync
 		}
 	}
 	if until(s.AllUntil).After(time.Now()) {
@@ -157,8 +185,8 @@ func (e *Engine) manage(ctx context.Context, g *api.NATGateway, requests []mappi
 		return mapping.Facts{}, err
 	}
 	cl.Restrict(bounds(g.Status))
-	gen := g.Generation
-	facts := read(ctx, cl, requests)
+	var d probeDiagnostic
+	facts := read(&d, ctx, cl, requests)
 	// A restored pre-retirement backup may present an internally consistent
 	// active view. Never use it to clear prior risk, hand off or send writes.
 	statusRetiring := reportsRetirement(facts.Status.Protection)
@@ -168,7 +196,10 @@ func (e *Engine) manage(ctx context.Context, g *api.NATGateway, requests []mappi
 		facts.Revision = ""
 		facts.Decisions = nil
 		facts.Reason = "ProtectionUnknown"
+		d.stage, d.failure = "observe", "RetirementMismatch"
 	}
+	e.metrics.probe(facts)
+	e.reportProbe(slog.Default(), g, d, facts)
 	var runErr error
 	if run != nil {
 		runErr = run(cl, facts)

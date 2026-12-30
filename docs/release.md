@@ -5,7 +5,7 @@
 - 镜像 `ghcr.io/c1emon/external-nat-controller:v1.0.0`，支持 linux/amd64 和 linux/arm64。
 - Helm Chart `oci://ghcr.io/c1emon/charts/external-nat-controller`，版本 `1.0.0`。
 
-[本次工作流](https://github.com/c1emon/external-nat-controller/actions/runs/52651968792)完成镜像和 Chart 发布后，更新 GitHub Release 时收到 HTTP 403。维护者随后通过本地 GitHub CLI 公开原草稿，未重新构建。工作流仍显示失败，下一次发布前需复核更新 Release 的权限。
+[本次工作流](https://github.com/c1emon/external-nat-controller/actions/runs/52651968792)完成镜像和 Chart 发布后，更新 GitHub Release 时收到 HTTP 403。维护者随后通过本地 GitHub CLI 公开原草稿，未重新构建。该次运行保留失败状态。
 
 [工作流](../.github/workflows/release.yml)仅供默认分支手动触发，允许 Controller 预发布版本。下文的版本号均为示例。
 
@@ -60,6 +60,10 @@ PATH="$KREW_ROOT/bin:$PATH" kubectl ext-nat --help
 5. 从草稿下载到空目录，使用独立记录的摘要执行 verify-release.sh，确认内容和同平台两种 CLI 安装。申请 M5A 授权，用同一批候选完成联合验收。按[英文发行说明模板](release-notes.md)逐项替换 `Pending M5A`，写入实际插件配对、平台、环境、限制、升级恢复步骤和验收记录。发布作业在下载和公开前都会拒绝保留该标记的草稿。保持默认分支提交不变，若已前进则重新准备并评估复验范围。
 
 ## 经批准后发布
+
+1.0.0 曾特许草稿指向 `5fb8a39`，发布时默认分支已到 `676e00b`，两者的 `.github/workflows/release.yml` 不同。按 [GitHub 更新 Release 的权限规则](https://docs.github.com/en/rest/releases/releases#update-a-release)，这种目标需要工作流写权限，内置 `GITHUB_TOKEN` 无法获得该权限。省略 PATCH 的目标字段仍会检查草稿原目标。
+
+现已移除旧提交例外。创建草稿前核对默认分支和触发提交。下载和公开时均要求草稿目标、触发提交与实时默认分支 HEAD 相同。若目标已过期，停止发布，先核清已有草稿、标签和 GHCR 制品。已有公开制品时保留原版本，改用新补丁版本重新准备和验收。禁止直接把旧制品改指新提交。
 
 - M5A 通过且另获正式发布授权后，选择 publish，输入相同 tag、draft_id 和 approved_sha256（已验收的 SHA256SUMS 文件摘要）。环境审批人复核提交、摘要、配对及授权。作业下载指定草稿，复验附件和 GitHub 记录的摘要，不重新构建。
 - 同时检查 ghcr.io/c1emon/external-nat-controller 和 ghcr.io/c1emon/charts/external-nat-controller 的版本。仅明确不存在才推送，已有内容须与候选一致。回读镜像索引及 Chart，重新核对草稿再公开 GitHub Release。插件由其负责人单独批准公开。

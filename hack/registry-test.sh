@@ -28,12 +28,14 @@ zsh() {
             esac
             jq -n --arg name "$branch" --arg oid "$sha" \
                 '{data:{repository:{defaultBranchRef:{name:$name,target:{oid:$oid}}}}}' ;;
-        'api repos/org/example/git/matching-refs/tags/v1.0.0') echo '[]' ;;
+        'api repos/org/example/git/matching-refs/tags/v1.0.0') echo "${refs:-[]}" ;;
         'api --paginate --slurp repos/org/example/releases?per_page=100') echo '[[]]' ;;
         'release create v1.0.0 --draft '*)
             [[ ${10} == --notes && ${11} == *"Pending M5A"* && ${11} == *"/$GITHUB_SHA/docs/install.md"* ]]
             printf '%s' "${11}" > draft-body ;;
         'api repos/org/example/releases/1') cat release.json ;;
+        'api -H Accept: application/octet-stream repos/org/example/releases/assets/'*)
+            cat "uploaded/$(jq -er --argjson id "${4##*/}" '.assets[] | select(.id == $id) | .name' release.json)" ;;
         "api --method PATCH repos/org/example/releases/1 -f tag_name=v1.0.0 -f target_commitish=$GITHUB_SHA -F draft=false")
             echo publish >> actions
             jq -n --arg sha "$GITHUB_SHA" '{draft:false,tag_name:"v1.0.0",target_commitish:$sha,html_url:"offline"}' ;;
@@ -71,6 +73,7 @@ helm() {
 }
 run_registry() ( trap - EXIT; source hack/registry.sh )
 run_publish() ( trap - EXIT; source hack/draft.sh publish )
+run_download() ( trap - EXIT; source hack/draft.sh download )
 run_create() ( trap - EXIT; source hack/draft.sh create )
 # Invoke each failure case outside an if so errexit stays enabled in the script.
 expect_failure() {
@@ -135,17 +138,37 @@ expect_failure
 )
 APPROVED_SHA256=$(sha256sum dist/SHA256SUMS | cut -d' ' -f1)
 export APPROVED_SHA256
+head_state=moved
+expect_failure run_create
+[[ ! -e draft-body ]]
+head_state=current
 run_create
 jq --rawfile notes draft-body '.body = $notes' release.json > pending.json
 mv release.json approved.json
 mv pending.json release.json
 expect_failure run_publish
 mv approved.json release.json
-jq '.target_commitish="unexpected"' release.json > wrong.json
+jq '.target_commitish="3333333333333333333333333333333333333333"' release.json > wrong.json
 mv release.json approved.json
 mv wrong.json release.json
 expect_failure run_publish
+mv dist uploaded
+expect_failure run_download
+[[ ! -e dist ]]
 mv approved.json release.json
+head_state=moved
+expect_failure run_download
+[[ ! -e dist ]]
+head_state=current
+refs='[{"ref":"refs/tags/v1.0.0"}]'
+expect_failure run_download
+[[ ! -e dist ]]
+unset refs
+run_download > /dev/null
+diff -r uploaded dist
+refs='[{"ref":"refs/tags/v1.0.0"}]'
+expect_failure run_publish
+unset refs
 for head_state in offline missing renamed moved; do expect_failure run_publish; done
 head_state=current
 run_publish > /dev/null

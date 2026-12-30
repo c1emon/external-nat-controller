@@ -27,6 +27,6 @@
 
 ## 正式发布与后续工作
 
-已发布双架构镜像、Helm OCI Chart 和 GitHub Release 附件。详见[发布记录](docs/release.md)和[安装指南](docs/install.md)。M5A 结论限于实测范围，部署时仍需完成[接入验证](docs/operations.md#接入验证)。下一次发布前需解决工作流更新 Release 时的权限问题。
+已发布双架构镜像、Helm OCI Chart 和 GitHub Release 附件。详见[发布记录](docs/release.md)和[安装指南](docs/install.md)。M5A 结论限于实测范围，部署时仍需完成[接入验证](docs/operations.md#接入验证)。发布流程已移除旧提交例外，后续版本须在发布前保持草稿目标与默认分支 HEAD 一致。
 
 多网关、跨网关交接和 OpenWrt 后置。[网关选型](docs/gateway-api-validation.md)与 [PCP 实验](docs/pcp-lab.md)只保留研究结论，首版没有协议自动回退。

@@ -15,6 +15,7 @@ if [[ $1 == create ]]; then
         jq -e --arg tag "$tag" 'all(.[][]; .tag_name != $tag)' >/dev/null
     notes=$(cat docs/release-notes.md)
     [[ $notes == *"Pending M5A"* ]]
+    check_release_head
     github release create "$tag" --draft --target "$GITHUB_SHA" --prerelease="$preview" \
         --title "$tag" --notes "$notes
 
@@ -24,25 +25,21 @@ fi
 [[ ${DRAFT_ID:?} =~ ^[1-9][0-9]*$ ]]
 release="$api/releases/$DRAFT_ID"
 github api "$release" > draft.json
-source_sha=$GITHUB_SHA
-# The signed-off 1.0.0 artifacts predate the registry-only fix. Keep their
-# original tag target. The live default branch must still match GITHUB_SHA.
-if [[ $tag == v1.0.0 && $DRAFT_ID == 503184479 && $GH_REPO == c1emon/external-nat-controller ]]; then
-    source_sha=5fb8a39412626fa5ed3ec922ef346df73abb683c
-    [[ $APPROVED_SHA256 == ebaba58459ddb1f3f209920c7047e7d1d1b19c9767799323ac30348a24575dce ]]
-    [[ $(git rev-parse "$GITHUB_SHA^") == "$source_sha" ]]
-    git diff --quiet --no-renames "$source_sha" "$GITHUB_SHA" -- . \
-        ':(exclude).github/workflows/release.yml' ':(exclude)hack/draft.sh' \
-        ':(exclude)hack/registry.sh' ':(exclude)hack/registry-test.sh'
+# A different workflow tree at the target can require Workflows: write,
+# which GitHub Actions cannot grant to GITHUB_TOKEN.
+if ! jq -e --arg sha "${GITHUB_SHA:?}" '.target_commitish == $sha' draft.json >/dev/null; then
+    echo "Draft target must match the release run SHA. Review existing artifacts before preparing a new release." >&2
+    exit 1
 fi
-jq -e --arg tag "$tag" --arg sha "$source_sha" --argjson preview "$preview" '
-    .draft and .tag_name == $tag and .target_commitish == $sha and .prerelease == $preview
+jq -e --arg tag "$tag" --argjson preview "$preview" '
+    .draft and .tag_name == $tag and .prerelease == $preview
     and (.body | length > 0) and (.body | contains("Pending M5A") | not)
     and (.assets | length == 13 and (map(.name) | unique | length == 13))
     and all(.assets[]; .state == "uploaded" and (.id | type == "number")
         and (.name | test("^[a-zA-Z0-9][a-zA-Z0-9._-]+$")))
 ' draft.json >/dev/null
 if [[ $1 == download ]]; then
+    check_release_head
     mkdir dist
     jq -r '.assets[] | [.id,.name] | @tsv' draft.json > assets.tsv
     while read -r id name; do
@@ -59,7 +56,7 @@ while read -r digest name; do
 done < digests.tsv
 if [[ $1 == publish ]]; then
     check_release_head
-    github api --method PATCH "$release" -f tag_name="$tag" -f target_commitish="$source_sha" -F draft=false |
-        jq -er --arg tag "$tag" --arg sha "$source_sha" \
+    github api --method PATCH "$release" -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" -F draft=false |
+        jq -er --arg tag "$tag" --arg sha "$GITHUB_SHA" \
             'select(.draft == false and .tag_name == $tag and .target_commitish == $sha) | .html_url'
 fi

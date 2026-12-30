@@ -1,0 +1,16 @@
+# Overlay for two replicas on two eligible nodes. Replace external-nat
+# with the actual Helm release name. One replica may be down during rollout.
+replicaCount: 2
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 0
+    maxUnavailable: 1
+affinity:
+  podAntiAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      - topologyKey: kubernetes.io/hostname
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/name: external-nat-controller
+            app.kubernetes.io/instance: external-nat

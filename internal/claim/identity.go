@@ -35,6 +35,12 @@ func (s VIPReservationClaimSpec) ValidTarget() bool {
 		s.ServiceRef != nil && s.ServiceRef.Namespace != "" && s.ServiceRef.Name != "" && s.ServiceRef.UID != "" && s.Requester != "" && s.RequestID != ""
 }
 
+// BlocksDrain includes incomplete, deleting and foreign-prefixed objects.
+// Unlike BelongsTo it must not require a valid target or receipt.
+func BlocksDrain(x *VIPReservationClaim, requester string) bool {
+	return strings.HasPrefix(x.Name, Prefix) || x.Spec.Requester == requester
+}
+
 // BelongsTo recognizes a stored claim without granting permission to use it.
 func BelongsTo(x *VIPReservationClaim, requester string) bool {
 	if x == nil || !ValidRequester(requester) || x.Spec.Requester != requester || !x.Spec.ValidTarget() ||

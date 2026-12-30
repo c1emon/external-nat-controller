@@ -134,7 +134,8 @@ kubectl ext-nat --help
 
 **所需权限**
 
-- 查询只需对应资源的 `get` 或 `list`。Claim 默认按 `system:serviceaccount:external-nat-system:external-nat-controller` 及控制器的归属规则过滤。自定义部署用 `--requester system:serviceaccount:<命名空间>:<名称>` 指定实际请求者。过滤不改变调用者权限。列表一次读取匹配范围，映射较多时优先使用命名空间或名称限定范围。
+- 单资源查询只需对应资源的 `get` 或 `list`。`claim list` 和 `claim describe` 默认按 `system:serviceaccount:external-nat-system:external-nat-controller` 及控制器的归属规则过滤。自定义部署用 `--requester system:serviceaccount:<命名空间>:<名称>` 指定实际请求者。过滤不改变调用者权限。列表一次读取匹配范围，映射较多时优先使用命名空间或名称限定范围。
+- [协作退出诊断](#协作退出诊断)需要对控制器命名空间的 `external-nat-policy` 和 `external-nat-policy-snapshot` 两份 ConfigMap 有 `get` 权限，对集群级 VIPReservationClaim 和 NATGateway 有 `list` 权限。仅授权给负责协作的运维人员，无需 Secret 权限。
 - 提交前通过 `SelfSubjectAccessReview` 检查集群级 `natgatewayactions` 的 `create`，默认等待还检查 `get`。实际权限和准入仍由 API Server 执行。网关操作需要读取指定网关，退役还需列出所有命名空间的映射和集群级操作。
 - 清理确认需要读取指定映射和网关。仅在选定入口的公开证据不足或动态地址为空时，按申请 UID 读取单份受限日志，默认控制器命名空间为 `external-nat-system`，可用 `--controller-namespace` 指定。只授权对应 Secret 的 `get`，无需列出 Secret 或读取设备凭据。
 
@@ -493,13 +494,43 @@ entry-02  incident-102  已拒绝，异常已过期
 
 ## Claim 访问与初始化
 
+启用时先由 LB 管理方授权实际消费者，确认 Claim CRD、准入策略与 Deny Binding 已生效。再启用 Controller 的 Claim 访问，核对所有实例的实际认证身份和监听，最后配置 Cooperative 策略并开放申请。
+
+退出时先停新增协作申请，撤回旧业务并核清设备与 VIP 责任，移除 Cooperative 授权。保留原身份、访问和监听，等待主实例自动写回并回读 `claimRequester=none`。确认当前策略已同步、无残留协作责任或阻塞风险后，才关闭 Claim 访问并撤销专属权限和 LB 消费者授权。Helm 升级关闭 `claimAccess` 会移除其管理的专属 RBAC，应在升级前完成核验。仅重新 apply 原生清单会保留旧授权，须另行核对并撤销。正常退出禁止手改快照。
+
 全新部署且确认无历史责任时，在控制器命名空间仅首次创建配置快照，例如 `kubectl -n external-nat-system create configmap external-nat-policy-snapshot --from-literal=claimRequester=none`。该快照后续由控制器独占更新。已有环境先按[切换要求](claim-design.md#切换与待协调)核清旧责任，保留原快照和撤权依据，仅在核清后按原版本初始化字段。禁止用这一命令修复丢失的历史。
 
 纯独立部署默认关闭 Claim 访问。需要协作时先按 LB 同版说明验证消费者补丁、策略及 Deny Binding，再启用 Chart 的 `claimAccess` 或按实际身份单独应用[消费者授权示例](../config/examples/claim-consumer.yaml)，启用 `--claim-access --controller-user=system:serviceaccount:external-nat-system:external-nat-controller`。所有副本共用同一身份和[策略](api.md#策略-configmap)。保持访问直至旧申请、风险和交接全部核清，确认快照 claimRequester 已回到 none 后再关闭开关并撤销专用授权。授权不包含 LB 的状态、CRD、准入和批量删除。
 
-两种模式下，每个实例启动前均通过 `authentication.k8s.io/v1` 的 `SelfSubjectReview` 核实当前客户端用户名，限时 10 秒。部署前以实际身份执行 `kubectl auth whoami`，核对用户名与配置，确保允许创建 `selfsubjectreviews`。独立模式支持非匿名用户，启用 Claim 访问要求 ServiceAccount 身份。核验失败时进程退出，修复权限或配置后重启。首次绑定协作身份时还会重新核实。
+两种模式下，每个实例启动前均通过 `authentication.k8s.io/v1` 的 `SelfSubjectReview` 核实当前客户端用户名，限时 10 秒。部署前以实际身份执行 `kubectl auth whoami`，核对用户名与配置，确保允许创建 `selfsubjectreviews`。独立模式支持非匿名用户，启用 Claim 访问要求专用 ServiceAccount。两种模式均拒绝名为 `default` 的 ServiceAccount，已有部署见[升级前身份检查](install.md#升级和重装)。核验失败时进程退出，修复权限或配置后重启。首次绑定协作身份时还会重新核实。
 
-已绑定的快照不会随参数变更自动换人。旧快照中的身份若有误，先停止新增并隔离旧写入者。能恢复原身份时，用原身份和权限清理至标记回到 `none`。原身份无法恢复时，管理员须核对所有历史身份、Claim、映射 Secret、未决操作与设备风险。仅在已证明无遗留责任且策略为全独立后，按原 UID 和 resourceVersion 条件修复快照中的 `claimRequester` 为 `none`，保留其他字段。发生冲突须重新核查。无法证明时保持阻塞，不删除快照或强制解除保护。
+**仅限身份异常恢复**。已绑定的快照不会随参数变更自动换人。旧快照中的身份若有误，先停止新增并隔离旧写入者。能恢复原身份时，用原身份和权限清理至标记回到 `none`。
+
+原身份无法恢复时，管理员须核对所有历史身份、Claim、映射 Secret、未决操作与设备风险。只有已证明无遗留责任，且**当前源策略和已提交快照中的策略均有效、均不含 Cooperative 授权**，才可按快照原 UID 和 resourceVersion 条件修复 `claimRequester` 为 `none`，保留其他字段。发生冲突须重新核查。
+
+即使源策略已改为全独立，只要快照仍含 Cooperative，就禁止单独修改 requester。Controller 会先校验快照绑定，`none` 与协作策略冲突会阻止新策略同步。任一条件无法确认时保持阻塞，按[历史责任与身份交接要求](claim-design.md#切换与待协调)核查，禁止删除或重建快照。
+
+### 协作退出诊断
+
+以下命令适用于当前源码 CLI，1.0.0 不含此子命令。
+
+```sh
+kubectl ext-nat claim status
+kubectl ext-nat claim status --controller-namespace nat-system \
+  --requester system:serviceaccount:nat-system:nat-writer -o json
+```
+
+默认在 `external-nat-system` 查询。未传 `--requester` 时按所选命名空间的 `external-nat-controller` 推导，自定义 SA 或 VM 请指定完整实际身份。
+
+| 输出 | 解释 |
+|---|---|
+| `policySynced` | 仅比较源策略 UID、资源版本与快照来源，以及两份正文。身份匹配和主实例运行情况须另外核实。 |
+| `policyCooperative`、`snapshotCooperative` | 分别反映源策略和已保存策略是否包含协作授权。仅初始化标记时后者为 null。 |
+| `claimRequester` | 快照标记为 `none`，或与指定身份 `matched`、`mismatch`。初装也可出现 `none`。 |
+| `liveBlockingClaims` | 实时统计名称以 `ext-nat-` 开头或 requester 匹配的对象，包含未完整归属的记录。`claim list` 为空仍可能阻塞。身份不符时返回 null，表格显示短横线。 |
+| `gatewayCount`、`staleGateways`、`claimDrainBlockedGateways`、`pendingRoundGateways`、`unsafeEndpointCount` | 全部网关的公开状态汇总。状态可能滞后，明确归属独立责任的端点风险未必阻塞协作退出。 |
+
+各项分别读取，权限不足、对象缺失或查询失败时停止并核查。命令不查责任 Secret、监听状态或写入任期，无法证明主实例已完成全局核验。不要把计数为零、标记为 `none` 或命令成功作为自动撤权条件。
 
 升级本版本前先更新 NATGateway CRD，确认 status.claimDrainBlocked 字段可持久化。该字段记录没有目标明细等无法归属的网关风险，阻止撤销 Claim 权限和删除或迁移网关。旧版运行期间没有记录的风险需在撤权前逐网关完成有效的完整观察。不要手工清空风险标记。
 

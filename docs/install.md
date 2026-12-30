@@ -47,9 +47,33 @@ helm template external-nat "$chart" -n external-nat-system -f ./site-values.yaml
 - 集群内将 `gateway` 设为唯一网关名，确认节点能获取指定版本的镜像。默认两个副本，单实例设 `replicaCount: 1`。Pod 以 65532 运行，根文件系统和证书目录只读。
 - VM 填写实际 `controllerUser` 和 API Server 可达的 `webhook.url`（仅 HTTPS 源地址，使用合法 DNS 名、IPv4 或带方括号的 IPv6，不带路径）。每台 VM 另行指定同一个网关。Chart 不创建 ServiceAccount、Service 或 Deployment。先准备好[服务文件和身份](../deploy/vm/README.md)，待集群侧资源和证书就绪后启动。
 - 两种方式默认关闭 Claim。启用前完成 [LB 依赖、共享准入和身份核验](operations.md#claim-访问与初始化)，设 `claimAccess: true`，VM 同步设置环境文件。
-- 按[证书手册](webhook-tls.md)准备 cert-manager、cainjector 和已有签发者（默认同命名空间的 Issuer `external-nat-webhook-ca`）。自备证书时在 values 中设置 `webhook.certManager.enabled: false` 和 `webhook.caBundle` 的 PEM 多行文本，另行配置同命名空间的 TLS Secret `external-nat-webhook-tls` 或 VM 文件。私钥不得写入 values。使用 cert-manager 的 VM 需要分发和续签同步。
+- 按[证书手册](webhook-tls.md)准备 cert-manager、cainjector 和已有签发者（默认同命名空间的 Issuer `external-nat-webhook-ca`，不要在此存放 CA 签发私钥，使用本地 CA 时建议改用专用 ClusterIssuer）。自备证书时在 values 中设置 `webhook.certManager.enabled: false` 和 `webhook.caBundle` 的 PEM 多行文本，另行配置同命名空间的 TLS Secret `external-nat-webhook-tls` 或 VM 文件。私钥不得写入 values。使用 cert-manager 的 VM 需要分发和续签同步。
 
 集群内默认启用独立 HTTP 指标端点，部署前请按[监控手册](monitoring.md)限制抓取来源或关闭指标。ServiceMonitor 默认关闭。VM 默认仅允许本机采集。
+
+### 集群内调度与身份
+
+以下调度及 `serviceAccount` 字段适用于当前源码 Chart。已发布的 1.0.0 Chart 会忽略它们，升级前请在目标 Chart 的渲染结果中核实实际配置。
+
+双副本默认按发布名和应用标签优先分散到不同主机。单节点仍可调度，单副本不添加默认偏好。可按需填写 Pod 的 `nodeSelector`、`tolerations`、`topologySpreadConstraints`、容器的 `resources` 和 Deployment 的 `strategy`。VM 不生成 Deployment，这些字段不控制 VM。
+
+Chart 根据 Helm **合并后**的 `affinity` 决定是否添加默认偏好。空对象 `{}` 关闭默认偏好，非空对象按原生配置渲染。叠加多个 `-f` 时，后层的 `affinity: {}` 不会清除前层已有的硬反亲和。若已加载双节点示例，使用 `affinity: null` 恢复双副本默认软偏好，或用 `affinity: {podAntiAffinity: null}` 移除示例的 Pod 反亲和。更新策略独立合并，切换时一并核对渲染出的 `spec.strategy` 和 `spec.template.spec.affinity`。
+
+**只有两台合适节点且要求硬反亲和时**，将[双节点示例](../config/examples/two-node-values.yaml)合入现场 values，替换选择器中的发布名。核实两台节点均满足标签、污点和资源需求。默认滚更会尝试先加一个 Pod，可能因没有第三台主机而停滞。示例允许先减少一个副本（`maxSurge: 0`、`maxUnavailable: 1`），更新期间将短暂只剩一个 Webhook 端点，可能换主。此时避免同时维护另一节点。需要维持两个可用副本时预留额外可调度节点。单副本不要照搬此策略。检查 Pod 所在节点、调度事件、准入往返和[主备接管](operations.md#多副本与故障接管)。
+
+若要从前层的滚动更新切换到 `Recreate`，在后层写入 `strategy: {type: Recreate, rollingUpdate: null}`，显式清除继承的滚动参数。仅修改类型会保留旧参数，Chart 将拒绝渲染。`Recreate` 会先停止旧副本，期间 Webhook 可能没有可用端点，受保护的请求会被拒绝。
+
+默认创建发布命名空间中的 `external-nat-controller`。自定义 `serviceAccount.name` 可改用其他专用名称。**首次安装即使用外管身份**时，先独立创建并核对同命名空间的专用 SA，再配置：
+
+```yaml
+serviceAccount:
+  create: false
+  name: nat-writer
+```
+
+Chart 仍管理权限绑定，渲染不会检查 SA 是否存在。外管 SA 须允许 Kubernetes 自动挂载 API 凭据。安装前检查 `kubectl -n external-nat-system get sa nat-writer -o jsonpath='{.automountServiceAccountToken}'`（按实际名称替换）。命令成功且字段为空表示采用默认行为。若为 `false`，当前 Chart 不会覆盖该设置，Pod 缺少集群内凭据将无法启动。请改用允许挂载的专用 SA，并核实准入策略未禁用 Pod 的凭据挂载。
+
+核对 Pod、启动参数、Webhook 条件和所有绑定中的身份，并同步调整 LB 消费者准入和 CLI 的 `--requester`。VM 保持 `serviceAccount` 默认值，只设实际 `controllerUser`。切勿直接将上例用于接管已有 Helm SA，见下文。
 
 ### 仅源码构建
 
@@ -99,7 +123,21 @@ kubectl apply -f "$manifests/resources.yaml"
 
 任一步失败先停止处理后续步骤，检查冲突和权限。核对 CA 注入或自备信任链。集群内执行 `kubectl -n external-nat-system rollout status deployment/external-nat-controller`。VM 按[服务说明](../deploy/vm/README.md)启动并检查每个实例的 `/readyz`。确认[准入往返](operations.md#准入状态和故障处置)、写入 Lease 与策略快照正常后再接入业务。
 
+## GitOps 管理边界
+
+| 资源 | 管理方与删除影响 |
+|---|---|
+| Deployment、Service、Webhook、RBAC、可选 Certificate | 由 Helm 或清单管理方维护。删除 HelmRelease 可能触发卸载，停止上层 prune 不能保护被直接删除的 Release。 |
+| Namespace、外管 SA、设备凭据、签发 CA | 独立供应和保护。删除命名空间会连同未列入 Chart 的运行记录一起删除。 |
+| 源策略 ConfigMap、NATGateway、NATMapping | 管理员或业务方按授权声明，撤销声明前评估清理和设备影响。 |
+| 策略快照、责任 Secret、Lease | 初始快照只创建一次，其后由 Controller 维护。排除在持续覆盖、prune 和重装清理之外。 |
+| LB Claim CRD 和共享准入 | 由 LB 管理方维护。Chart 开启 Claim 后管理专属消费者 RBAC，勿重复应用同名授权清单。 |
+
+先准备身份、策略及证书依赖，再安装 Controller，待准入和身份核验通过后开放业务。Helm 默认将发布历史写入同命名空间的 Secret，也会落入[控制器权限范围](operations.md#controller-权限边界)。Flux 新装可独立设置 [storageNamespace](https://fluxcd.io/flux/components/helm/helmreleases/#storage-namespace)。已有 Release 改存储位置可能触发卸载重装，不作为普通升级操作。
+
 ## 升级和重装
+
+**从 1.0.0 升级前检查身份**。当前源码 Chart 和 Controller 均拒绝任意命名空间中名为 `default` 的 ServiceAccount，独立模式和 Claim 模式均适用。`default` 命名空间内的专用 SA 仍可使用。旧 VM 若使用默认 SA，先保留旧版本、原身份及权限，按[协作退出流程](operations.md#claim-访问与初始化)核清历史责任，完成身份交接后再升级。无法核清时暂停升级，禁止直接替换 requester 或重置快照。
 
 1. 核对原命名空间、网关 UID、认证身份、Claim 请求者、未决轮次与备份。用目标版本及复核过的完整 values 重新渲染，比较变更。禁止覆盖源策略、快照、映射 Secret 或清空状态。
 2. 两种方式都先执行上面的 CRD 应用与等待命令。仅更新三个自有 CRD。发生字段所有权冲突先核查，禁止强制接管。Helm 升级不会自动升级 CRD。
@@ -107,3 +145,7 @@ kubectl apply -f "$manifests/resources.yaml"
 4. 临时停机保留准入注册和权限，注意受保护操作可能阻塞。重装沿用原命名空间、身份和策略，跳过初始化。不要删除命名空间、CRD、共享 Claim 资源或对完整清单执行批量删除。卸载会移除准入与权限，不能代替网关退役和撤权。
 
 切换部署方式前核实身份的生命周期。Helm 从集群内切到 VM 会移除原先管理的 ServiceAccount，不能直接切换并假设旧凭据继续有效。先保证原身份独立存续，或按[协作退出流程](operations.md#claim-访问与初始化)核清旧责任后再换身份。原生 YAML 的 apply 会留下目标清单已移除的资源。切换时停用旧实例并复核残留授权。退出 Claim 后确认快照标记回到 `none`，核对并撤销遗留的 `external-nat-claim-consumer` ClusterRoleBinding 和专用 ClusterRole。
+
+**身份移交**。修改 SA 名称或从创建切到引用时，Helm 可能删除旧对象。同名重建会改变 UID 并影响关联令牌，SelfSubjectReview 核对用户名不能证明 UID 连续。Chart 不自动移交所有权。需要保留原身份时先核实旧清单的删除行为、对象归属、UID 和凭据存续，无法保证时保持原方式。VM 转回集群内也须先核实实际 SA 所在命名空间、身份、权限和证书入口，已有外管 SA 使用引用方式。切换期间停止新申请、排空并隔离旧实例，沿用原 Lease 与责任记录，逐项复核接管。
+
+撤销试点业务时按正常流程删除对应 Mapping 并等待设备清理与 Claim 释放。临时停机、升级回退和部署方式切换均保留恢复依据。永久退役不可逆，完整卸载前须另行确认设备退役、残余责任、旧主和授权清理。

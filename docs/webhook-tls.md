@@ -18,6 +18,14 @@
 
 Pod 将 Secret **整目录只读挂载**到证书目录，避免 `subPath` 固定旧文件。VM 由运维系统安全分发文件，先在同一文件系统暂存并核对证书对，再分别重命名覆盖，或原子切换版本目录软链接。使用 cert-manager 的 VM 也需安排每次续签后的分发。Chart 不负责向 VM 传输私钥。
 
+## 签发权限与启动顺序
+
+Controller 通过文件使用叶证书私钥。当前[命名空间 Role](operations.md#controller-权限边界)同时允许读写同命名空间的所有 Secret，元数据监听和只读挂载都不会收窄 API 权限。不要把签发 CA 私钥放在这里。使用外部签发者，或将专用 [CA ClusterIssuer](https://cert-manager.io/docs/configuration/ca/) 的私钥保存在受保护的集群资源命名空间（默认 `cert-manager`，核实实际配置）。
+
+先准备 cert-manager、cainjector 和签发限制，再启用签发者。限制 Certificate 和 CertificateRequest 的创建、修改及审批权限，核实其他命名空间不能使用该签发者，并约束允许的服务身份、SAN 和叶证书用途。仅指定 ClusterIssuer 名称不能限制签发范围，参见[请求审批](https://cert-manager.io/docs/policy/approval/)。
+
+确认签发者就绪后配置 `webhook.certManager.issuerKind: ClusterIssuer` 和实际 `issuerName`，再安装 Chart。依次核对 Certificate、叶证书投影、CA 注入、各副本就绪和 API Server 准入往返，之后再开放业务。期间保留 `failurePolicy: Fail`。
+
 ## 续签和 CA 迁移
 
 controller-runtime v0.25.3 默认监听文件事件并每 10 秒轮询。初次加载缺失或错配的证书对会阻止启动。运行中读取或配对失败时继续使用上次成功加载的证书对，修正文件后新连接可切换。仅更新中间链而保留相同叶证书和密钥可能无法触发替换，更新链时一并重签叶证书。轮询间隔不包括 Secret 投影、分发或注册传播时间。

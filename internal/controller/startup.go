@@ -33,6 +33,9 @@ func (o Options) verifyStartup(m ctrl.Manager) error {
 		o.ClaimAccess && !claim.ValidRequester(o.Controller) {
 		return StartupError("invalid controller username (Claim access requires a ServiceAccount)")
 	}
+	if strings.HasSuffix(o.Controller, ":default") && claim.ValidRequester(o.Controller) {
+		return StartupError("controller requires a dedicated ServiceAccount, not default")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	var review auth.SelfSubjectReview

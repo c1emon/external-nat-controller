@@ -1,0 +1,27 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "serviceAccount": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "create": {"type": "boolean"},
+        "name": {"type": "string"}
+      }
+    },
+    "affinity": {"type": ["object", "null"]},
+    "nodeSelector": {"type": "object", "additionalProperties": {"type": "string"}},
+    "tolerations": {"type": "array", "items": {"type": "object"}},
+    "topologySpreadConstraints": {"type": "array", "items": {"type": "object"}},
+    "resources": {"type": "object"},
+    "strategy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {"enum": ["Recreate", "RollingUpdate"]},
+        "rollingUpdate": {"type": ["object", "null"]}
+      }
+    }
+  }
+}

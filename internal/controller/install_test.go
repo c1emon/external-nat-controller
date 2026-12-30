@@ -52,6 +52,18 @@ func checkClaimConsumer(t *testing.T, objects chartObjects, subject rbac.Subject
 func TestInstallRendering(t *testing.T) {
 	const name = "external-nat-controller"
 	const vmURL = "webhook.url=https://nat.example.org:9443,controllerUser="
+	for _, flags := range []string{
+		"gateway=edge,serviceAccount.create=false",
+		"gateway=edge,serviceAccount.name=default",
+		"gateway=edge,serviceAccount.name=Invalid",
+		"gateway=edge,serviceAccount.create=maybe",
+		vmURL + "vm,serviceAccount.name=custom",
+		vmURL + "vm,serviceAccount.create=false",
+		vmURL + "system:serviceaccount:other:default",
+		vmURL + "system:serviceaccount:default:default,claimAccess=true",
+	} {
+		rejectChart(t, flags)
+	}
 	t.Run("standalone", func(t *testing.T) {
 		data, err := os.ReadFile("../../config/examples/claim-consumer.yaml")
 		must(t, err)
@@ -68,6 +80,8 @@ func TestInstallRendering(t *testing.T) {
 	}{
 		{"default", "gateway=edge", "system:serviceaccount:default:" + name, 2, false},
 		{"single", "gateway=edge,replicaCount=1,claimAccess=true", "system:serviceaccount:default:" + name, 1, true},
+		{"managed SA", "gateway=edge,claimAccess=true,serviceAccount.name=nat.writer", "system:serviceaccount:default:nat.writer", 2, true},
+		{"external SA", "gateway=edge,claimAccess=true,serviceAccount.create=false,serviceAccount.name=custom", "system:serviceaccount:default:custom", 2, true},
 		{"VM", vmURL + "nat-vm", "nat-vm", 0, false},
 		{"VM claims", vmURL + fixtureController + ",claimAccess=true", fixtureController, 0, true},
 	} {
@@ -77,10 +91,15 @@ func TestInstallRendering(t *testing.T) {
 			if ns, sa, ok := strings.Cut(strings.TrimPrefix(tc.user, "system:serviceaccount:"), ":"); ok {
 				want = rbac.Subject{Kind: "ServiceAccount", Namespace: ns, Name: sa}
 			}
-			var claimAccess bool
+			var claimAccess, created bool
 			for _, obj := range objects {
 				switch obj.GetKind() {
-				case "Service", "Deployment", "ServiceAccount":
+				case "ServiceAccount":
+					if created || obj.GetName() != want.Name || obj.GetNamespace() != want.Namespace {
+						t.Fatal("wrong ServiceAccount")
+					}
+					created = true
+				case "Service", "Deployment":
 					if tc.replicas == 0 {
 						t.Fatalf("VM owns %s", obj.GetKind())
 					}
@@ -103,10 +122,17 @@ func TestInstallRendering(t *testing.T) {
 					}
 				case "ConfigMap":
 					t.Fatalf("unexpected ConfigMap %s", obj.GetName())
-				case "Role", "Certificate", "ValidatingWebhookConfiguration":
+				case "ValidatingWebhookConfiguration":
+					if !strings.Contains(fmt.Sprint(obj.Object), fmt.Sprintf("request.userInfo.username == %q", tc.user)) {
+						t.Fatal("webhook identity mismatch")
+					}
+				case "Role", "Certificate":
 				default:
 					t.Fatalf("unexpected chart resource %s", obj.GetKind())
 				}
+			}
+			if created != (tc.replicas > 0 && !strings.Contains(tc.flags, "serviceAccount.create=false")) {
+				t.Fatal("unexpected ServiceAccount ownership")
 			}
 			if claimAccess != tc.claims {
 				t.Fatal("Claim permissions differ from claimAccess")
@@ -124,7 +150,7 @@ func TestInstallRendering(t *testing.T) {
 			var svc core.Service
 			must(t, runtime.DefaultUnstructuredConverter.FromUnstructured(objects.find(t, "Service", "external-nat-webhook").Object, &svc))
 			pod := d.Spec.Template.Spec
-			if ptr.Deref(d.Spec.Replicas, 0) != tc.replicas || pod.ServiceAccountName != name || len(svc.Spec.Selector) == 0 || !maps.Equal(svc.Spec.Selector, d.Spec.Template.Labels) || len(pod.Containers) != 1 {
+			if ptr.Deref(d.Spec.Replicas, 0) != tc.replicas || pod.ServiceAccountName != want.Name || len(svc.Spec.Selector) == 0 || !maps.Equal(svc.Spec.Selector, d.Spec.Template.Labels) || len(pod.Containers) != 1 {
 				t.Fatal("deployment and webhook service mismatch")
 			}
 			sc := pod.SecurityContext

@@ -3,7 +3,6 @@ package controller
 import (
 	"context"
 	"slices"
-	"strings"
 
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/claim"
@@ -126,7 +125,7 @@ func (e *Engine) claimsDrained(ctx context.Context, db inventory) (bool, error) 
 		return false, err
 	}
 	for _, x := range list.Items {
-		if strings.HasPrefix(x.Name, claim.Prefix) || x.Spec.Requester == e.Controller {
+		if claim.BlocksDrain(&x, e.Controller) {
 			return false, nil
 		}
 	}

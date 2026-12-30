@@ -4,7 +4,7 @@
 
 ## 从发布附件安装
 
-无需源码。在空目录放入同一版的 `SHA256SUMS`、Chart 包和需要的其他附件。以下以 1.0.0 为例，预发布时改为如 `1.0.0-rc.1`。从可信发布记录另取 `SHA256SUMS` 自身的摘要，设置 `APPROVED_SHA256`。在使用每份附件前核验，任一步失败立即停止。
+无需源码。在空目录放入同一版的 `SHA256SUMS`、Chart 包和需要的其他附件。以下以公开的 1.0.0 为例。核验 1.1.0 草稿时，将下方 `version` 改为 `1.1.0` 并使用同一草稿的附件与摘要。从可信发布记录另取 `SHA256SUMS` 自身的摘要，设置 `APPROVED_SHA256`。在使用每份附件前核验，任一步失败立即停止。
 
 ```sh
 set -eu
@@ -53,7 +53,7 @@ helm template external-nat "$chart" -n external-nat-system -f ./site-values.yaml
 
 ### 集群内调度与身份
 
-以下调度及 `serviceAccount` 字段适用于当前源码 Chart。已发布的 1.0.0 Chart 会忽略它们，升级前请在目标 Chart 的渲染结果中核实实际配置。
+以下调度及 `serviceAccount` 字段适用于 1.1.0 Chart。已发布的 1.0.0 Chart 会忽略它们，升级前请在目标 Chart 的渲染结果中核实实际配置。
 
 双副本默认按发布名和应用标签优先分散到不同主机。单节点仍可调度，单副本不添加默认偏好。可按需填写 Pod 的 `nodeSelector`、`tolerations`、`topologySpreadConstraints`、容器的 `resources` 和 Deployment 的 `strategy`。VM 不生成 Deployment，这些字段不控制 VM。
 
@@ -137,7 +137,7 @@ kubectl apply -f "$manifests/resources.yaml"
 
 ## 升级和重装
 
-**从 1.0.0 升级前检查身份**。当前源码 Chart 和 Controller 均拒绝任意命名空间中名为 `default` 的 ServiceAccount，独立模式和 Claim 模式均适用。`default` 命名空间内的专用 SA 仍可使用。旧 VM 若使用默认 SA，先保留旧版本、原身份及权限，按[协作退出流程](operations.md#claim-访问与初始化)核清历史责任，完成身份交接后再升级。无法核清时暂停升级，禁止直接替换 requester 或重置快照。
+**从 1.0.0 升级前检查身份**。1.1.0 Chart 和 Controller 均拒绝任意命名空间中名为 `default` 的 ServiceAccount，独立模式和 Claim 模式均适用。`default` 命名空间内的专用 SA 仍可使用。旧 VM 若使用默认 SA，先保留旧版本、原身份及权限，按[协作退出流程](operations.md#claim-访问与初始化)核清历史责任，完成身份交接后再升级。无法核清时暂停升级，禁止直接替换 requester 或重置快照。
 
 1. 核对原命名空间、网关 UID、认证身份、Claim 请求者、未决轮次与备份。用目标版本及复核过的完整 values 重新渲染，比较变更。禁止覆盖源策略、快照、映射 Secret 或清空状态。
 2. 两种方式都先执行上面的 CRD 应用与等待命令。仅更新三个自有 CRD。发生字段所有权冲突先核查，禁止强制接管。Helm 升级不会自动升级 CRD。

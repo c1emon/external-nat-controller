@@ -13,7 +13,9 @@
 
 [Gateway API v1](gateway-api.md) 定版提交为 `f993a8e04e46499668cffcdb8cef836fcb0897e0`，与首版使用的 v1-d2 线上兼容。两端独立发布。协议未变时可沿用已发布的插件包，记录其版本、摘要、配对 Controller 及实际验证范围，无需重建插件。
 
-源 Chart.version 指定基础版本 1.0.0。打包输入为 v1.0.0 或 v1.0.0-rc.N，其他基线在编译前拒绝。版本参数写入镜像标签、Chart appVersion、Krew 清单和两端二进制。Chart 包版本不带 v。源码直接构建的二进制和默认镜像标签保留 dev。
+本轮仅准备 Controller `v1.1.0` 草稿，复用已发布的 OPNsense 插件 `1.0.0`（`a038648`）及 LB `v0.4.0`。上方 1.0.0 摘要和历史验收记录不适用于新制品。
+
+源 Chart.version 指定基础版本 1.1.0。打包输入为 v1.1.0 或 v1.1.0-rc.N，其他基线在编译前拒绝。版本参数写入镜像标签、Chart appVersion、Krew 清单和两端二进制。Chart 包版本不带 v。源码直接构建的二进制和默认镜像标签保留 dev。
 
 无需集群凭据即可运行 `controller --version` 和 `kubectl ext-nat --version`。打包时检查本机能直接运行的归档程序。在 Linux amd64 发布作业核对两种程序，其他架构按实际运行环境复核。版本号不替代 SHA256 和配对记录。
 
@@ -23,7 +25,7 @@
 
 ```sh
 set -eu
-tag=v1.0.0-rc.1
+tag=v1.1.0
 bash hack/release.sh "$tag" dist
 bash hack/image.sh dist dist/controller-image.oci.tar
 (cd dist && sha256sum controller-image.oci.tar >> SHA256SUMS)
@@ -36,7 +38,7 @@ bash hack/verify-release.sh dist "$tag" "$digest"
 | controller-linux-{amd64,arm64}.tar.gz | 解压对应架构的 controller、systemd 单元、环境文件样例和 VM values，按[部署说明](install.md)核实路径与权限 |
 | controller-image.oci.tar | 从上述两份程序构建，含两个 Linux 平台。供候选验证及原样推送，使用支持 OCI 索引的工具读取 |
 | kubectl-ext_nat-{linux,darwin}-{amd64,arm64}.tar.gz、ext-nat.yaml | 解压到 PATH 或使用本地 Krew 清单。正式公开前用下列离线参数 |
-| external-nat-controller-1.0.0-rc.1.tgz | Helm Chart 版本去掉 v，镜像标签保留 v。集群内指定 gateway。VM 模式将 Chart 的 gateway 留空，在每台 VM 的 controller.env 中设置 GATEWAY |
+| external-nat-controller-1.1.0.tgz | Helm Chart 版本去掉 v，镜像标签保留 v。集群内指定 gateway。VM 模式将 Chart 的 gateway 留空，在每台 VM 的 controller.env 中设置 GATEWAY |
 | crds.yaml、resources.yaml、install.yaml | 三个自有 CRD、示例资源、二者合并清单。默认双副本、cert-manager、独立模式。务必替换示例网关 edge 并核实准入与证书。升级先单独处理 CRD |
 | SHA256SUMS | 其余 12 份附件的摘要。批准前另核对工作流摘要中的 SHA256SUMS 自身摘要 |
 
@@ -68,7 +70,7 @@ PATH="$KREW_ROOT/bin:$PATH" kubectl ext-nat --help
 现已移除旧提交例外。创建草稿前核对默认分支和触发提交。下载和公开时均要求草稿目标、触发提交与实时默认分支 HEAD 相同。若目标已过期，停止发布，先核清已有草稿、标签和 GHCR 制品。已有公开制品时保留原版本，改用新补丁版本重新准备和验收。禁止直接把旧制品改指新提交。
 
 - M5A 通过且另获正式发布授权后，选择 publish，输入相同 tag、draft_id 和 approved_sha256（已验收的 SHA256SUMS 文件摘要）。环境审批人复核提交、摘要、配对及授权。作业下载指定草稿，复验附件和 GitHub 记录的摘要，不重新构建。
-- 同时检查 ghcr.io/c1emon/external-nat-controller 和 ghcr.io/c1emon/charts/external-nat-controller 的版本。仅明确不存在才推送，已有内容须与候选一致。回读镜像索引及 Chart，重新核对草稿再公开 GitHub Release。插件由其负责人单独批准公开。
+- 同时检查 ghcr.io/c1emon/external-nat-controller 和 ghcr.io/c1emon/charts/external-nat-controller 的版本。仅明确不存在才推送，已有内容须与候选一致。回读镜像索引及 Chart，重新核对草稿再公开 GitHub Release。仅发布新版插件时才需其负责人单独批准。复用已发布的插件时，核对版本和包摘要即可，无需重新发布插件。
 - 每次写入镜像、Chart 以及公开 Release 前，作业通过 GitHub GraphQL 查询当前默认分支名与 HEAD，分别比对发布触发时的 `GITHUB_REF` 和 `GITHUB_SHA`。查询失败、结果不完整或不匹配均停止。查询与写入之间仍可发生变化，审批至发布完成期间应暂停默认分支变更。可用 `bash hack/registry-test.sh` 离线回归这些检查。
 - 两个包与 Release 无法原子发布。中断时记录已经公开的内容，排除权限或网络问题后仅重试原草稿。内容冲突、分支变化或已出现标签时停止并人工核对，禁止覆盖已有版本。已发布版本的问题用新补丁版本处理。
 - 公开后核实标签实际指向、Release 状态、下载权限、全部附件摘要和两种安装。使用公开 URL 验证 Krew 下载，按正式地址拉取两个平台镜像及 Chart 并比对。记录结果和适用范围。

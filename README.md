@@ -122,9 +122,9 @@ kubectl -n network-system delete natmapping web-public
 
 Verify that new connections to the old entry stop reaching the backend. Existing sessions follow firewall state. If deletion stalls, [check cleanup evidence](docs/lifecycle.md#清理完成判据) before reusing the VIP. Keep the finalizer and gateway credentials in place while cleanup is pending.
 
-## Changes since 1.0.0
+## Preparing Controller 1.1.0
 
-The source chart adds [scheduling and ServiceAccount options](docs/install.md#集群内调度与身份). The source CLI adds [`kubectl ext-nat claim status`](docs/operations.md#协作退出诊断) for read-only diagnostics. These features are absent from the 1.0.0 downloads. If a VM uses a ServiceAccount named `default`, [complete the identity handoff](docs/install.md#升级和重装) before upgrading.
+Controller 1.1.0 is in preparation and targets the existing OPNsense plugin 1.0.0. The source chart adds [scheduling and ServiceAccount options](docs/install.md#集群内调度与身份). The source CLI adds [`kubectl ext-nat claim status`](docs/operations.md#协作退出诊断) for read-only diagnostics. These features are absent from the 1.0.0 downloads. If a VM uses a ServiceAccount named `default`, [complete the identity handoff](docs/install.md#升级和重装) before upgrading.
 
 ## Development
 

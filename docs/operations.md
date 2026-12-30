@@ -512,7 +512,7 @@ entry-02  incident-102  已拒绝，异常已过期
 
 ### 协作退出诊断
 
-以下命令适用于当前源码 CLI，1.0.0 不含此子命令。
+以下命令适用于 1.1.0 CLI，1.0.0 不含此子命令。
 
 ```sh
 kubectl ext-nat claim status

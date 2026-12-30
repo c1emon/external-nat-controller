@@ -4,7 +4,7 @@
 
 [Gateway API v1](docs/gateway-api.md) 已定版，沿用两端 1.0.0 的线上协议。Controller 与插件独立发版，Kubernetes NAT 资源仍为 `v1alpha1`。
 
-**已合入，尚未发布**。Chart 增加[调度、更新策略与外管身份](docs/install.md#集群内调度与身份)，CLI 增加[Claim 退出诊断](docs/operations.md#协作退出诊断)。旧 VM 使用默认 SA 时须先完成[身份交接](docs/install.md#升级和重装)。
+**Controller 1.1.0 准备中，尚未发布**。配对已发布的 OPNsense 插件 1.0.0，无需重装。Chart 增加[调度、更新策略与外管身份](docs/install.md#集群内调度与身份)，CLI 增加[Claim 退出诊断](docs/operations.md#协作退出诊断)。旧 VM 使用默认 SA 时须先完成[身份交接](docs/install.md#升级和重装)。
 
 ## Controller 开发阶段
 

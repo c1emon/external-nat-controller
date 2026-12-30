@@ -2,6 +2,8 @@ External NAT Controller publishes Kubernetes LoadBalancer Services through a sin
 
 ## Compatibility and validation
 
+Gateway API v1 is stable. The wire protocol is unchanged from the v1-d2 baseline used by both 1.0.0 releases.
+
 - Paired OPNsense plugin and package checksum — Pending M5A
 - Tested Kubernetes, OPNsense, deployment modes and architectures — Pending M5A
 - Verified scenarios, evidence, known limitations and recovery notes — Pending M5A

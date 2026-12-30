@@ -138,4 +138,4 @@ The detailed guides are in Chinese. For local links between projects, check out 
 
 - [Mapping and gateway API](docs/api.md) · [Public address groups](docs/external-addresses.md) · [VIP reservations](docs/claim-design.md)
 - [Operations and recovery](docs/operations.md) · [Monitoring](docs/monitoring.md) · [Mapping lifecycle](docs/lifecycle.md)
-- [Gateway protocol](docs/gateway-api.md) · [Release guide](docs/release.md) · [Roadmap and validation](ROADMAP.md)
+- [Gateway API v1 (Stable)](docs/gateway-api.md) · [Release guide](docs/release.md) · [Roadmap and validation](ROADMAP.md)

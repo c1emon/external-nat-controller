@@ -1,6 +1,6 @@
 # External NAT Controller 首版需求基线
 
-**2026-12-29 修订。** 首版统一采用网关插件。Controller 负责业务决策，插件负责持续执行。两端遵循 [Gateway API v1-d2](gateway-api.md) 及[同版样例](../contracts/gateway/v1/examples/README.md)。
+**2026-12-29 修订。** 首版统一采用网关插件。Controller 负责业务决策，插件负责持续执行。两端遵循 [Gateway API v1（Stable）](gateway-api.md) 及[同版样例](../contracts/gateway/v1/examples/README.md)。
 
 ## 基线范围
 

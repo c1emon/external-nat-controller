@@ -11,6 +11,8 @@
 
 ## 版本核对
 
+[Gateway API v1](gateway-api.md) 已定版，与首版使用的 v1-d2 线上兼容。两端独立发布。协议未变时可沿用已发布的插件包，记录其版本、摘要、配对 Controller 及实际验证范围，无需重建插件。
+
 源 Chart.version 指定基础版本 1.0.0。打包输入为 v1.0.0 或 v1.0.0-rc.N，其他基线在编译前拒绝。版本参数写入镜像标签、Chart appVersion、Krew 清单和两端二进制。Chart 包版本不带 v。源码直接构建的二进制和默认镜像标签保留 dev。
 
 无需集群凭据即可运行 `controller --version` 和 `kubectl ext-nat --version`。打包时检查本机能直接运行的归档程序。在 Linux amd64 发布作业核对两种程序，其他架构按实际运行环境复核。版本号不替代 SHA256 和配对记录。
@@ -53,7 +55,7 @@ PATH="$KREW_ROOT/bin:$PATH" kubectl ext-nat --help
 
 ## 准备草稿
 
-1. 确认仓库为 c1emon/external-nat-controller，默认分支受保护。LB 与插件均从公开仓库按提交检出，使用 Actions 默认只读权限，不另配跨仓令牌。固定 LB v0.4.0（9094364）的 config/claims 和相邻 config/examples。PHP 联测固定插件 `a038648`。运行前确认该提交在插件远程仓库可读，与拟发布插件源码一致。若插件配对有变化，更新工作流固定提交并重新核对。插件仓按其独立发布手册生成 pkg 草稿。
+1. 确认仓库为 c1emon/external-nat-controller，默认分支受保护。LB 与插件均从公开仓库按提交检出，使用 Actions 默认只读权限，不另配跨仓令牌。固定 LB v0.4.0（9094364）的 config/claims 和相邻 config/examples。PHP 联测固定插件 `a038648`。运行前确认该提交在插件远程仓库可读，与配对插件包的源码一致。若插件配对有变化，更新工作流固定提交并重新核对。仅在需要发布新插件时，才按插件仓独立发布手册生成 pkg 草稿。
 2. 在 GitHub 的 `release` 环境中仅允许分支 `main`，不允许同名标签。单人维护时将仓库所有者 `c1emon` 设为必需审批人，关闭 Prevent self-review，禁止管理员绕过环境保护。维护者可以手动批准自己发起的 `publish` 作业。生成草稿的 `prepare` 流程不使用此环境。
 3. 环境分支限制与仓库的 `main` 分支保护分别配置。核实 Actions 对两个 GHCR 包的写入权限，确保只有受信发布作业写入，禁止并发人工改写。两仓发布作业使用干净、无额外登录行为的交互式 zsh。
 4. 选择 prepare 和 vX.Y.Z 或 vX.Y.Z-rc.N，主版本从 1 开始。测试作业只读，运行单测、竞态检测、vet、[VM 启动参数检查](../deploy/vm/check.sh)、envtest 和六项单列 PHP 联测（含 Resume），生成制品。独立草稿作业复验摘要，检查同名标签和 Release，再上传附件。记录运行、提交、草稿数字 ID 和摘要。上传失败时人工检查可能残留的草稿。

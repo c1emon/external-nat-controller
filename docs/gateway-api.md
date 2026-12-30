@@ -1,8 +1,15 @@
 # Gateway API v1
 
-**契约修订 v1-d2 · 2026-12-25**　本文和[共用 JSON 样例](../contracts/gateway/v1/examples/README.md)是双方唯一协议基线。用 Markdown 规定语义，用样例记录交互，C1 契约测试直接读取同目录样例。涉及双方的改动先协调，再同步更新文档、样例及相关测试，联验和发布均记录共同采用的 Controller 提交。无需另维护 OpenAPI 定义。此前 0.x 实验包从未声明完整 v1，不兼容旧草案。设备接入细节见 [OPNsense](opnsense.md)，业务条件见[调谐设计](gateway-adapter-design.md)。本文描述目标，未声明已验收。
+**Stable · 2026-12-30 定版**。本文规定 Controller 与网关插件的协议语义，[共用 JSON 样例](../contracts/gateway/v1/examples/README.md)记录交互并由契约测试直接读取。设备绑定见 [OPNsense](opnsense.md)，业务条件见[调谐设计](gateway-adapter-design.md)。
 
-本次在 v1-d1 删除回执勘误的基础上明确[各兼容等级的操作范围](#兼容性与操作范围)、[预检结果关联](#预检结果关联)及[退避范围](#错误与退避)。修订号只用于双方对照，线上仍用 `apiVersion: "v1"`，路径不变。无需协商修订号，不将它写入网关持久版本 `revision`。
+v1 沿用 [Controller 1.0.0 的 v1-d2 基线](https://github.com/c1emon/external-nat-controller/blob/5fb8a39412626fa5ed3ec922ef346df73abb683c/docs/gateway-api.md)和 [OPNsense 插件 1.0.0](https://github.com/c1emon/opnsense-external-nat/tree/a03864849102a6064b8d4df675a607c3b880a442) 的线上行为。路径、`apiVersion: "v1"`、字段和交互语义不变。两端无需为定版升级或迁移数据。历史记录中的 v1-d1、v1-d2 仅标识文档修订，不参与协商，也不写入网关持久版本 `revision`。早期 0.x 实验包不据此获得完整 v1 支持。
+
+## 版本演进
+
+- Controller 和插件独立发布。新配对仍须核实[兼容等级、能力与授权](#兼容性与操作范围)，在发行说明中记录实际配对、共同采用的契约提交和验证范围。协议稳定不代表所有平台或组合均已实测。
+- v1 可勘误、增加旧客户端可忽略的响应字段或按能力启用可选功能。旧端拒绝未知请求字段，客户端只有在确认对端支持后才能发送新增字段。无法确认时沿用原有交互，依赖新能力的操作保持阻塞。
+- 删除既有字段、不兼容地改变类型、必填条件、写入效果、幂等或恢复语义须采用新主版本（如 v2）。不得在 v1 中重新解释历史请求或回执。
+- 双方先协调协议变更，再同步本文、样例和相关测试。后续勘误通过 Git 提交追踪，不引入新的线上修订号。
 
 ## 传输和共同字段
 
@@ -35,7 +42,7 @@
 
 ## 发现与预检
 
-- capabilities 返回 `pluginVersion` 和 `platformVersion` 字符串、`compatibility`（Full / CleanupOnly / Unsupported）、`permissions`（Read、Write 子集）、`profiles[]` 和 `limits`。每个 profile 为 `{family,mode,protocol,addressType,multipleExternalEntries}`，精确组合独立，不跨行拼接。多入口数组为 Addresses、Ports、Combined 的子集，空数组仅单入口。插件公布验证过且本地启用的能力，Controller 不再配置或回传副本。共享限制见[多入口](gateway-adapter-design.md#多入口共享内网端点)。
+- capabilities 返回 `pluginVersion` 和 `platformVersion` 字符串、`compatibility`（Full / CleanupOnly / Unsupported）、`permissions`（Read、Write 子集）、`profiles[]` 和 `limits`。每个 profile 为 `{family,mode,protocol,addressType,multipleExternalEntries}`，精确组合独立，不跨行拼接。多入口数组为 Addresses、Ports、Combined 的子集，空数组仅单入口。IPv6 Firewall Direct 的 `multipleExternalEntries` 必须为空数组。插件公布验证过且本地启用的能力，Controller 不再配置或回传副本。共享限制见[多入口](gateway-adapter-design.md#多入口共享内网端点)。
 - limits 为 `{maxMappings,maxEndpoints,maxBatch,maxRequestBytes}`，前两项是网关非负整数上限，后两项是单请求项数及字节正整数上限。check 按候选数、apply 按两个数组合计、接口过滤按查询对数检查。客户端拆批须先处理全局业务冲突，每批重新核实版本。不得用分页缺项或截断清单证明删除。
 - status 返回 `{changeToken,health,limits,usage,protection}`。health 为 Ready / Degraded / Unknown，usage 为 `{mappings,endpoints}`，各为非负整数，未知为 null。仅作刷新提示，不代替 observe。
 - interfaces 用 `{}` 枚举全部获准入口接口和可查询族，含无映射、无地址的组合。也可传非空去重 `queries:[{interface,family}]`，任一指定组合超出读取授权或不存在统一拒绝 403 LocalDenied，不泄露其他接口。获准且已配置的组合采集失败仍返回 200，相关组合标 Unknown。成功返回 `interfaces[]`，每个组合一项 `{interface,family,state,addresses,reasons,observedAt}`，可另带 displayName 字符串。state 为 Ready（至少一项 Available）、NotReady（确认无可用地址）或 Unknown（读取不可信）。Unknown 不作为空集，旧快照只供标记过期。reasons 为原因码数组，如 LinkDown、NoAddress、NoEligibleAddress、AddressStabilizing、ObservationFailed。
@@ -58,7 +65,7 @@
 
 ### 预检结果关联
 
-成功的 check 响应须为每个候选 `mappingId` 恰好返回一项结果，不得返回请求外的 ID。按 ID 精确关联，顺序任意。插件可逐项返回 Unknown。
+成功的 check 响应中，`revision` 必须等于请求的 `expectedRevision`。每个候选 `mappingId` 恰好返回一项结果，不得返回请求外的 ID。按 ID 精确关联，顺序任意。Allow 的 `reason` 为 null，Deny 和 Unknown 必须给出非空原因码。
 
 Controller 先核实响应整体及请求版本，再检查逐项关联。缺项、同一 ID 重复（即使结论相同）、结论冲突或单项内容无效时，将受影响的候选判为 `Unknown`，保留其他可独立核实的结果。对可识别的请求外 ID 报告协议异常并丢弃，不创建候选。无法核实整体响应或界定影响范围时整批按 `Unknown` 处理，例如结果缺少可识别的 ID。禁止按位置补齐或用后一项覆盖前一项。收到 409 时仍须重读重算。
 
@@ -82,7 +89,7 @@ Firewall 仅适用于合规公网 IPv6。除 metadata 外均不可变。静态�
 
 ## observe
 
-**Dynamic 的等待和退出。** 按[动态跟随](../contracts/gateway/v1/examples/dynamic-follow.json)和[IPv4 歧义](../contracts/gateway/v1/examples/dynamic-ipv4-ambiguity.json)区分以下事实。沿用 v1-d2 的可扩展原因码，线上请求和观察中的 Dynamic Mapping 均省略 `externalAddress`，不能传空串或 null。
+**Dynamic 的等待和退出。** 按[动态跟随](../contracts/gateway/v1/examples/dynamic-follow.json)和[IPv4 歧义](../contracts/gateway/v1/examples/dynamic-ipv4-ambiguity.json)区分以下事实。沿用 v1 的可扩展原因码，线上请求和观察中的 Dynamic Mapping 均省略 `externalAddress`，不能传空串或 null。
 
 | 当前事实 | 声明及实际结果 |
 | --- | --- |
@@ -115,7 +122,7 @@ apply 请求 `{expectedRevision,upsert:[{intent,mapping}],delete:[mappingId]}`�
 | --- | --- |
 | Create | 接纳新声明，允许动态零地址。已有相同声明返回 Unchanged，不能恢复停止项或重放失败。网络参数不符优先 IdMismatch |
 | Update | 仅替换展示信息，省略保留、空对象清空，不改变授权、阶段或成功时间。其他操作显式传入不同 metadata 拒绝 |
-| Restore | 仅由 Controller 复核业务授权和保护后对已核清的 Stopped 映射显式提交。插件重验本地条件。恢复接纳成功产生新逻辑版本并清除原停止和已核清偏差，未接纳则保留。后续普通实际开放失败归新版本。已恢复的相同请求不重复开放 |
+| Restore | 仅由 Controller 复核业务授权和保护后对已核清的 Stopped 映射显式提交。插件重验本地条件。恢复接纳成功产生新逻辑版本并清除原停止和已核清偏差，未接纳则保留。后续普通实际开放失败归新版本。版本校验通过且操作未被保护或执行条件阻断时，对已恢复的相同声明返回 Unchanged、已有逻辑版本和空 effects，不重复开放 |
 | Delete | 仅在 delete 数组指定原 ID。先阻止所有开放和恢复，核清迟到写入、声明、运行入口及可恢复残留后才报 Deleted。不能补开其他缺失项 |
 
 返回 `{results,risks}`，每个输入恰好一项 `{mappingId,operation,outcome,reason,mappingVersion,effects}`。operation 同上。outcome 取 Accepted（已持久接纳 Create 或 Restore，实际开放另查）、Unchanged、Updated、Deleted、Rejected（未接纳或明确未执行）、Failed（已确认操作失败）、Unknown（结果未定）。reason 成功无异常为 null，否则给稳定原因码。无可确认关联版本时 mappingVersion 为 null。effects 为已知副作用数组，取 MappingSaved、MetadataSaved、OpeningStarted、CommitSaved、RecoveryBlocked、WithdrawalVerified、DeclarationRemoved、RevisionAdvanced。空数组不证明未执行。统一按 ID 关联，不依赖返回顺序。
@@ -125,7 +132,7 @@ apply 请求 `{expectedRevision,upsert:[{intent,mapping}],delete:[mappingId]}`�
 - 逻辑接纳和实际开放分别核实。只修改展示信息不换逻辑版本。Deleting 禁止改动或恢复。明确禁止恢复、跨版本、身份不明或清理中不得重开。执行者必须在网关内串行协调，排队动作执行前重新核实当前版本、授权和保护。
 - 普通拒绝不影响独立操作。排除明确无效申请后仲裁，已有占用独立保留。共享执行异常停止本批后续新增并标 Rejected / ExecutionBlocked，保留已知结果。若声明已持久接纳，实际加载失败仍报 Accepted 并提供原因，结合 observe 判断。已确认无副作用的普通失败由插件独立退避重试，禁止 Controller 发送 Retry。未核清前只核实或撤销。
 - 响应丢失先 observe。对照原请求版本、逻辑身份、不可变字段及持久版本，允许插件期间已换址，不能用当前地址或 PF 反推原接纳。旧版请求不会再次执行。查无 ID 仍有迟到风险时以新版本显式删除，核清后再释放。普通查询和缺失修复不改写历史。非本批修复在批次结束后立即独立调度。
-- resume 请求 `{expectedRevision,eventId}`，响应 `{eventId,outcome,protection}`，outcome 为 Resolved / Rejected / Unknown。管理员协调、原因及风险核清后仅移除指定事件，不清除停止、紧急禁用或其他事件。回执丢失按事件 ID 重读完整保护。网关管理操作不走 apply。
+- resume 请求 `{expectedRevision,eventId}`，响应 `{eventId,outcome,protection}`，outcome 为 Resolved / Rejected / Unknown。HTTP 200 须回显请求的事件 ID，`revision` 非空且不小于 `expectedRevision`。仅当版本严格推进、`protection.complete=true` 且 `incidents` 中已无指定事件时，才能报告 Resolved。管理员协调、原因及风险核清后仅移除指定事件，不清除停止、紧急禁用或其他事件。回执丢失按事件 ID 重读完整保护。网关管理操作不走 apply。
 
 ### apply 回执的逻辑版本
 
@@ -149,7 +156,7 @@ reason、reasons 和 error.code 是可扩展诊断码，如 TargetMismatch（目
 
 | 范围 | 结果及处置 |
 | --- | --- |
-| 整批 | 400 InvalidRequest / DuplicateId，401 或 403 认证或授权失败，409 RevisionConflict，413 请求过大。已明确整批未执行才可重新计算 |
+| 整批 | 400 InvalidRequest / DuplicateId，401 或 403 认证或授权失败，409 RevisionConflict，413 请求字节数超限。已明确整批未执行才可重新计算 |
 | 单项 | InvalidEntry 为网络参数非法，UnsupportedProfile 为合法组合未支持，LocalDenied 为本地拒绝，PolicyUnreadable 为授权未知。IdMismatch、NotFound、EntryConflict、AdminConflict、CapacityExceeded 分别核实身份、占用或额度 |
 | 保护或执行 | PendingOperation、RecoveryBlocked、EvidenceIncomplete、VerifyFailed、ExecutionBlocked 保留原因和相应范围。未核清的提交或清理不可自动当作失败重发 |
 | 传输 | 429 或 503 等响应带有效 `Retry-After` 时接受非负秒数或 HTTP 日期。仅有 `error.retryScope` 不指定等待时长。缺少有效等待时间仍按常规退避及已有约束处理 |

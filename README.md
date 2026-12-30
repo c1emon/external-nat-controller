@@ -2,6 +2,8 @@
 
 Expose an existing Kubernetes `LoadBalancer` Service through an OPNsense gateway. A `NATMapping` selects the Service and the ports to publish. For example, you can forward public TCP port 8443 to a web Service on port 443 and keep its metrics port private.
 
+**Stable release** · [External NAT Controller 1.0.0](https://github.com/c1emon/external-nat-controller/releases/tag/v1.0.0) · [OPNsense plugin 1.0.0](https://github.com/c1emon/opnsense-external-nat/releases/tag/v1.0.0)
+
 ## Why use it?
 
 Several applications can share one public IPv4 address. Application owners manage their entries alongside their Services, while the cluster operator controls which namespaces, destination IPs and ports are allowed. The gateway administrator decides which addresses and firewall rules the device can use.
@@ -36,7 +38,7 @@ flowchart LR
 ## Quick start
 
 > [!IMPORTANT]
-> The 1.0.0 draft artifacts passed [targeted checks in an isolated lab](docs/m5a.md). Publication is pending. Start in an isolated network with one gateway. The controller can change live firewall rules once access is enabled.
+> Version 1.0.0 passed [targeted checks in an isolated lab](docs/m5a.md) with OPNsense 26.7 CE Nano amd64. Start in an isolated network with one gateway. The controller can change live firewall rules once access is enabled.
 
 ### 1. Prepare the environment
 
@@ -46,7 +48,7 @@ flowchart LR
 
 ### 2. Deploy the controller
 
-Follow the [installation guide](docs/install.md) to build the candidate, prepare [webhook TLS](docs/webhook-tls.md), initialize policy on a new installation and install the CRDs and controller. Choose one deployment per cluster.
+Download the [release assets](https://github.com/c1emon/external-nat-controller/releases/tag/v1.0.0) for your deployment. Follow the [installation guide](docs/install.md) to verify the checksums, prepare [webhook TLS](docs/webhook-tls.md), initialize policy on a new installation and install the CRDs and controller. Choose one deployment per cluster.
 
 | Deployment | Configuration | Default |
 | --- | --- | --- |

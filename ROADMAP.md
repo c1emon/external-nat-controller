@@ -1,6 +1,6 @@
 # External NAT Controller 路线图
 
-首版目标为 **1.0.0**，配对单台 [OPNsense 网关](docs/opnsense.md)。两种部署方式共用同一程序和 Lease。两仓 1.0.0 发布草稿已在隔离环境完成定向补验，结论限定于实测范围，未正式发布。
+2026-12-30，[External NAT Controller 1.0.0](https://github.com/c1emon/external-nat-controller/releases/tag/v1.0.0) 与 [OPNsense 插件 1.0.0](https://github.com/c1emon/opnsense-external-nat/releases/tag/v1.0.0) 正式发布。首版管理单台 [OPNsense 网关](docs/opnsense.md)。集群内和 VM 部署共用同一程序和 Lease。
 
 ## Controller 开发阶段
 
@@ -23,12 +23,10 @@
 | [M2 静态入口](docs/m2.md) | 从 Service 到 IPv4 TCP DNAT，验证竞争、撤销和再申请 | 隔离通过 |
 | [M3 故障恢复](docs/m3.md) | 中断、重启、旧主隔离、清理及真实 LB 同址交接 | 单网关 IPv4 TCP 隔离通过 |
 | [M4A 双栈与动态地址](docs/m4a-acceptance.md) | UDP、IPv6、直连切换、共享、额度及换址 | 单网关限定通过 |
-| [M5A 首版联合验收](docs/m5a.md) | 用配对制品验证部署、真实业务、故障恢复、维护和退役 | 1.0.0 草稿定向补验限定通过 |
+| [M5A 首版联合验收](docs/m5a.md) | 用配对制品验证部署、真实业务、故障恢复、维护和退役 | 1.0.0 定向补验限定通过 |
 
-## 发布前
+## 正式发布与后续工作
 
-1. 按[发布手册](docs/release.md)核对配对提交、LB v0.4.0 依赖、安装清单、镜像、二进制、插件包和校验信息。
-2. 对照 [M5A](docs/m5a.md) 确定变更影响，制品有变化时另行授权隔离复验，记录限制及清理结果。
-3. 确认验收结论与实际制品一致，经人工批准后发布。实际部署仍需现场[接入验证](docs/operations.md#接入验证)。
+已发布双架构镜像、Helm OCI Chart 和 GitHub Release 附件。详见[发布记录](docs/release.md)和[安装指南](docs/install.md)。M5A 结论限于实测范围，部署时仍需完成[接入验证](docs/operations.md#接入验证)。下一次发布前需解决工作流更新 Release 时的权限问题。
 
 多网关、跨网关交接和 OpenWrt 后置。[网关选型](docs/gateway-api-validation.md)与 [PCP 实验](docs/pcp-lab.md)只保留研究结论，首版没有协议自动回退。

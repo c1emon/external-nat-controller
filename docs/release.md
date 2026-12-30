@@ -1,6 +1,13 @@
 # 制品与发布手册
 
-[工作流](../.github/workflows/release.yml)仅供默认分支手动触发。首版目标 1.0.0，允许 Controller 预发布版本。下文的版本号均为示例。当前未发布，配对插件已准备 [1.0.0 候选源码](../../opnsense-external-nat/docs/c7-compatibility.md#100-候选构建资格)，已完成[1.0.0 草稿 M5A 定向补验](m5a.md)。发布前须核对草稿仍与实测制品一致。
+2026-12-30，[Controller 1.0.0](https://github.com/c1emon/external-nat-controller/releases/tag/v1.0.0) 正式发布，配对 [OPNsense 插件 1.0.0](https://github.com/c1emon/opnsense-external-nat/releases/tag/v1.0.0)。13 份公开附件与 [M5A 定向补验](m5a.md)制品一致。已匿名拉取并核对以下 GHCR 制品。
+
+- 镜像 `ghcr.io/c1emon/external-nat-controller:v1.0.0`，支持 linux/amd64 和 linux/arm64。
+- Helm Chart `oci://ghcr.io/c1emon/charts/external-nat-controller`，版本 `1.0.0`。
+
+[本次工作流](https://github.com/c1emon/external-nat-controller/actions/runs/52651968792)完成镜像和 Chart 发布后，更新 GitHub Release 时收到 HTTP 403。维护者随后通过本地 GitHub CLI 公开原草稿，未重新构建。工作流仍显示失败，下一次发布前需复核更新 Release 的权限。
+
+[工作流](../.github/workflows/release.yml)仅供默认分支手动触发，允许 Controller 预发布版本。下文的版本号均为示例。
 
 ## 版本核对
 

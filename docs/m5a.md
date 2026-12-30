@@ -1,6 +1,6 @@
 # M5A 单网关联合验收
 
-**1.0.0 草稿定向补验限定通过，未发布。见[最终制品定向补验](#最终制品定向补验)。** 2026-12-29 使用本地 v1.0.0 候选，Controller 运行代码对应 `8c9bd07`，配对[插件 `49b1a8d`](../../opnsense-external-nat/docs/m5a.md)。12 月 29 日仅核对原制品摘要，未运行远程工作流，原结论不自动延伸至新制品。
+**[1.0.0 正式版](release.md)沿用定向补验限定通过的制品。见[最终制品定向补验](#最终制品定向补验)。** 2026-12-29 使用本地 v1.0.0 候选，Controller 运行代码对应 `8c9bd07`，配对[插件 `49b1a8d`](https://github.com/c1emon/opnsense-external-nat/blob/main/docs/m5a.md)。12 月 29 日仅核对原制品摘要，未运行远程工作流，原结论不自动延伸至新制品。
 
 ## 环境与流程
 
@@ -35,7 +35,7 @@
 2. 通过隔离夹具注入端口事件，受影响入口停止，设备拒绝退役。设备提交 Resume（41 → 42）后丢弃排队回包并断开管理回程。原 Action 保持 PendingVerification，重连后读回完成。同一时间独立的 ViolationEvidence 仍阻止恢复，核实后单独解除，四项 Ready。
 3. 撤销 IPv4 UDP 资格仅停止该入口，另三项可达。清理后改测 Dynamic UDP，换址后旧入口撤净，稳定期内两址阻断，后续巡检开放新址。逻辑 ID 和版本 52 不变。
 4. 停旧副本后，VM 以独立 ServiceAccount、kubeconfig、systemd 和 HTTPS 准入接管。LB v0.4.0 两项 Deny 绑定生效，消费者可 update、不可 patch。两项 Claim 受保护时断管理回程并删原 Service，同址后继等待，撤单保留 Finalizer。恢复后 TCP、UDP 均观察到 ReleaseComplete，保护清零后后继获址，原入口阻断。
-5. 重建双协议业务，按[插件记录](../../opnsense-external-nat/docs/m5a.md)换包和隔离恢复。先见 0/2 且两个 Claim 受保护，解除停用并复核后恢复 2/2。冻结整机并中断管理回程，撤单时删除网关被拒。停写并核清轮次后在设备退役。VM 新任期先记录设备退役，再将用量从 2 清至 0，Claim 清零，指标从 retiring 转为 retired，Ready 保持 0。正常删除 Gateway 和 Service，停写并撤销凭据。
+5. 重建双协议业务，按[插件记录](https://github.com/c1emon/opnsense-external-nat/blob/main/docs/m5a.md)换包和隔离恢复。先见 0/2 且两个 Claim 受保护，解除停用并复核后恢复 2/2。冻结整机并中断管理回程，撤单时删除网关被拒。停写并核清轮次后在设备退役。VM 新任期先记录设备退役，再将用量从 2 清至 0，Claim 清零，指标从 retiring 转为 retired，Ready 保持 0。正常删除 Gateway 和 Service，停写并撤销凭据。
 
 隔离资源已清理。常驻 K3s Ready、LB 1/1、原 Claim Confirmed Protected、单监听及回显正常，主机双族转发关闭。
 

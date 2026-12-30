@@ -1,6 +1,6 @@
 # 制品与发布手册
 
-[工作流](../.github/workflows/release.yml)仅供默认分支手动触发。首版目标 1.0.0，允许 Controller 预发布版本。下文的版本号均为示例。当前未发布，配对插件已准备 [1.0.0 候选源码](../../opnsense-external-nat/docs/c7-compatibility.md#100-候选构建资格)，已完成[本地候选制品 M5A 限定验收](m5a.md)。发布草稿须核对实际制品差异。
+[工作流](../.github/workflows/release.yml)仅供默认分支手动触发。首版目标 1.0.0，允许 Controller 预发布版本。下文的版本号均为示例。当前未发布，配对插件已准备 [1.0.0 候选源码](../../opnsense-external-nat/docs/c7-compatibility.md#100-候选构建资格)，已完成[1.0.0 草稿 M5A 定向补验](m5a.md)。发布前须核对草稿仍与实测制品一致。
 
 ## 版本核对
 

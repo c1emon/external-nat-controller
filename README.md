@@ -36,7 +36,7 @@ flowchart LR
 ## Quick start
 
 > [!IMPORTANT]
-> Version 1.0.0 is a release candidate in source form. The [isolated acceptance run](docs/m5a.md) covered an earlier pair of builds. Start in an isolated network with one gateway. The controller can change live firewall rules once access is enabled.
+> The 1.0.0 draft artifacts passed [targeted checks in an isolated lab](docs/m5a.md). Publication is pending. Start in an isolated network with one gateway. The controller can change live firewall rules once access is enabled.
 
 ### 1. Prepare the environment
 

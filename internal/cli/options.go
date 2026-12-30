@@ -27,6 +27,7 @@ const usage = `kubectl ext-nat <资源> <命令> [名称] [选项]
 kubectl ext-nat --version
   gateway|mapping|claim|action list
   gateway|mapping|claim|action describe NAME
+  claim status [--controller-namespace NAME] [--requester USER]
   gateway confirm-capabilities|freeze|unfreeze NAME [--confirmation-id ID --yes]
   gateway resume|retire|confirm-isolation NAME [--incident-id ID --yes]
   mapping confirm-cleanup NAME --entry ENTRY
@@ -35,6 +36,7 @@ kubectl ext-nat --version
 查询和操作支持 -o table|json|yaml、--kubeconfig FILE、--context NAME。
 mapping 支持 -n NAMESPACE，mapping list 支持 -A 和 --expand。
 claim 使用 --requester 指定控制器 ServiceAccount 用户名。
+claim status 只展示退出相关观察，不能据此撤权。默认使用指定命名空间的 external-nat-controller。
 freeze 和 unfreeze 可指定 --group NAME 或 --firewall，省略时作用于整个网关。
 清理确认可用 --controller-namespace 指定记录所在命名空间。
 变更默认在终端交互确认，非交互必须指定对应 ID 和 --yes。
@@ -44,7 +46,8 @@ freeze 和 unfreeze 可指定 --group NAME 或 --firewall，省略时作用于�
 func validID(s string) bool {
 	return s != "" && len(s) <= 128 && utf8.ValidString(s) && !strings.Contains(s, "*") && strings.IndexFunc(s, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsPrint(r) }) < 0
 }
-func (o options) readOnly() bool { return o.verb == "list" || o.verb == "describe" }
+func (o options) claimStatus() bool { return o.resource == "claim" && o.verb == "status" }
+func (o options) readOnly() bool    { return o.verb == "list" || o.verb == "describe" || o.claimStatus() }
 
 // Reject accidental overrides, especially of the context and freeze scope.
 type singleFlag struct {
@@ -102,7 +105,7 @@ func parse(args []string) (o options, err error) {
 	default:
 		return o, bad
 	}
-	if o.verb == "list" {
+	if o.verb == "list" || o.claimStatus() {
 		if f.NArg() != 2 {
 			return o, bad
 		}
@@ -125,8 +128,11 @@ func parse(args []string) (o options, err error) {
 		return o, bad
 	}
 	cleanup := o.resource == "mapping" && o.verb == "confirm-cleanup"
-	if (f.Changed("entry") || f.Changed("controller-namespace")) && !cleanup || len(validation.IsDNS1123Label(o.controllerNamespace)) != 0 {
+	if f.Changed("entry") && !cleanup || f.Changed("controller-namespace") && !cleanup && !o.claimStatus() || len(validation.IsDNS1123Label(o.controllerNamespace)) != 0 {
 		return o, bad
+	}
+	if o.claimStatus() && !f.Changed("requester") {
+		o.requester = "system:serviceaccount:" + o.controllerNamespace + ":external-nat-controller"
 	}
 	if (f.Changed("group") || f.Changed("firewall")) && (o.verb != "freeze" && o.verb != "unfreeze" || f.Changed("group") && (f.Changed("firewall") || len(validation.IsDNS1123Label(o.group)) != 0) || f.Changed("firewall") && !o.firewall) {
 		return o, bad

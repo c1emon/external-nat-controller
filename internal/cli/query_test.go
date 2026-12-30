@@ -8,6 +8,7 @@ import (
 	api "external-nat.clemon.icu/controller/api/v1alpha1"
 	"external-nat.clemon.icu/controller/internal/claim"
 
+	core "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -18,6 +19,9 @@ import (
 func queryFixture(t *testing.T, o options, objects ...client.Object) string {
 	t.Helper()
 	s := runtime.NewScheme()
+	if err := core.AddToScheme(s); err != nil {
+		t.Fatal(err)
+	}
 	if err := api.AddToScheme(s); err != nil {
 		t.Fatal(err)
 	}

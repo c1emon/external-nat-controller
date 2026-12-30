@@ -44,6 +44,9 @@ func query(ctx context.Context, c client.Client, o options, out io.Writer) error
 			columns = "namespace name requestGroup group family mode address protocol externalPort targetAddress targetPort kind eligible configSynced applied runtimeVerified previouslyConfirmed lastAppliedAt lastCheckedAt reason claimState reservationMode desiredMode decisionReason status incomplete listed unexpanded lowerBound"
 		}
 	case "claim":
+		if o.claimStatus() {
+			return queryClaimStatus(ctx, c, o, out)
+		}
 		obj, list = &claim.VIPReservationClaim{}, &claim.VIPReservationClaimList{}
 		columns = "name serviceUID vip protocol servicePort intent result reason"
 	default:

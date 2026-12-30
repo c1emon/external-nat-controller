@@ -5,9 +5,14 @@ import (
 	"external-nat.clemon.icu/controller/internal/claim"
 )
 
+func gatewayCurrent(g *api.NATGateway) bool {
+	s := g.Status
+	return g.Generation > 0 && s.ObservedGeneration == g.Generation && g.UID != "" && s.GatewayUID == string(g.UID) && g.DeletionTimestamp == nil
+}
+
 func gatewayView(g *api.NATGateway, detail bool) view {
 	s := g.Status
-	current := g.Generation > 0 && s.ObservedGeneration == g.Generation && g.UID != "" && s.GatewayUID == string(g.UID) && g.DeletionTimestamp == nil
+	current := gatewayCurrent(g)
 	ready := "Unknown"
 	var conditions []view
 	for _, c := range s.Conditions {

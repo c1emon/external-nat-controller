@@ -1,6 +1,18 @@
 # Required for the Deployment. A VM selects its gateway at process startup.
 gateway: ""
 replicaCount: 2
+
+# Deployment only. null prefers different hosts for two replicas.
+# An explicit affinity replaces the preference, {} disables it.
+affinity: null
+nodeSelector: {}
+tolerations: []
+topologySpreadConstraints: []
+resources: {}
+# With hard host anti-affinity and only two eligible nodes, use
+# RollingUpdate with maxSurge: 0 and maxUnavailable: 1 for two replicas.
+strategy: {}
+
 image:
   repository: ghcr.io/c1emon/external-nat-controller
   tag: dev

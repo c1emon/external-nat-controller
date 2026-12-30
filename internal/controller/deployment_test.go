@@ -1,0 +1,55 @@
+//go:build integration
+
+package controller
+
+import (
+	"maps"
+	"os/exec"
+	"testing"
+
+	apps "k8s.io/api/apps/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+)
+
+func rejectChart(t *testing.T, flags string) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "helm", "template", "nat", "../../charts/external-nat-controller", "--set", flags)
+	if err := cmd.Run(); err == nil {
+		t.Errorf("accepted invalid values %s", flags)
+	}
+}
+
+func TestDeploymentRendering(t *testing.T) {
+	render := func(args ...string) apps.DeploymentSpec {
+		t.Helper()
+		objs := renderRelease(t, "external-nat", append([]string{"--set", "gateway=edge"}, args...)...)
+		var d apps.Deployment
+		must(t, runtime.DefaultUnstructuredConverter.FromUnstructured(objs.find(t, "Deployment", "external-nat-controller").Object, &d))
+		return d.Spec
+	}
+	d := render("--is-upgrade")
+	pref := d.Template.Spec.Affinity.PodAntiAffinity.PreferredDuringSchedulingIgnoredDuringExecution
+	if len(pref) != 1 || pref[0].PodAffinityTerm.TopologyKey != "kubernetes.io/hostname" || !maps.Equal(pref[0].PodAffinityTerm.LabelSelector.MatchLabels, d.Selector.MatchLabels) || d.Strategy.Type != "" {
+		t.Fatal("unexpected default spread or strategy")
+	}
+	if render("--set", "replicaCount=1").Template.Spec.Affinity != nil || render("--set-json", "affinity={}").Template.Spec.Affinity != nil {
+		t.Fatal("unexpected anti-affinity")
+	}
+	d = render("-f", "../../config/examples/two-node-values.yaml", "--set", "nodeSelector.pool=infra,tolerations[0].operator=Exists,resources.requests.cpu=50m,topologySpreadConstraints[0].maxSkew=1,topologySpreadConstraints[0].topologyKey=zone,topologySpreadConstraints[0].whenUnsatisfiable=ScheduleAnyway")
+	pod := d.Template.Spec
+	anti := pod.Affinity.PodAntiAffinity
+	roll := d.Strategy.RollingUpdate
+	if len(anti.PreferredDuringSchedulingIgnoredDuringExecution) != 0 || len(anti.RequiredDuringSchedulingIgnoredDuringExecution) != 1 || d.Strategy.Type != "RollingUpdate" || roll.MaxSurge.IntValue() != 0 || roll.MaxUnavailable.IntValue() != 1 {
+		t.Fatal("invalid two-node update")
+	}
+	hard := anti.RequiredDuringSchedulingIgnoredDuringExecution[0]
+	if hard.TopologyKey != "kubernetes.io/hostname" || !maps.Equal(hard.LabelSelector.MatchLabels, d.Template.Labels) {
+		t.Fatal("two-node example does not target this release")
+	}
+	if pod.NodeSelector["pool"] != "infra" || pod.Tolerations[0].Operator != "Exists" || pod.TopologySpreadConstraints[0].MaxSkew != 1 || pod.Containers[0].Resources.Requests.Cpu().MilliValue() != 50 {
+		t.Fatal("missing pod options")
+	}
+	for _, flags := range []string{"strategy.type=Recreate,strategy.rollingUpdate.maxSurge=1", "strategy.rollingUpdate.maxSurge=0,strategy.rollingUpdate.maxUnavailable=00%", "tolerations=invalid", "nodeSelector.pool=true"} {
+		rejectChart(t, "gateway=edge,"+flags)
+	}
+}

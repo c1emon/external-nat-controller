@@ -33,7 +33,12 @@ type chartObjects []*unstructured.Unstructured
 
 func renderRegistration(t *testing.T, args ...string) chartObjects {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "helm", append([]string{"template", "nat", "../../charts/external-nat-controller", "--namespace", "default"}, args...)...)
+	return renderRelease(t, "nat", args...)
+}
+
+func renderRelease(t *testing.T, name string, args ...string) chartObjects {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "helm", append([]string{"template", name, "../../charts/external-nat-controller", "--namespace", "default"}, args...)...)
 	data, err := cmd.Output()
 	if e, ok := err.(*exec.ExitError); ok {
 		t.Fatalf("helm template: %.500s", e.Stderr)

@@ -1,10 +1,10 @@
 # External NAT Controller 路线图
 
-2026-12-30，[External NAT Controller 1.0.0](https://github.com/c1emon/external-nat-controller/releases/tag/v1.0.0) 与 [OPNsense 插件 1.0.0](https://github.com/c1emon/opnsense-external-nat/releases/tag/v1.0.0) 正式发布。首版管理单台 [OPNsense 网关](docs/opnsense.md)。集群内和 VM 部署共用同一程序和 Lease。
+2026-12-30，[External NAT Controller 1.1.0](https://github.com/c1emon/external-nat-controller/releases/tag/v1.1.0) 正式发布，继续配对 [OPNsense 插件 1.0.0](https://github.com/c1emon/opnsense-external-nat/releases/tag/v1.0.0)，无需重装插件。集群内和 VM 部署共用同一程序和 Lease，每套部署管理单台 [OPNsense 网关](docs/opnsense.md)。
 
 [Gateway API v1](docs/gateway-api.md) 已定版，沿用两端 1.0.0 的线上协议。Controller 与插件独立发版，Kubernetes NAT 资源仍为 `v1alpha1`。
 
-**Controller 1.1.0 准备中，尚未发布**。配对已发布的 OPNsense 插件 1.0.0，无需重装。Chart 增加[调度、更新策略与外管身份](docs/install.md#集群内调度与身份)，CLI 增加[Claim 退出诊断](docs/operations.md#协作退出诊断)。旧 VM 使用默认 SA 时须先完成[身份交接](docs/install.md#升级和重装)。
+1.1.0 的 Chart 增加[调度、更新策略与外管身份](docs/install.md#集群内调度与身份)，CLI 增加[Claim 退出诊断](docs/operations.md#协作退出诊断)。旧 VM 使用默认 SA 时须先完成[身份交接](docs/install.md#升级和重装)。
 
 ## Controller 开发阶段
 
@@ -27,7 +27,8 @@
 | [M2 静态入口](docs/m2.md) | 从 Service 到 IPv4 TCP DNAT，验证竞争、撤销和再申请 | 隔离通过 |
 | [M3 故障恢复](docs/m3.md) | 中断、重启、旧主隔离、清理及真实 LB 同址交接 | 单网关 IPv4 TCP 隔离通过 |
 | [M4A 双栈与动态地址](docs/m4a-acceptance.md) | UDP、IPv6、直连切换、共享、额度及换址 | 单网关限定通过 |
-| [M5A 首版联合验收](docs/m5a.md) | 用配对制品验证部署、真实业务、故障恢复、维护和退役 | 1.0.0 定向补验限定通过 |
+| [M5A 首版联合验收](docs/m5a.md#最终制品定向补验) | 用配对制品验证部署、真实业务、故障恢复、维护和退役 | 1.0.0 定向补验限定通过 |
+| [1.1.0 定向验收](docs/m5a.md#controller-110) | 带映射滚动升级、VM 接管、预建身份和 Claim 退出 | 单节点 K3s 与 amd64 网关限定通过 |
 
 ## 正式发布与后续工作
 

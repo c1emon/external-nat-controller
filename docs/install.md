@@ -1,14 +1,15 @@
 # 安装、升级与重装
 
-从 [1.0.0 正式版](https://github.com/c1emon/external-nat-controller/releases/tag/v1.0.0)下载发行包。镜像和 Helm OCI Chart 地址见[发布手册](release.md)。可使用同版发布附件或从源码构建，选择一种入口后在同一终端继续。安装会注册失败关闭的准入规则，选中的网关满足接入条件后可收到真实请求。操作前核实目标集群、命名空间、身份及设备。每个集群只安装一套，集群级资源使用固定名称。
+从 [1.1.0 正式版](https://github.com/c1emon/external-nat-controller/releases/tag/v1.1.0)下载发行包。镜像和 Helm OCI Chart 地址见[发布手册](release.md)。可使用同版发布附件或从源码构建，选择一种入口后在同一终端继续。安装会注册失败关闭的准入规则，选中的网关满足接入条件后可收到真实请求。操作前核实目标集群、命名空间、身份及设备。每个集群只安装一套，集群级资源使用固定名称。
 
 ## 从发布附件安装
 
-无需源码。在空目录放入同一版的 `SHA256SUMS`、Chart 包和需要的其他附件。以下以公开的 1.0.0 为例。核验 1.1.0 草稿时，将下方 `version` 改为 `1.1.0` 并使用同一草稿的附件与摘要。从可信发布记录另取 `SHA256SUMS` 自身的摘要，设置 `APPROVED_SHA256`。在使用每份附件前核验，任一步失败立即停止。
+无需源码。在空目录放入同一版的 `SHA256SUMS`、Chart 包和需要的其他附件。以下示例使用 1.1.0，请从[发布记录](release.md#controller-110)核对 `SHA256SUMS` 文件自身的摘要。其他版本须同时更换版本号、附件和摘要。在使用每份附件前核验，任一步失败立即停止。
 
 ```sh
 set -eu
-version=1.0.0
+version=1.1.0
+APPROVED_SHA256=5cde4fdd91dd2933c209c52911b81e455ac6bb80fe7b075dbdc59ce0ed499988
 chart=external-nat-controller-$version.tgz
 printf '%s  SHA256SUMS\n' "${APPROVED_SHA256:?}" | sha256sum -c -
 verify_asset() {

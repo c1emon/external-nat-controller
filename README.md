@@ -2,9 +2,9 @@
 
 Expose an existing Kubernetes `LoadBalancer` Service through an OPNsense gateway. A `NATMapping` selects the Service and the ports to publish. For example, you can forward public TCP port 8443 to a web Service on port 443 and keep its metrics port private.
 
-**Stable release** · [External NAT Controller 1.0.0](https://github.com/c1emon/external-nat-controller/releases/tag/v1.0.0) · [OPNsense plugin 1.0.0](https://github.com/c1emon/opnsense-external-nat/releases/tag/v1.0.0)
+**Stable release** · [External NAT Controller 1.1.0](https://github.com/c1emon/external-nat-controller/releases/tag/v1.1.0) · [OPNsense plugin 1.0.0](https://github.com/c1emon/opnsense-external-nat/releases/tag/v1.0.0)
 
-The controller and plugin communicate over [Gateway API v1](docs/gateway-api.md) (stable). Both 1.0.0 releases already use this protocol. The two projects release independently. Check the tested pairing in the release notes before upgrading. The [Kubernetes resources](docs/api.md) remain at `external-nat.clemon.icu/v1alpha1`.
+The controller and plugin communicate over [Gateway API v1](docs/gateway-api.md) (stable). Controller 1.1.0 keeps the wire protocol used by both 1.0.0 releases. The two projects release independently. Check the tested pairing in the release notes before upgrading. The [Kubernetes resources](docs/api.md) remain at `external-nat.clemon.icu/v1alpha1`.
 
 ## Why use it?
 
@@ -40,17 +40,17 @@ flowchart LR
 ## Quick start
 
 > [!IMPORTANT]
-> Version 1.0.0 passed [targeted checks in an isolated lab](docs/m5a.md) with OPNsense 26.7 CE Nano amd64. Start in an isolated network with one gateway. The controller can change live firewall rules once access is enabled.
+> Controller 1.1.0 passed [targeted upgrade and failover checks](docs/m5a.md#controller-110) on single-node K3s with OPNsense 26.7 Nano amd64. Start in an isolated network with one gateway. The controller can change live firewall rules once access is enabled.
 
 ### 1. Prepare the environment
 
 - Use a Kubernetes cluster that supports the supplied CRDs and CEL rules. The local test baseline is Kubernetes 1.37. Point `kubectl` at the intended cluster.
-- Install the matching OPNsense plugin separately. [Verify the gateway](docs/operations.md#接入验证), reserve its managed rule space and allow only the intended WAN address, protocol, port pair and VIP range. Give the controller a dedicated account with Gateway Read and Gateway Write.
+- Install OPNsense plugin 1.0.0 separately or keep your existing 1.0.0 installation. [Verify the gateway](docs/operations.md#接入验证), reserve its managed rule space and allow only the intended WAN address, protocol, port pair and VIP range. Give the controller a dedicated account with Gateway Read and Gateway Write.
 - Choose [independent or cooperative protection](docs/operations.md#claim-访问与初始化) before installing. For cooperation, install the LB Claim CRD and admission policy and enable Claim access. The default policy authorizes no load balancer class.
 
 ### 2. Deploy the controller
 
-Download the [release assets](https://github.com/c1emon/external-nat-controller/releases/tag/v1.0.0) for your deployment. Follow the [installation guide](docs/install.md) to verify the checksums, prepare [webhook TLS](docs/webhook-tls.md), initialize policy on a new installation and install the CRDs and controller. Choose one deployment per cluster.
+Download the [release assets](https://github.com/c1emon/external-nat-controller/releases/tag/v1.1.0) for your deployment. Follow the [installation guide](docs/install.md) to verify the checksums, prepare [webhook TLS](docs/webhook-tls.md), initialize policy on a new installation and install the CRDs and controller. Choose one deployment per cluster.
 
 | Deployment | Configuration | Default |
 | --- | --- | --- |
@@ -112,7 +112,7 @@ Check that the result matches the current generation, WAN address and VIP. From 
 
 ## Changing or removing a mapping
 
-Edit the port or address selection in the manifest and reapply it. To change the Service reference or gateway, create a new mapping. Version 1.0.0 manages one gateway.
+Edit the port or address selection in the manifest and reapply it. To change the Service reference or gateway, create a new mapping. Each controller deployment manages one gateway.
 
 To withdraw the example, remove it from GitOps or run the following command for a manually managed mapping.
 
@@ -122,9 +122,11 @@ kubectl -n network-system delete natmapping web-public
 
 Verify that new connections to the old entry stop reaching the backend. Existing sessions follow firewall state. If deletion stalls, [check cleanup evidence](docs/lifecycle.md#清理完成判据) before reusing the VIP. Keep the finalizer and gateway credentials in place while cleanup is pending.
 
-## Preparing Controller 1.1.0
+## Upgrading from 1.0.0
 
-Controller 1.1.0 is in preparation and targets the existing OPNsense plugin 1.0.0. The source chart adds [scheduling and ServiceAccount options](docs/install.md#集群内调度与身份). The source CLI adds [`kubectl ext-nat claim status`](docs/operations.md#协作退出诊断) for read-only diagnostics. These features are absent from the 1.0.0 downloads. If a VM uses a ServiceAccount named `default`, [complete the identity handoff](docs/install.md#升级和重装) before upgrading.
+Controller 1.1.0 adds [Helm scheduling and ServiceAccount options](docs/install.md#集群内调度与身份) and the read-only [`kubectl ext-nat claim status` command](docs/operations.md#协作退出诊断). The three NAT CRDs are unchanged.
+
+If a VM uses a ServiceAccount named `default`, [complete the identity handoff](docs/install.md#升级和重装) before upgrading. Keep the existing ServiceAccount and its permissions while any Claim or cleanup responsibility remains. Setting `serviceAccount.create=false` can cause Helm to delete an account it previously managed.
 
 ## Development
 

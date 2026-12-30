@@ -1,5 +1,19 @@
 # 制品与发布手册
 
+## Controller 1.1.0
+
+2026-12-30，[Controller 1.1.0](https://github.com/c1emon/external-nat-controller/releases/tag/v1.1.0) 正式发布，标签指向 `e136c76b26384caef56509c6ddaac781616b7d09`。沿用 [OPNsense 插件 1.0.0](https://github.com/c1emon/opnsense-external-nat/releases/tag/v1.0.0) 和 LB v0.4.0。升级前请先[核对身份与清理责任](install.md#升级和重装)。
+
+| 制品 | SHA256 |
+| --- | --- |
+| `SHA256SUMS` 文件 | `5cde4fdd91dd2933c209c52911b81e455ac6bb80fe7b075dbdc59ce0ed499988` |
+| 镜像索引 `ghcr.io/c1emon/external-nat-controller:v1.1.0` | `663ba23556ba9da2c99804bdf87d6f9e35d021dc3f811a09f4aca3c3c6dda7d2` |
+| Helm OCI Manifest `oci://ghcr.io/c1emon/charts/external-nat-controller` 版本 `1.1.0` | `da9255f96e145145375d38541333fabb981b247d0ea32eb25af3b01fac76c93c` |
+
+[发布工作流](https://github.com/c1emon/external-nat-controller/actions/runs/52720265169)复用[定向验收](m5a.md#controller-110)通过的原制品。发布后核对了 13 份附件的 ID、名称及摘要。匿名读取的 linux/amd64、linux/arm64 镜像索引与公开 OCI 归档内的索引逐字节一致，匿名拉取的 Chart 包与验收摘要一致。固定仓库版本时使用上表的索引或 Manifest 摘要，校验下载文件时使用 `SHA256SUMS` 中对应文件的摘要。
+
+## Controller 1.0.0
+
 2026-12-30，[Controller 1.0.0](https://github.com/c1emon/external-nat-controller/releases/tag/v1.0.0) 正式发布，配对 [OPNsense 插件 1.0.0](https://github.com/c1emon/opnsense-external-nat/releases/tag/v1.0.0)。13 份公开附件与 [M5A 定向补验](m5a.md)制品一致。已匿名拉取并核对以下 GHCR 制品。
 
 - 镜像 `ghcr.io/c1emon/external-nat-controller:v1.0.0`，支持 linux/amd64 和 linux/arm64。
@@ -7,13 +21,13 @@
 
 [本次工作流](https://github.com/c1emon/external-nat-controller/actions/runs/52651968792)完成镜像和 Chart 发布后，更新 GitHub Release 时收到 HTTP 403。维护者随后通过本地 GitHub CLI 公开原草稿，未重新构建。该次运行保留失败状态。
 
-[工作流](../.github/workflows/release.yml)仅供默认分支手动触发，允许 Controller 预发布版本。下文的版本号均为示例。
-
 ## 版本核对
+
+[工作流](../.github/workflows/release.yml)仅供默认分支手动触发。下文用 1.1.0 演示本地打包。正式版本已发布，后续发布须选择未使用的新版本并更新 Chart 和发行说明模板。
 
 [Gateway API v1](gateway-api.md) 定版提交为 `f993a8e04e46499668cffcdb8cef836fcb0897e0`，与首版使用的 v1-d2 线上兼容。两端独立发布。协议未变时可沿用已发布的插件包，记录其版本、摘要、配对 Controller 及实际验证范围，无需重建插件。
 
-本轮仅准备 Controller `v1.1.0` 草稿，复用已发布的 OPNsense 插件 `1.0.0`（`a038648`）及 LB `v0.4.0`。上方 1.0.0 摘要和历史验收记录不适用于新制品。
+仓库中的[英文发行说明](release-notes.md)是 `prepare` 使用的草稿模板，必须保留 `Pending M5A`。验收通过后只在 GitHub 草稿正文中替换占位符。各版本的最终说明见对应的 GitHub Release。
 
 源 Chart.version 指定基础版本 1.1.0。打包输入为 v1.1.0 或 v1.1.0-rc.N，其他基线在编译前拒绝。版本参数写入镜像标签、Chart appVersion、Krew 清单和两端二进制。Chart 包版本不带 v。源码直接构建的二进制和默认镜像标签保留 dev。
 

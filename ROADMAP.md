@@ -2,6 +2,10 @@
 
 2026-12-30，[External NAT Controller 1.0.0](https://github.com/c1emon/external-nat-controller/releases/tag/v1.0.0) 与 [OPNsense 插件 1.0.0](https://github.com/c1emon/opnsense-external-nat/releases/tag/v1.0.0) 正式发布。首版管理单台 [OPNsense 网关](docs/opnsense.md)。集群内和 VM 部署共用同一程序和 Lease。
 
+[Gateway API v1](docs/gateway-api.md) 已定版，沿用两端 1.0.0 的线上协议。Controller 与插件独立发版，Kubernetes NAT 资源仍为 `v1alpha1`。
+
+**已合入，尚未发布**。Chart 增加[调度、更新策略与外管身份](docs/install.md#集群内调度与身份)，CLI 增加[Claim 退出诊断](docs/operations.md#协作退出诊断)。旧 VM 使用默认 SA 时须先完成[身份交接](docs/install.md#升级和重装)。
+
 ## Controller 开发阶段
 
 | 阶段 | 已实现的主流程 | 设计与操作 |

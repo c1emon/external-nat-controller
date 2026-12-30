@@ -4,6 +4,8 @@ Expose an existing Kubernetes `LoadBalancer` Service through an OPNsense gateway
 
 **Stable release** · [External NAT Controller 1.0.0](https://github.com/c1emon/external-nat-controller/releases/tag/v1.0.0) · [OPNsense plugin 1.0.0](https://github.com/c1emon/opnsense-external-nat/releases/tag/v1.0.0)
 
+The controller and plugin communicate over [Gateway API v1](docs/gateway-api.md) (stable). Both 1.0.0 releases already use this protocol. The two projects release independently. Check the tested pairing in the release notes before upgrading. The [Kubernetes resources](docs/api.md) remain at `external-nat.clemon.icu/v1alpha1`.
+
 ## Why use it?
 
 Several applications can share one public IPv4 address. Application owners manage their entries alongside their Services, while the cluster operator controls which namespaces, destination IPs and ports are allowed. The gateway administrator decides which addresses and firewall rules the device can use.
@@ -18,7 +20,7 @@ flowchart TB
     svc["LoadBalancer Service<br/>VIP and ports"] --> ctl
     policy["NATGateway and cluster policy"] --> ctl
     ctl <-->|"Optional VIPReservationClaim"| lb["Incus LB Controller"]
-    ctl -->|"Logical mappings over HTTPS"| plugin["OPNsense plugin"]
+    ctl -->|"Gateway API v1 over HTTPS"| plugin["OPNsense plugin"]
     plugin -->|"Observed entries"| ctl
     ctl --> status["Gateway and mapping status"]
     plugin -->|"Local policy and interface addresses"| pf["PF rules"]
@@ -120,6 +122,10 @@ kubectl -n network-system delete natmapping web-public
 
 Verify that new connections to the old entry stop reaching the backend. Existing sessions follow firewall state. If deletion stalls, [check cleanup evidence](docs/lifecycle.md#清理完成判据) before reusing the VIP. Keep the finalizer and gateway credentials in place while cleanup is pending.
 
+## Changes since 1.0.0
+
+The source chart adds [scheduling and ServiceAccount options](docs/install.md#集群内调度与身份). The source CLI adds [`kubectl ext-nat claim status`](docs/operations.md#协作退出诊断) for read-only diagnostics. These features are absent from the 1.0.0 downloads. If a VM uses a ServiceAccount named `default`, [complete the identity handoff](docs/install.md#升级和重装) before upgrading.
+
 ## Development
 
 Use Go 1.27.5 and Helm. Run these commands from the repository root.
@@ -136,6 +142,6 @@ Integration tests use isolated envtest binaries. For Claim tests, check out incu
 
 The detailed guides are in Chinese. For local links between projects, check out both repositories side by side.
 
-- [Mapping and gateway API](docs/api.md) · [Public address groups](docs/external-addresses.md) · [VIP reservations](docs/claim-design.md)
+- [Kubernetes resources and policy](docs/api.md) · [Public address groups](docs/external-addresses.md) · [VIP reservations](docs/claim-design.md)
 - [Operations and recovery](docs/operations.md) · [Monitoring](docs/monitoring.md) · [Mapping lifecycle](docs/lifecycle.md)
 - [Gateway API v1 (Stable)](docs/gateway-api.md) · [Release guide](docs/release.md) · [Roadmap and validation](ROADMAP.md)

@@ -4,7 +4,7 @@
 
 ## 交付边界
 
-两仓首版目标均为 **1.0.0**，按需先出 RC。继续使用 Gateway API v1-d2、NAT CRD v1alpha1 和现有 VIPReservationClaim。正式发布后承担协议、CRD 和插件数据库升级责任。两端可独立发布补丁，在发行说明中维护配对版本、实际测试环境和升级限制。
+两仓首版 **1.0.0** 使用当时的 Gateway API v1-d2、NAT CRD v1alpha1 和现有 VIPReservationClaim。[Gateway API v1](gateway-api.md) 定版保持线上兼容。两端独立发版，在发行说明中维护配对版本、实际测试环境和升级限制，分别承担协议、CRD 和插件数据库升级责任。
 
 | 项目 | 集群内 | 集群外 |
 | --- | --- | --- |

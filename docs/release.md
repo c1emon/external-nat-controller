@@ -11,7 +11,7 @@
 
 ## 版本核对
 
-[Gateway API v1](gateway-api.md) 已定版，与首版使用的 v1-d2 线上兼容。两端独立发布。协议未变时可沿用已发布的插件包，记录其版本、摘要、配对 Controller 及实际验证范围，无需重建插件。
+[Gateway API v1](gateway-api.md) 定版提交为 `f993a8e04e46499668cffcdb8cef836fcb0897e0`，与首版使用的 v1-d2 线上兼容。两端独立发布。协议未变时可沿用已发布的插件包，记录其版本、摘要、配对 Controller 及实际验证范围，无需重建插件。
 
 源 Chart.version 指定基础版本 1.0.0。打包输入为 v1.0.0 或 v1.0.0-rc.N，其他基线在编译前拒绝。版本参数写入镜像标签、Chart appVersion、Krew 清单和两端二进制。Chart 包版本不带 v。源码直接构建的二进制和默认镜像标签保留 dev。
 

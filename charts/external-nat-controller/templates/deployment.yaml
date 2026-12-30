@@ -18,7 +18,7 @@ metadata:
 spec:
   replicas: {{ .Values.replicaCount }}
   {{- with .Values.strategy }}
-  {{- if and (eq .type "Recreate") (hasKey . "rollingUpdate") }}
+  {{- if and (eq .type "Recreate") (ne .rollingUpdate nil) }}
   {{- fail "strategy.rollingUpdate conflicts with Recreate" }}
   {{- end }}
   {{- with .rollingUpdate }}

@@ -53,7 +53,8 @@ func TestDeploymentRendering(t *testing.T) {
 	if render("--set", "replicaCount=1").Template.Spec.Affinity != nil || render("--set-json", "affinity={}").Template.Spec.Affinity != nil {
 		t.Fatal("unexpected anti-affinity")
 	}
-	d = render("-f", "../../config/examples/two-node-values.yaml", "--set", "nodeSelector.pool=infra,tolerations[0].operator=Exists,resources.requests.cpu=50m,topologySpreadConstraints[0].maxSkew=1,topologySpreadConstraints[0].topologyKey=zone,topologySpreadConstraints[0].whenUnsatisfiable=ScheduleAnyway")
+	const twoNode = "../../config/examples/two-node-values.yaml"
+	d = render("-f", twoNode, "--set", "nodeSelector.pool=infra,tolerations[0].operator=Exists,resources.requests.cpu=50m,topologySpreadConstraints[0].maxSkew=1,topologySpreadConstraints[0].topologyKey=zone,topologySpreadConstraints[0].whenUnsatisfiable=ScheduleAnyway")
 	pod := d.Template.Spec
 	anti := pod.Affinity.PodAntiAffinity
 	roll := d.Strategy.RollingUpdate
@@ -71,7 +72,7 @@ func TestDeploymentRendering(t *testing.T) {
 	layered := func(value string) *core.Affinity {
 		t.Helper()
 		must(t, os.WriteFile(overlay, []byte("affinity: "+value+"\n"), 0600))
-		return render("-f", "../../config/examples/two-node-values.yaml", "-f", overlay).Template.Spec.Affinity
+		return render("-f", twoNode, "-f", overlay).Template.Spec.Affinity
 	}
 	if a := layered("{}"); a == nil || a.PodAntiAffinity == nil || len(a.PodAntiAffinity.RequiredDuringSchedulingIgnoredDuringExecution) != 1 {
 		t.Fatal("empty map should preserve previously merged hard anti-affinity")
@@ -81,6 +82,20 @@ func TestDeploymentRendering(t *testing.T) {
 	}
 	if a := layered("{podAntiAffinity: null}"); a != nil && a.PodAntiAffinity != nil {
 		t.Fatal("explicit null should clear the earlier podAntiAffinity rule")
+	}
+	must(t, os.WriteFile(overlay, []byte("strategy: {type: Recreate, rollingUpdate: null}\n"), 0600))
+	for _, extra := range [][]string{nil, {"--skip-schema-validation"}} {
+		args := append([]string{"--is-upgrade", "-f", twoNode, "-f", overlay}, extra...)
+		strategy := render(args...).Strategy
+		if strategy.Type != apps.RecreateDeploymentStrategyType || strategy.RollingUpdate != nil {
+			t.Fatalf("explicit null did not clear rollingUpdate: %+v", strategy)
+		}
+	}
+	must(t, os.WriteFile(overlay, []byte("strategy: {type: Recreate}\n"), 0600))
+	cmd := exec.CommandContext(t.Context(), "helm", "template", "external-nat", "../../charts/external-nat-controller",
+		"--set", "gateway=edge", "-f", twoNode, "-f", overlay)
+	if output, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(output), "strategy.rollingUpdate conflicts with Recreate") {
+		t.Fatal("expected inherited rollingUpdate to conflict with Recreate")
 	}
 	for _, flags := range []string{"strategy.type=Recreate,strategy.rollingUpdate.maxSurge=1", "strategy.rollingUpdate.maxSurge=0,strategy.rollingUpdate.maxUnavailable=00%", "tolerations=invalid", "nodeSelector.pool=true"} {
 		rejectChart(t, "gateway=edge,"+flags)

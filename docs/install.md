@@ -61,6 +61,8 @@ Chart 根据 Helm **合并后**的 `affinity` 决定是否添加默认偏好。�
 
 **只有两台合适节点且要求硬反亲和时**，将[双节点示例](../config/examples/two-node-values.yaml)合入现场 values，替换选择器中的发布名。核实两台节点均满足标签、污点和资源需求。默认滚更会尝试先加一个 Pod，可能因没有第三台主机而停滞。示例允许先减少一个副本（`maxSurge: 0`、`maxUnavailable: 1`），更新期间将短暂只剩一个 Webhook 端点，可能换主。此时避免同时维护另一节点。需要维持两个可用副本时预留额外可调度节点。单副本不要照搬此策略。检查 Pod 所在节点、调度事件、准入往返和[主备接管](operations.md#多副本与故障接管)。
 
+若要从前层的滚动更新切换到 `Recreate`，在后层写入 `strategy: {type: Recreate, rollingUpdate: null}`，显式清除继承的滚动参数。仅修改类型会保留旧参数，Chart 将拒绝渲染。`Recreate` 会先停止旧副本，期间 Webhook 可能没有可用端点，受保护的请求会被拒绝。
+
 默认创建发布命名空间中的 `external-nat-controller`。自定义 `serviceAccount.name` 可改用其他专用名称。**首次安装即使用外管身份**时，先独立创建并核对同命名空间的专用 SA，再配置：
 
 ```yaml

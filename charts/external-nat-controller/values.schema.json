@@ -20,7 +20,7 @@
       "additionalProperties": false,
       "properties": {
         "type": {"enum": ["Recreate", "RollingUpdate"]},
-        "rollingUpdate": {"type": "object"}
+        "rollingUpdate": {"type": ["object", "null"]}
       }
     }
   }

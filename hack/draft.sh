@@ -24,7 +24,18 @@ fi
 [[ ${DRAFT_ID:?} =~ ^[1-9][0-9]*$ ]]
 release="$api/releases/$DRAFT_ID"
 github api "$release" > draft.json
-jq -e --arg tag "$tag" --arg sha "$GITHUB_SHA" --argjson preview "$preview" '
+source_sha=$GITHUB_SHA
+# The signed-off 1.0.0 artifacts predate the registry-only fix. Keep their
+# original tag target. The live default branch must still match GITHUB_SHA.
+if [[ $tag == v1.0.0 && $DRAFT_ID == 503184479 && $GH_REPO == c1emon/external-nat-controller ]]; then
+    source_sha=5fb8a39412626fa5ed3ec922ef346df73abb683c
+    [[ $APPROVED_SHA256 == ebaba58459ddb1f3f209920c7047e7d1d1b19c9767799323ac30348a24575dce ]]
+    [[ $(git rev-parse "$GITHUB_SHA^") == "$source_sha" ]]
+    git diff --quiet --no-renames "$source_sha" "$GITHUB_SHA" -- . \
+        ':(exclude).github/workflows/release.yml' ':(exclude)hack/draft.sh' \
+        ':(exclude)hack/registry.sh' ':(exclude)hack/registry-test.sh'
+fi
+jq -e --arg tag "$tag" --arg sha "$source_sha" --argjson preview "$preview" '
     .draft and .tag_name == $tag and .target_commitish == $sha and .prerelease == $preview
     and (.body | length > 0) and (.body | contains("Pending M5A") | not)
     and (.assets | length == 13 and (map(.name) | unique | length == 13))
@@ -48,6 +59,7 @@ while read -r digest name; do
 done < digests.tsv
 if [[ $1 == publish ]]; then
     check_release_head
-    github api --method PATCH "$release" -F draft=false |
-        jq -er --arg tag "$tag" 'select(.draft == false and .tag_name == $tag) | .html_url'
+    github api --method PATCH "$release" -f tag_name="$tag" -f target_commitish="$source_sha" -F draft=false |
+        jq -er --arg tag "$tag" --arg sha "$source_sha" \
+            'select(.draft == false and .tag_name == $tag and .target_commitish == $sha) | .html_url'
 fi

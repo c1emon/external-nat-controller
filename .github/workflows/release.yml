@@ -131,6 +131,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 2
           persist-credentials: false
       - uses: azure/setup-helm@v4
         with:
@@ -138,6 +139,8 @@ jobs:
       - run: |
           sudo apt-get update
           sudo apt-get install -y skopeo zsh
+          skopeo --version
+          bash hack/registry-test.sh
       - name: Verify approved draft
         env:
           GH_TOKEN: ${{ github.token }}

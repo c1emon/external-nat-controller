@@ -10,15 +10,22 @@ charts=oci://ghcr.io/c1emon/charts
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# Treat only explicit registry absence as a new version. A failed login,
-# transient error or unknown response must never authorize an overwrite.
+# Skopeo reports Docker MANIFEST_UNKNOWN as exit 2. Older logrus output
+# quotes the entire message. Only accept the exact target and error suffix.
 inspect() {
+    local ref=${1#docker://} rc message suffix
     if skopeo inspect --raw "$1" > "$work/$2" 2>"$work/error"; then
         test -s "$work/$2"
-    elif grep -Eiq ': (manifest unknown|name unknown)(:|$)' "$work/error"; then
-        rm "$work/$2"
     else
-        echo "Cannot establish registry state for $1" >&2
+        rc=$?
+        message=$(<"$work/error")
+        suffix="reading manifest ${ref##*:} in ${ref%:*}: manifest unknown"
+        if [[ $rc == 2 && ! -s $work/$2 && $message != *$'\n'* && ${message%\"} == *"$suffix" ]]; then
+            rm "$work/$2"
+            echo "Confirmed missing manifest: $ref"
+            return
+        fi
+        echo "Cannot establish registry state for $ref (skopeo exit $rc, expected target-specific MANIFEST_UNKNOWN for absence)" >&2
         exit 1
     fi
 }
@@ -33,12 +40,18 @@ if [[ -f $work/image ]]; then cmp "$work/candidate" "$work/image"; fi
 if [[ -f $work/chart ]]; then check_chart; fi
 
 if [[ ! -f $work/image ]]; then
-    check_release_head
-    skopeo copy --all --preserve-digests "$local_image" "$image"
+    inspect "$image" image
+    if [[ ! -f $work/image ]]; then
+        check_release_head
+        skopeo copy --all --preserve-digests "$local_image" "$image"
+    fi
 fi
 skopeo inspect --raw "$image" | cmp - "$work/candidate"
 if [[ ! -f $work/chart ]]; then
-    check_release_head
-    helm push "dist/$chart" "$charts"
+    inspect "docker://ghcr.io/c1emon/charts/external-nat-controller:${TAG#v}" chart
+    if [[ ! -f $work/chart ]]; then
+        check_release_head
+        helm push "dist/$chart" "$charts"
+    fi
     check_chart
 fi

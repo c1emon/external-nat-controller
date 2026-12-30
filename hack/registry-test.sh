@@ -34,9 +34,9 @@ zsh() {
             [[ ${10} == --notes && ${11} == *"Pending M5A"* && ${11} == *"/$GITHUB_SHA/docs/install.md"* ]]
             printf '%s' "${11}" > draft-body ;;
         'api repos/org/example/releases/1') cat release.json ;;
-        'api --method PATCH repos/org/example/releases/1 -F draft=false')
+        "api --method PATCH repos/org/example/releases/1 -f tag_name=v1.0.0 -f target_commitish=$GITHUB_SHA -F draft=false")
             echo publish >> actions
-            echo '{"draft":false,"tag_name":"v1.0.0","html_url":"offline"}' ;;
+            jq -n --arg sha "$GITHUB_SHA" '{draft:false,tag_name:"v1.0.0",target_commitish:$sha,html_url:"offline"}' ;;
         *) return 2 ;;
     esac
 }
@@ -44,16 +44,23 @@ skopeo() {
     case "$1:$3" in
         copy:*) echo copy >> actions; printf image > image; head_state=$after_copy ;;
         inspect:oci-archive:*) printf image ;;
-        inspect:docker://*/charts/*) read_manifest chart ;;
-        inspect:docker://*) read_manifest image ;;
+        inspect:docker://*/charts/*) read_manifest chart "${3#docker://}" ;;
+        inspect:docker://*) read_manifest image "${3#docker://}" ;;
         *) return 2 ;;
     esac
 }
 read_manifest() {
     if [[ -f offline ]]; then echo 'timeout' >&2; return 1; fi
     if [[ -f $1 ]]; then cat "$1"; return; fi
-    echo 'registry: manifest unknown' >&2
-    return 1
+    local msg="reading manifest ${2##*:} in ${2%:*}: manifest unknown"
+    if [[ $1 == image ]]; then
+        if [[ -f appear ]]; then printf conflict > image; fi
+        printf 'time="now" level=fatal msg="initializing source: %s"\n' "${failure:-$msg}" >&2
+    else
+        if [[ -f appear-chart ]]; then printf conflict > chart; fi
+        echo "Error: $msg" >&2
+    fi
+    return "${inspect_rc:-2}"
 }
 helm() {
     case "$1" in
@@ -80,6 +87,23 @@ head_state=current
 touch offline
 expect_failure
 rm offline
+for failure in 'denied: 403 Forbidden' '404 Not Found' 'name unknown' \
+    'reading manifest v1.0.1 in ghcr.io/c1emon/external-nat-controller: manifest unknown' \
+    'reading manifest v1.0.0 in ghcr.io/other/repo: manifest unknown' \
+    $'timeout\nreading manifest v1.0.0 in ghcr.io/c1emon/external-nat-controller: manifest unknown'; do
+    expect_failure
+done
+unset failure
+inspect_rc=1
+expect_failure
+unset inspect_rc
+touch appear
+expect_failure
+rm appear image
+printf image > image
+touch appear-chart
+expect_failure
+rm appear-chart image chart
 printf conflict > chart
 expect_failure
 rm chart
@@ -115,6 +139,11 @@ run_create
 jq --rawfile notes draft-body '.body = $notes' release.json > pending.json
 mv release.json approved.json
 mv pending.json release.json
+expect_failure run_publish
+mv approved.json release.json
+jq '.target_commitish="unexpected"' release.json > wrong.json
+mv release.json approved.json
+mv wrong.json release.json
 expect_failure run_publish
 mv approved.json release.json
 for head_state in offline missing renamed moved; do expect_failure run_publish; done

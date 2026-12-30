@@ -20,6 +20,11 @@ image:
 # VM only. Specify the actual kubeconfig username (including the full SA
 # prefix). In-cluster installs use the dedicated release-namespace SA.
 controllerUser: ""
+serviceAccount:
+  # In-cluster only. For an existing dedicated SA, set create=false
+  # and its name at first install. Changing this can delete a Helm-owned SA.
+  create: true
+  name: ""
 claimAccess: false
 
 # In-cluster only. HTTP metrics are unauthenticated. Restrict pod access

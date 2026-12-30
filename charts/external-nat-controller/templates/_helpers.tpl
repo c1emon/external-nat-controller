@@ -1,3 +1,18 @@
+{{- define "nat.saName" -}}
+{{- $sa := .Values.serviceAccount | default dict -}}
+{{- $external := and (hasKey $sa "create") (not $sa.create) -}}
+{{- if and .Values.webhook.url (or $external $sa.name) -}}
+{{- fail "VM mode uses controllerUser only; leave serviceAccount at its defaults" -}}
+{{- end -}}
+{{- if and $external (not $sa.name) -}}
+{{- fail "serviceAccount.create=false requires serviceAccount.name" -}}
+{{- end -}}
+{{- if eq $sa.name "default" -}}
+{{- fail "use a dedicated ServiceAccount, not default" -}}
+{{- end -}}
+{{- default "external-nat-controller" $sa.name -}}
+{{- end -}}
+
 {{- define "nat.user" -}}
 {{- if hasKey .Values "policy" -}}
 {{- fail "remove policy from Chart values and manage the external-nat-policy ConfigMap separately" -}}
@@ -14,7 +29,7 @@
 {{- if and .Values.webhook.url (not .Values.controllerUser) -}}
 {{- fail "webhook.url requires controllerUser" -}}
 {{- end -}}
-{{- $user := default (printf "system:serviceaccount:%s:external-nat-controller" .Release.Namespace) .Values.controllerUser -}}
+{{- $user := default (printf "system:serviceaccount:%s:%s" .Release.Namespace (include "nat.saName" .)) .Values.controllerUser -}}
 {{- if or (eq $user "system:anonymous") (ne $user (trim $user)) -}}
 {{- fail "invalid controllerUser" -}}
 {{- end -}}

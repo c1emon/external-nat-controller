@@ -1,14 +1,20 @@
 {{- define "nat.saName" -}}
+{{- if and (hasKey .Values "serviceAccount") (not (kindIs "map" .Values.serviceAccount)) -}}
+{{- fail "serviceAccount must be an object" -}}
+{{- end -}}
 {{- $sa := .Values.serviceAccount | default dict -}}
+{{- if and (hasKey $sa "create") (not (kindIs "bool" $sa.create)) -}}
+{{- fail "serviceAccount.create must be a boolean" -}}
+{{- end -}}
+{{- if and (hasKey $sa "name") (not (kindIs "string" $sa.name)) -}}
+{{- fail "serviceAccount.name must be a string" -}}
+{{- end -}}
 {{- $external := and (hasKey $sa "create") (not $sa.create) -}}
 {{- if and .Values.webhook.url (or $external $sa.name) -}}
 {{- fail "VM mode uses controllerUser only; leave serviceAccount at its defaults" -}}
 {{- end -}}
 {{- if and $external (not $sa.name) -}}
 {{- fail "serviceAccount.create=false requires serviceAccount.name" -}}
-{{- end -}}
-{{- if eq $sa.name "default" -}}
-{{- fail "use a dedicated ServiceAccount, not default" -}}
 {{- end -}}
 {{- default "external-nat-controller" $sa.name -}}
 {{- end -}}
@@ -39,6 +45,9 @@
 {{- $pattern := printf "^system:serviceaccount:%s:%s([.]%s)*$" $label $label $label -}}
 {{- if or (not (regexMatch $pattern $user)) (gt (len (index $parts 2)) 63) (gt (len (index $parts 3)) 253) -}}
 {{- fail "expected a ServiceAccount username" -}}
+{{- end -}}
+{{- if eq (index $parts 3) "default" -}}
+{{- fail "use a dedicated ServiceAccount, not default" -}}
 {{- end -}}
 {{- end -}}
 {{- $user -}}

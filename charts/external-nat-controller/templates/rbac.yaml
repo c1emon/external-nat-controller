@@ -1,9 +1,10 @@
+{{- $name := include "nat.saName" . }}
 {{- $sa := .Values.serviceAccount | default dict }}
 {{- if and (not .Values.controllerUser) (or (not (hasKey $sa "create")) $sa.create) }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: {{ include "nat.saName" . | quote }}
+  name: {{ $name | quote }}
   namespace: {{ .Release.Namespace | quote }}
 ---
 {{- end }}

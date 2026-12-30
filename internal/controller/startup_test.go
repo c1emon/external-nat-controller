@@ -14,13 +14,18 @@ import (
 
 func TestWireRejectsInvalidStartupBeforeAPIAccess(t *testing.T) {
 	for name, edit := range map[string]func(*Options){
-		"missing":          func(o *Options) { o.ManagedGateway = "" },
-		"wildcard":         func(o *Options) { o.ManagedGateway = "*" },
-		"list":             func(o *Options) { o.ManagedGateway = "edge,other" },
-		"whitespace":       func(o *Options) { o.ManagedGateway = " edge" },
-		"namespace":        func(o *Options) { o.Namespace = "invalid.ns" },
-		"missing user":     func(o *Options) { o.Controller = "" },
-		"anonymous":        func(o *Options) { o.Controller = "system:anonymous" },
+		"missing":      func(o *Options) { o.ManagedGateway = "" },
+		"wildcard":     func(o *Options) { o.ManagedGateway = "*" },
+		"list":         func(o *Options) { o.ManagedGateway = "edge,other" },
+		"whitespace":   func(o *Options) { o.ManagedGateway = " edge" },
+		"namespace":    func(o *Options) { o.Namespace = "invalid.ns" },
+		"missing user": func(o *Options) { o.Controller = "" },
+		"anonymous":    func(o *Options) { o.Controller = "system:anonymous" },
+		"default SA":   func(o *Options) { o.Controller = "system:serviceaccount:other:default" },
+		"default SA with claims": func(o *Options) {
+			o.Controller = "system:serviceaccount:system:default"
+			o.ClaimAccess = true
+		},
 		"claim user":       func(o *Options) { o.ClaimAccess = true },
 		"private single":   func(o *Options) { o.writeGateway = "edge" },
 		"private multiple": func(o *Options) { o.writeGateways = []string{"edge", "other"} },
@@ -68,6 +73,7 @@ func TestStartupIdentity(t *testing.T) {
 		wantOK                   bool
 	}{
 		{"standalone", "vm-user", "vm-user", false, nil, true},
+		{"dedicated in default namespace", "system:serviceaccount:default:default-writer", "system:serviceaccount:default:default-writer", true, nil, true},
 		{"claims", policySA, policySA, true, nil, true},
 		{"mismatch", "vm-user", "other-user", false, nil, false},
 		{"empty response", policySA, "", true, nil, false},

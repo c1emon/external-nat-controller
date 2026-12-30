@@ -4,10 +4,14 @@ package controller
 
 import (
 	"maps"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	apps "k8s.io/api/apps/v1"
+	core "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
@@ -16,6 +20,20 @@ func rejectChart(t *testing.T, flags string) {
 	cmd := exec.CommandContext(t.Context(), "helm", "template", "nat", "../../charts/external-nat-controller", "--set", flags)
 	if err := cmd.Run(); err == nil {
 		t.Errorf("accepted invalid values %s", flags)
+	}
+}
+
+func TestServiceAccountWithoutSchema(t *testing.T) {
+	for _, tc := range []struct{ flag, want string }{
+		{"--set=serviceAccount=false", "serviceAccount must be an object"},
+		{"--set-string=serviceAccount.create=false", "serviceAccount.create must be a boolean"},
+		{"--set=serviceAccount.name=false", "serviceAccount.name must be a string"},
+	} {
+		cmd := exec.CommandContext(t.Context(), "helm", "template", "nat", "../../charts/external-nat-controller",
+			"--skip-schema-validation", "--set", "gateway=edge", tc.flag)
+		if output, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(output), tc.want) {
+			t.Errorf("expected %q for %s", tc.want, tc.flag)
+		}
 	}
 }
 
@@ -48,6 +66,21 @@ func TestDeploymentRendering(t *testing.T) {
 	}
 	if pod.NodeSelector["pool"] != "infra" || pod.Tolerations[0].Operator != "Exists" || pod.TopologySpreadConstraints[0].MaxSkew != 1 || pod.Containers[0].Resources.Requests.Cpu().MilliValue() != 50 {
 		t.Fatal("missing pod options")
+	}
+	overlay := filepath.Join(t.TempDir(), "override.yaml")
+	layered := func(value string) *core.Affinity {
+		t.Helper()
+		must(t, os.WriteFile(overlay, []byte("affinity: "+value+"\n"), 0600))
+		return render("-f", "../../config/examples/two-node-values.yaml", "-f", overlay).Template.Spec.Affinity
+	}
+	if a := layered("{}"); a == nil || a.PodAntiAffinity == nil || len(a.PodAntiAffinity.RequiredDuringSchedulingIgnoredDuringExecution) != 1 {
+		t.Fatal("empty map should preserve previously merged hard anti-affinity")
+	}
+	if a := layered("null"); a == nil || a.PodAntiAffinity == nil || len(a.PodAntiAffinity.RequiredDuringSchedulingIgnoredDuringExecution) != 0 || len(a.PodAntiAffinity.PreferredDuringSchedulingIgnoredDuringExecution) != 1 {
+		t.Fatal("null should restore the two-replica default preference")
+	}
+	if a := layered("{podAntiAffinity: null}"); a != nil && a.PodAntiAffinity != nil {
+		t.Fatal("explicit null should clear the earlier podAntiAffinity rule")
 	}
 	for _, flags := range []string{"strategy.type=Recreate,strategy.rollingUpdate.maxSurge=1", "strategy.rollingUpdate.maxSurge=0,strategy.rollingUpdate.maxUnavailable=00%", "tolerations=invalid", "nodeSelector.pool=true"} {
 		rejectChart(t, "gateway=edge,"+flags)

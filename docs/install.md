@@ -55,7 +55,9 @@ helm template external-nat "$chart" -n external-nat-system -f ./site-values.yaml
 
 以下调度及 `serviceAccount` 字段适用于当前源码 Chart。已发布的 1.0.0 Chart 会忽略它们，升级前请在目标 Chart 的渲染结果中核实实际配置。
 
-双副本默认按发布名和应用标签优先分散到不同主机。单节点仍可调度，单副本不添加默认偏好。设置 `affinity: {}` 可关闭偏好，其他显式 `affinity` 会整体替换默认值。可按需填写 Pod 的 `nodeSelector`、`tolerations`、`topologySpreadConstraints`、容器的 `resources` 和 Deployment 的 `strategy`。VM 不生成 Deployment，这些字段不控制 VM。
+双副本默认按发布名和应用标签优先分散到不同主机。单节点仍可调度，单副本不添加默认偏好。可按需填写 Pod 的 `nodeSelector`、`tolerations`、`topologySpreadConstraints`、容器的 `resources` 和 Deployment 的 `strategy`。VM 不生成 Deployment，这些字段不控制 VM。
+
+Chart 根据 Helm **合并后**的 `affinity` 决定是否添加默认偏好。空对象 `{}` 关闭默认偏好，非空对象按原生配置渲染。叠加多个 `-f` 时，后层的 `affinity: {}` 不会清除前层已有的硬反亲和。若已加载双节点示例，使用 `affinity: null` 恢复双副本默认软偏好，或用 `affinity: {podAntiAffinity: null}` 移除示例的 Pod 反亲和。更新策略独立合并，切换时一并核对渲染出的 `spec.strategy` 和 `spec.template.spec.affinity`。
 
 **只有两台合适节点且要求硬反亲和时**，将[双节点示例](../config/examples/two-node-values.yaml)合入现场 values，替换选择器中的发布名。核实两台节点均满足标签、污点和资源需求。默认滚更会尝试先加一个 Pod，可能因没有第三台主机而停滞。示例允许先减少一个副本（`maxSurge: 0`、`maxUnavailable: 1`），更新期间将短暂只剩一个 Webhook 端点，可能换主。此时避免同时维护另一节点。需要维持两个可用副本时预留额外可调度节点。单副本不要照搬此策略。检查 Pod 所在节点、调度事件、准入往返和[主备接管](operations.md#多副本与故障接管)。
 
@@ -67,7 +69,9 @@ serviceAccount:
   name: nat-writer
 ```
 
-Chart 仍管理权限绑定，渲染不会检查 SA 是否存在。核对 Pod、启动参数、Webhook 条件和所有绑定中的身份，并同步调整 LB 消费者准入和 CLI 的 `--requester`。VM 保持 `serviceAccount` 默认值，只设实际 `controllerUser`。切勿直接将上例用于接管已有 Helm SA，见下文。
+Chart 仍管理权限绑定，渲染不会检查 SA 是否存在。外管 SA 须允许 Kubernetes 自动挂载 API 凭据。安装前检查 `kubectl -n external-nat-system get sa nat-writer -o jsonpath='{.automountServiceAccountToken}'`（按实际名称替换）。命令成功且字段为空表示采用默认行为。若为 `false`，当前 Chart 不会覆盖该设置，Pod 缺少集群内凭据将无法启动。请改用允许挂载的专用 SA，并核实准入策略未禁用 Pod 的凭据挂载。
+
+核对 Pod、启动参数、Webhook 条件和所有绑定中的身份，并同步调整 LB 消费者准入和 CLI 的 `--requester`。VM 保持 `serviceAccount` 默认值，只设实际 `controllerUser`。切勿直接将上例用于接管已有 Helm SA，见下文。
 
 ### 仅源码构建
 
@@ -130,6 +134,8 @@ kubectl apply -f "$manifests/resources.yaml"
 先准备身份、策略及证书依赖，再安装 Controller，待准入和身份核验通过后开放业务。Helm 默认将发布历史写入同命名空间的 Secret，也会落入[控制器权限范围](operations.md#controller-权限边界)。Flux 新装可独立设置 [storageNamespace](https://fluxcd.io/flux/components/helm/helmreleases/#storage-namespace)。已有 Release 改存储位置可能触发卸载重装，不作为普通升级操作。
 
 ## 升级和重装
+
+**从 1.0.0 升级前检查身份**。当前源码 Chart 和 Controller 均拒绝任意命名空间中名为 `default` 的 ServiceAccount，独立模式和 Claim 模式均适用。`default` 命名空间内的专用 SA 仍可使用。旧 VM 若使用默认 SA，先保留旧版本、原身份及权限，按[协作退出流程](operations.md#claim-访问与初始化)核清历史责任，完成身份交接后再升级。无法核清时暂停升级，禁止直接替换 requester 或重置快照。
 
 1. 核对原命名空间、网关 UID、认证身份、Claim 请求者、未决轮次与备份。用目标版本及复核过的完整 values 重新渲染，比较变更。禁止覆盖源策略、快照、映射 Secret 或清空状态。
 2. 两种方式都先执行上面的 CRD 应用与等待命令。仅更新三个自有 CRD。发生字段所有权冲突先核查，禁止强制接管。Helm 升级不会自动升级 CRD。

@@ -3,7 +3,8 @@ gateway: ""
 replicaCount: 2
 
 # Deployment only. null prefers different hosts for two replicas.
-# An explicit affinity replaces the preference, {} disables it.
+# A merged empty map disables the preference. In layered values, {}
+# preserves earlier rules. Use null to restore the default.
 affinity: null
 nodeSelector: {}
 tolerations: []

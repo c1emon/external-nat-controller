@@ -26,7 +26,7 @@ install -m 0644 deploy/vm/external-nat-controller.service /etc/systemd/system/
 
 1. 安全分发 `/etc/external-nat/kubeconfig`、`/etc/external-nat/tls/tls.crt` 和 `/etc/external-nat/tls/tls.key`，文件属主和组用 `root:external-nat`，权限用 `0640`。单元固定设置 `KUBECONFIG=/etc/external-nat/kubeconfig`，主目录不可访问。建议内嵌集群 CA 和客户端凭据。证书 SAN 覆盖入口主机名，按[证书说明](../../docs/webhook-tls.md)配置 CA 和续签分发。
 2. 执行 `kubectl --kubeconfig=/etc/external-nat/kubeconfig auth whoami`。在 `controller.env` 将 `CONTROLLER_USER` 和 Chart 的 `controllerUser` 均设为返回的用户名。填写 `GATEWAY` 为唯一受管 NATGateway 名，`NAMESPACE` 与发布命名空间一致。空网关或空身份会导致启动失败。
-3. 独立模式保持 `CLAIM_ACCESS=false`。启用协作前先按[Claim 初始化](../../docs/operations.md#claim-访问与初始化)配置 LB 依赖和授权，使用完整的 ServiceAccount 用户名，并同时启用 Chart 的 `claimAccess` 与 `CLAIM_ACCESS=true`。
+3. 独立模式保持 `CLAIM_ACCESS=false`。启用协作前先按[Claim 初始化](../../docs/operations.md#claim-访问与初始化)配置 LB 依赖和授权，使用完整的 ServiceAccount 用户名，并同时启用 Chart 的 `claimAccess` 与 `CLAIM_ACCESS=true`。两种模式均拒绝名为 `default` 的 ServiceAccount。旧 VM 使用该身份时，先按[升级说明](../../docs/install.md#升级和重装)完成交接。
 
 待[集群侧安装](../../docs/install.md#首次安装)、证书分发和 CA 注入或自备信任配置完成后再启动。
 

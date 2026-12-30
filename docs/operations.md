@@ -502,7 +502,7 @@ entry-02  incident-102  已拒绝，异常已过期
 
 纯独立部署默认关闭 Claim 访问。需要协作时先按 LB 同版说明验证消费者补丁、策略及 Deny Binding，再启用 Chart 的 `claimAccess` 或按实际身份单独应用[消费者授权示例](../config/examples/claim-consumer.yaml)，启用 `--claim-access --controller-user=system:serviceaccount:external-nat-system:external-nat-controller`。所有副本共用同一身份和[策略](api.md#策略-configmap)。保持访问直至旧申请、风险和交接全部核清，确认快照 claimRequester 已回到 none 后再关闭开关并撤销专用授权。授权不包含 LB 的状态、CRD、准入和批量删除。
 
-两种模式下，每个实例启动前均通过 `authentication.k8s.io/v1` 的 `SelfSubjectReview` 核实当前客户端用户名，限时 10 秒。部署前以实际身份执行 `kubectl auth whoami`，核对用户名与配置，确保允许创建 `selfsubjectreviews`。独立模式支持非匿名用户，启用 Claim 访问要求 ServiceAccount 身份。核验失败时进程退出，修复权限或配置后重启。首次绑定协作身份时还会重新核实。
+两种模式下，每个实例启动前均通过 `authentication.k8s.io/v1` 的 `SelfSubjectReview` 核实当前客户端用户名，限时 10 秒。部署前以实际身份执行 `kubectl auth whoami`，核对用户名与配置，确保允许创建 `selfsubjectreviews`。独立模式支持非匿名用户，启用 Claim 访问要求专用 ServiceAccount。两种模式均拒绝名为 `default` 的 ServiceAccount，已有部署见[升级前身份检查](install.md#升级和重装)。核验失败时进程退出，修复权限或配置后重启。首次绑定协作身份时还会重新核实。
 
 **仅限身份异常恢复**。已绑定的快照不会随参数变更自动换人。旧快照中的身份若有误，先停止新增并隔离旧写入者。能恢复原身份时，用原身份和权限清理至标记回到 `none`。原身份无法恢复时，管理员须核对所有历史身份、Claim、映射 Secret、未决操作与设备风险。仅在已证明无遗留责任且策略为全独立后，按原 UID 和 resourceVersion 条件修复快照中的 `claimRequester` 为 `none`，保留其他字段。发生冲突须重新核查。无法证明时保持阻塞，不删除快照或强制解除保护。
 

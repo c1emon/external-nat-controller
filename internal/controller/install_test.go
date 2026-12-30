@@ -59,6 +59,8 @@ func TestInstallRendering(t *testing.T) {
 		"gateway=edge,serviceAccount.create=maybe",
 		vmURL + "vm,serviceAccount.name=custom",
 		vmURL + "vm,serviceAccount.create=false",
+		vmURL + "system:serviceaccount:other:default",
+		vmURL + "system:serviceaccount:default:default,claimAccess=true",
 	} {
 		rejectChart(t, flags)
 	}
